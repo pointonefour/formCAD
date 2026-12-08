@@ -53,7 +53,7 @@ export function Header({ activeView, onChangeView, onOpenExport }: HeaderProps) 
           className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
         >
           <Download className="w-3.5 h-3.5" aria-hidden="true" />
-          <span>Export DXF / SVG</span>
+          <span>Export CAD / 3D</span>
         </button>
       </div>
     </header>

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Assembly3DView } from './components/Assembly3DView';
 import { DielineViewport } from './components/DielineViewport';
-import { ExportModal } from './components/ExportModal';
+import { ExportFormat, ExportModal } from './components/ExportModal';
 import { Header, WorkspaceView } from './components/Header';
 import { ParameterSidebar } from './components/ParameterSidebar';
 import { PresetsView } from './components/PresetsView';
@@ -29,6 +29,8 @@ export default function App() {
   const [activeView, setActiveView] = useState<WorkspaceView>('dieline');
   const [visibleLayers, setVisibleLayers] = useState<Set<LayerName>>(INITIAL_LAYERS);
   const [exportOpen, setExportOpen] = useState(false);
+  const [exportFormat, setExportFormat] = useState<ExportFormat>('dxf');
+  const [simProgress, setSimProgress] = useState(100);
 
   const [customPresets, setCustomPresets] = useState<SavedPreset[]>(() => {
     try {
@@ -84,7 +86,10 @@ export default function App() {
       <Header
         activeView={activeView}
         onChangeView={setActiveView}
-        onOpenExport={() => setExportOpen(true)}
+        onOpenExport={() => {
+          setExportFormat(activeView === 'assembly3d' ? 'glb' : 'dxf');
+          setExportOpen(true);
+        }}
       />
 
       <main className="flex-1 flex flex-col lg:flex-row min-h-0">
@@ -107,7 +112,17 @@ export default function App() {
           />
         )}
 
-        {activeView === 'assembly3d' && <Assembly3DView params={params} />}
+        {activeView === 'assembly3d' && (
+          <Assembly3DView
+            params={params}
+            simProgress={simProgress}
+            onChangeSimProgress={setSimProgress}
+            onExport3D={() => {
+              setExportFormat('glb');
+              setExportOpen(true);
+            }}
+          />
+        )}
 
         {activeView === 'spec' && <SpecSheetView dieline={dieline} params={params} />}
 
@@ -128,6 +143,8 @@ export default function App() {
         onClose={() => setExportOpen(false)}
         dieline={dieline}
         params={params}
+        initialFormat={exportFormat}
+        currentSimProgress={simProgress}
       />
     </div>
   );

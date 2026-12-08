@@ -1,18 +1,22 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Download, X, Copy, Check } from 'lucide-react';
 import { BoxParams, GeneratedDieline, LayerName } from '../types/dieline';
 import { exportToDxf } from '../engine/dxfExporter';
 import { exportToSvg } from '../engine/svgExporter';
+import { exportToGlb, exportToObj, Model3DScale } from '../engine/model3dExporter';
+
+export type ExportFormat = 'dxf' | 'svg' | 'glb' | 'obj';
+type DrawingMode = 'technical' | 'cutting';
+type FoldPreset = '100' | 'current' | '72' | '48' | '0';
 
 interface ExportModalProps {
   isOpen: boolean;
   onClose: () => void;
   dieline: GeneratedDieline;
   params: BoxParams;
+  initialFormat?: ExportFormat;
+  currentSimProgress?: number;
 }
-
-type ExportFormat = 'dxf' | 'svg';
-type DrawingMode = 'technical' | 'cutting';
 
 const ALL_LAYERS: Array<{ id: LayerName; label: string; desc: string }> = [
   { id: 'CUT', label: 'CUT (Red)', desc: 'Through-cut board perimeter & magnet/notch cutouts' },
@@ -25,9 +29,18 @@ const ALL_LAYERS: Array<{ id: LayerName; label: string; desc: string }> = [
   { id: 'TITLE_BLOCK', label: 'TITLE_BLOCK', desc: 'ISO/ANSI sheet border, material schedule & legend' },
 ];
 
-export function ExportModal({ isOpen, onClose, dieline, params }: ExportModalProps) {
-  const [format, setFormat] = useState<ExportFormat>('dxf');
+export function ExportModal({
+  isOpen,
+  onClose,
+  dieline,
+  params,
+  initialFormat = 'dxf',
+  currentSimProgress = 100,
+}: ExportModalProps) {
+  const [format, setFormat] = useState<ExportFormat>(initialFormat);
   const [drawingMode, setDrawingMode] = useState<DrawingMode>('technical');
+  const [foldPreset, setFoldPreset] = useState<FoldPreset>('100');
+  const [scaleMode, setScaleMode] = useState<Model3DScale>('meters');
   const [selectedLayers, setSelectedLayers] = useState<Set<LayerName>>(
     () =>
       new Set<LayerName>([
@@ -43,6 +56,19 @@ export function ExportModal({ isOpen, onClose, dieline, params }: ExportModalPro
   );
   const [copied, setCopied] = useState(false);
 
+  useEffect(() => {
+    if (isOpen && initialFormat) {
+      setFormat(initialFormat);
+    }
+  }, [isOpen, initialFormat]);
+
+  const is3D = format === 'glb' || format === 'obj';
+
+  const targetFold = useMemo(() => {
+    if (foldPreset === 'current') return Math.max(0, Math.min(100, currentSimProgress));
+    return Number(foldPreset);
+  }, [foldPreset, currentSimProgress]);
+
   const effectiveLayers = useMemo(() => {
     if (drawingMode === 'cutting') {
       const cutOnly = new Set<LayerName>();
@@ -55,14 +81,25 @@ export function ExportModal({ isOpen, onClose, dieline, params }: ExportModalPro
     return selectedLayers;
   }, [drawingMode, selectedLayers]);
 
-  const exportResult = useMemo(() => {
+  const vectorResult = useMemo(() => {
+    if (is3D) return null;
     const opts = {
       includedLayers: effectiveLayers,
       unit: params.unit,
       includeTitleBlock: drawingMode === 'technical' && effectiveLayers.has('TITLE_BLOCK'),
     };
     return format === 'dxf' ? exportToDxf(dieline, opts) : exportToSvg(dieline, opts);
-  }, [dieline, effectiveLayers, format, drawingMode, params.unit]);
+  }, [dieline, effectiveLayers, format, drawingMode, params.unit, is3D]);
+
+  const glbResult = useMemo(() => {
+    if (format !== 'glb') return null;
+    return exportToGlb(params, targetFold, scaleMode);
+  }, [format, params, targetFold, scaleMode]);
+
+  const objResult = useMemo(() => {
+    if (format !== 'obj') return null;
+    return exportToObj(params, targetFold, scaleMode);
+  }, [format, params, targetFold, scaleMode]);
 
   if (!isOpen) return null;
 
@@ -75,15 +112,53 @@ export function ExportModal({ isOpen, onClose, dieline, params }: ExportModalPro
     });
   };
 
-  const fileSlug = params.partNumber
-    .toLowerCase()
-    .replace(/[^a-z0-9-_]+/g, '-')
-    .replace(/^-|-$/g, '') || 'rigid-box-dieline';
-  const fileName = `${fileSlug}-${params.style}-${drawingMode}.${format}`;
+  const fileSlug =
+    params.partNumber
+      .toLowerCase()
+      .replace(/[^a-z0-9-_]+/g, '-')
+      .replace(/^-|-$/g, '') || 'rigid-box-dieline';
+  const fileName = `${fileSlug}-${params.style}-${
+    is3D ? `fold${Math.round(targetFold)}` : drawingMode
+  }.${format}`;
+
+  const previewText =
+    format === 'glb'
+      ? glbResult?.previewText ?? ''
+      : format === 'obj'
+      ? objResult?.content ?? ''
+      : vectorResult?.content ?? '';
+
+  const byteSize =
+    format === 'glb'
+      ? glbResult?.byteLength ?? 0
+      : new Blob([previewText]).size;
+  const kbSize = (byteSize / 1024).toFixed(1);
+
+  const inspectionMeta =
+    format === 'glb' && glbResult
+      ? `${glbResult.objectCount} objects · ${glbResult.triangleCount} tris · ${kbSize} KB`
+      : format === 'obj' && objResult
+      ? `${objResult.objectCount} objects · ${objResult.triangleCount} tris · ${kbSize} KB`
+      : `${vectorResult?.entityCount ?? 0} entities · ${kbSize} KB`;
 
   const handleDownload = () => {
-    const mime = format === 'svg' ? 'image/svg+xml;charset=utf-8' : 'application/dxf;charset=utf-8';
-    const blob = new Blob([exportResult.content], { type: mime });
+    let blob: Blob;
+    if (format === 'glb' && glbResult) {
+      blob = new Blob([glbResult.buffer.slice().buffer], {
+        type: 'model/gltf-binary',
+      });
+    } else if (format === 'obj' && objResult) {
+      blob = new Blob([objResult.content], {
+        type: 'text/plain;charset=utf-8',
+      });
+    } else {
+      const mime =
+        format === 'svg'
+          ? 'image/svg+xml;charset=utf-8'
+          : 'application/dxf;charset=utf-8';
+      blob = new Blob([vectorResult?.content ?? ''], { type: mime });
+    }
+
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
@@ -96,16 +171,13 @@ export function ExportModal({ isOpen, onClose, dieline, params }: ExportModalPro
 
   const handleCopy = async () => {
     try {
-      await navigator.clipboard.writeText(exportResult.content);
+      await navigator.clipboard.writeText(previewText);
       setCopied(true);
       setTimeout(() => setCopied(false), 1800);
     } catch {
       // Clipboard blocked in some contexts; ignore silently
     }
   };
-
-  const byteSize = new Blob([exportResult.content]).size;
-  const kbSize = (byteSize / 1024).toFixed(1);
 
   return (
     <div
@@ -119,10 +191,16 @@ export function ExportModal({ isOpen, onClose, dieline, params }: ExportModalPro
         <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
           <div>
             <h2 id="export-modal-title" className="text-base font-bold text-slate-900">
-              Export Production CAD File
+              Export Production CAD &amp; 3D Model
             </h2>
             <p className="text-xs text-slate-500 mt-0.5">
-              1:1 physical scale ({params.unit === 'mm' ? 'Millimeters' : 'Inches'}) · Layered vector output
+              {is3D
+                ? `Folded 3D assembly (${Math.round(targetFold)}% folded) · ${
+                    scaleMode === 'meters' ? '1:1 Real Meters for Blender' : '1 unit = 1 mm'
+                  }`
+                : `1:1 physical scale (${
+                    params.unit === 'mm' ? 'Millimeters' : 'Inches'
+                  }) · Layered vector output`}
             </p>
           </div>
           <button
@@ -153,7 +231,7 @@ export function ExportModal({ isOpen, onClose, dieline, params }: ExportModalPro
                 >
                   <div className="text-xs font-bold font-mono">DXF (AutoCAD R12)</div>
                   <div className="text-[11px] text-slate-500 mt-0.5">
-                    For Kongsberg, Zund, AutoCAD, Rhino &amp; ArtiosCAD
+                    2D dieline for Kongsberg, Zund, AutoCAD &amp; Rhino
                   </div>
                 </button>
                 <button
@@ -167,73 +245,185 @@ export function ExportModal({ isOpen, onClose, dieline, params }: ExportModalPro
                 >
                   <div className="text-xs font-bold font-mono">SVG (1:1 Vector)</div>
                   <div className="text-[11px] text-slate-500 mt-0.5">
-                    For Illustrator, Inkscape, CorelDRAW &amp; Laser
+                    2D dieline for Illustrator, Inkscape &amp; Laser
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setFormat('glb')}
+                  className={`p-3 text-left rounded border transition-colors cursor-pointer ${
+                    format === 'glb'
+                      ? 'bg-blue-50/70 border-blue-600 text-slate-900'
+                      : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                  }`}
+                >
+                  <div className="text-xs font-bold font-mono">GLB (Blender 3D)</div>
+                  <div className="text-[11px] text-slate-500 mt-0.5">
+                    Recommended · Grouped parts, PBR board &amp; scale
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setFormat('obj')}
+                  className={`p-3 text-left rounded border transition-colors cursor-pointer ${
+                    format === 'obj'
+                      ? 'bg-blue-50/70 border-blue-600 text-slate-900'
+                      : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                  }`}
+                >
+                  <div className="text-xs font-bold font-mono">OBJ (Wavefront 3D)</div>
+                  <div className="text-[11px] text-slate-500 mt-0.5">
+                    Plain-text 3D mesh grouped by component
                   </div>
                 </button>
               </div>
             </div>
 
-            {/* Output Purpose */}
-            <div>
-              <span className="text-xs font-semibold text-slate-800 block mb-2">Drawing Scope</span>
-              <div className="grid grid-cols-2 gap-1 p-1 bg-slate-100 rounded border border-slate-200">
-                <button
-                  type="button"
-                  onClick={() => setDrawingMode('technical')}
-                  className={`py-1.5 px-2 text-xs font-medium rounded-sm cursor-pointer ${
-                    drawingMode === 'technical'
-                      ? 'bg-white text-slate-900 shadow-xs'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  Technical Drawing Sheet
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setDrawingMode('cutting')}
-                  className={`py-1.5 px-2 text-xs font-medium rounded-sm cursor-pointer ${
-                    drawingMode === 'cutting'
-                      ? 'bg-white text-slate-900 shadow-xs'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  Clean Cutting Plotter
-                </button>
-              </div>
-            </div>
+            {is3D ? (
+              <>
+                {/* Fold & Assembly State */}
+                <div>
+                  <span className="text-xs font-semibold text-slate-800 block mb-2">
+                    Fold &amp; Assembly State
+                  </span>
+                  <div className="grid grid-cols-1 gap-1.5">
+                    {(
+                      [
+                        { id: '100', label: '100% Assembled', desc: 'Closed production box ready for rendering' },
+                        {
+                          id: 'current',
+                          label: `Current 3D Sim (${Math.round(currentSimProgress)}%)`,
+                          desc: 'Matches active slider position in 3D Assembly',
+                        },
+                        { id: '72', label: '72% Flaps Tucked', desc: 'Glue flaps seated, lid hovering / open' },
+                        { id: '48', label: '48% Walls 90°', desc: 'Side walls folded upright before flap tuck' },
+                        { id: '0', label: '0% Flat Sheet', desc: 'Unfolded milled board blanks with thickness' },
+                      ] as Array<{ id: FoldPreset; label: string; desc: string }>
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setFoldPreset(opt.id)}
+                        className={`px-3 py-2 text-left rounded border flex items-center justify-between transition-colors cursor-pointer ${
+                          foldPreset === opt.id
+                            ? 'bg-blue-50/70 border-blue-600 text-slate-900'
+                            : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                        }`}
+                      >
+                        <span className="text-xs font-semibold font-mono">{opt.label}</span>
+                        <span className="text-[11px] text-slate-500 ml-2 truncate">{opt.desc}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
 
-            {/* Layer Inclusion */}
-            <div>
-              <span className="text-xs font-semibold text-slate-800 block mb-2">CAD Layers</span>
-              <div className="space-y-1.5 border border-slate-200 rounded p-3 bg-slate-50/60">
-                {ALL_LAYERS.map((layer) => {
-                  const disabled =
-                    drawingMode === 'cutting' &&
-                    (layer.id === 'DIMENSIONS' || layer.id === 'TITLE_BLOCK' || layer.id === 'BLEED');
-                  const checked = !disabled && selectedLayers.has(layer.id);
-                  return (
-                    <label
-                      key={layer.id}
-                      className={`flex items-start gap-2.5 text-xs ${
-                        disabled ? 'opacity-45 cursor-not-allowed' : 'cursor-pointer'
+                {/* Blender Import Scale */}
+                <div>
+                  <span className="text-xs font-semibold text-slate-800 block mb-2">
+                    Blender Import Scale
+                  </span>
+                  <div className="grid grid-cols-2 gap-1 p-1 bg-slate-100 rounded border border-slate-200">
+                    <button
+                      type="button"
+                      onClick={() => setScaleMode('meters')}
+                      className={`py-1.5 px-2 text-xs font-medium rounded-sm cursor-pointer ${
+                        scaleMode === 'meters'
+                          ? 'bg-white text-slate-900 shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900'
                       }`}
                     >
-                      <input
-                        type="checkbox"
-                        checked={checked}
-                        disabled={disabled}
-                        onChange={() => toggleLayer(layer.id)}
-                        className="mt-0.5 rounded border-slate-300 text-blue-600 focus:ring-blue-600"
-                      />
-                      <div>
-                        <div className="font-mono font-medium text-slate-900">{layer.label}</div>
-                        <div className="text-[11px] text-slate-500">{layer.desc}</div>
-                      </div>
-                    </label>
-                  );
-                })}
-              </div>
-            </div>
+                      Meters (1:1 Real Scale)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setScaleMode('millimeters')}
+                      className={`py-1.5 px-2 text-xs font-medium rounded-sm cursor-pointer ${
+                        scaleMode === 'millimeters'
+                          ? 'bg-white text-slate-900 shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      Millimeters (1 unit = 1 mm)
+                    </button>
+                  </div>
+                  <p className="mt-2 text-[11px] text-slate-600 bg-slate-50 border border-slate-200 rounded p-2.5 leading-relaxed">
+                    In Blender, open{' '}
+                    <span className="font-mono font-semibold text-slate-800">
+                      {format === 'glb'
+                        ? 'File → Import → glTF 2.0 (.glb/.gltf)'
+                        : 'File → Import → Wavefront (.obj)'}
+                    </span>
+                    . Grouped components (tray, lid, neck, glue flaps) and flat-shaded cardboard faces are preserved automatically.
+                  </p>
+                </div>
+              </>
+            ) : (
+              <>
+                {/* Output Purpose */}
+                <div>
+                  <span className="text-xs font-semibold text-slate-800 block mb-2">Drawing Scope</span>
+                  <div className="grid grid-cols-2 gap-1 p-1 bg-slate-100 rounded border border-slate-200">
+                    <button
+                      type="button"
+                      onClick={() => setDrawingMode('technical')}
+                      className={`py-1.5 px-2 text-xs font-medium rounded-sm cursor-pointer ${
+                        drawingMode === 'technical'
+                          ? 'bg-white text-slate-900 shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      Technical Drawing Sheet
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDrawingMode('cutting')}
+                      className={`py-1.5 px-2 text-xs font-medium rounded-sm cursor-pointer ${
+                        drawingMode === 'cutting'
+                          ? 'bg-white text-slate-900 shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      Clean Cutting Plotter
+                    </button>
+                  </div>
+                </div>
+
+                {/* Layer Inclusion */}
+                <div>
+                  <span className="text-xs font-semibold text-slate-800 block mb-2">CAD Layers</span>
+                  <div className="space-y-1.5 border border-slate-200 rounded p-3 bg-slate-50/60">
+                    {ALL_LAYERS.map((layer) => {
+                      const disabled =
+                        drawingMode === 'cutting' &&
+                        (layer.id === 'DIMENSIONS' ||
+                          layer.id === 'TITLE_BLOCK' ||
+                          layer.id === 'BLEED');
+                      const checked = !disabled && selectedLayers.has(layer.id);
+                      return (
+                        <label
+                          key={layer.id}
+                          className={`flex items-start gap-2.5 text-xs ${
+                            disabled ? 'opacity-45 cursor-not-allowed' : 'cursor-pointer'
+                          }`}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            disabled={disabled}
+                            onChange={() => toggleLayer(layer.id)}
+                            className="mt-0.5 rounded border-slate-300 text-blue-600 focus:ring-blue-600"
+                          />
+                          <div>
+                            <div className="font-mono font-medium text-slate-900">{layer.label}</div>
+                            <div className="text-[11px] text-slate-500">{layer.desc}</div>
+                          </div>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </div>
+              </>
+            )}
           </div>
 
           {/* Right: File Inspection Preview */}
@@ -241,12 +431,12 @@ export function ExportModal({ isOpen, onClose, dieline, params }: ExportModalPro
             <div className="flex items-center justify-between mb-2">
               <span className="text-xs font-semibold text-slate-800">Output Inspection</span>
               <span className="font-mono text-[11px] text-slate-500 tabular-nums">
-                {exportResult.entityCount} entities · {kbSize} KB
+                {inspectionMeta}
               </span>
             </div>
-            <pre className="flex-1 min-h-[240px] max-h-[340px] p-3 bg-slate-900 text-slate-200 font-mono text-[11px] leading-relaxed rounded border border-slate-800 overflow-auto">
-              {exportResult.content.slice(0, 3500)}
-              {exportResult.content.length > 3500 ? '\n... (truncated preview)' : ''}
+            <pre className="flex-1 min-h-[240px] max-h-[380px] p-3 bg-slate-900 text-slate-200 font-mono text-[11px] leading-relaxed rounded border border-slate-800 overflow-auto">
+              {previewText.slice(0, 3500)}
+              {previewText.length > 3500 ? '\n... (truncated preview)' : ''}
             </pre>
             <div className="mt-2 flex items-center justify-between text-[11px] text-slate-500 font-mono">
               <span className="truncate">{fileName}</span>
@@ -256,7 +446,9 @@ export function ExportModal({ isOpen, onClose, dieline, params }: ExportModalPro
                 className="inline-flex items-center gap-1 text-slate-700 hover:text-slate-900 font-sans font-medium cursor-pointer shrink-0 ml-2"
               >
                 {copied ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
-                <span>{copied ? 'Copied' : 'Copy Raw'}</span>
+                <span>
+                  {copied ? 'Copied' : format === 'glb' ? 'Copy Manifest' : 'Copy Raw'}
+                </span>
               </button>
             </div>
           </div>
