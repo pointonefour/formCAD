@@ -15,6 +15,7 @@ export const DEFAULT_BOX_PARAMS: BoxParams = {
   vGrooveAngle: 90,
   vGrooveWeb: 0.35,
   kFactor: 0.45,
+  glueFlapLength: 15,
   wrapThickness: 0.15,
   wrapTurnIn: 16,
   fitClearance: 0.6,

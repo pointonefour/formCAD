@@ -104,7 +104,11 @@ export function SpecSheetView({ dieline, params }: SpecSheetViewProps) {
                 <span className="text-xs font-normal text-slate-400">{unit}</span>
               </div>
               <div className="text-[11px] text-slate-500 mt-1 font-mono">
-                {params.style === 'magnetic' ? 'Gutter = 2T + 0.6mm' : 'T + Wrap + Clearance'}
+                {params.style === 'magnetic'
+                  ? 'Gutter = 2T + 0.6mm'
+                  : params.style === 'telescoping'
+                    ? 'T + Wrap + Clear (+2T flap axis)'
+                    : 'T + Wrap + Clear (+2T flaps)'}
               </div>
             </div>
           </div>

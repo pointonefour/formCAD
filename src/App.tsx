@@ -74,7 +74,7 @@ export default function App() {
   };
 
   const handleLoadPreset = (nextParams: BoxParams) => {
-    setParams({ ...nextParams });
+    setParams({ ...DEFAULT_BOX_PARAMS, ...nextParams });
     setScope('all');
     setActiveView('dieline');
   };

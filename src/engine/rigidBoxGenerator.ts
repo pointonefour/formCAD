@@ -169,6 +169,8 @@ function addDim(
   entities.push(dim);
 }
 
+export type GlueFlapOrientation = 'east-west' | 'north-south';
+
 export interface TrayGeometryOptions {
   originX: number;
   originY: number;
@@ -178,6 +180,7 @@ export interface TrayGeometryOptions {
   params: BoxParams;
   partCode: string;
   partTitle: string;
+  flapOrientation?: GlueFlapOrientation;
   thumbNotch?: boolean;
   magnetPockets?: boolean;
 }
@@ -191,11 +194,24 @@ function buildRigidTray(opts: TrayGeometryOptions): {
   summary: ComponentSummary;
   bounds: { minX: number; minY: number; maxX: number; maxY: number };
 } {
-  const { originX, originY, innerL, innerW, innerH, params, partCode, partTitle, thumbNotch, magnetPockets } = opts;
+  const {
+    originX,
+    originY,
+    innerL,
+    innerW,
+    innerH,
+    params,
+    partCode,
+    partTitle,
+    flapOrientation = 'east-west',
+    thumbNotch,
+    magnetPockets,
+  } = opts;
   const entities: CadEntity[] = [];
   const T = params.boardThickness;
   const unit = params.unit;
   const isVGroove = params.creaseMethod === 'v-groove';
+  const isEW = flapOrientation === 'east-west';
 
   // Automatic thickness compensation math
   const vGrooveDepth = Math.max(0.2, T - params.vGrooveWeb);
@@ -211,10 +227,7 @@ function buildRigidTray(opts: TrayGeometryOptions): {
   const outerW = innerW + 2 * T;
   const wallH = innerH + T;
 
-  // Panel pitch from center:
-  // In V-Groove, outer face stays continuous; fold centerline sits at ±outerL/2, ±outerW/2,
-  // and walls extend outward by wallH.
-  // In Double-Crease, floor panel between inner scores has bend compensation so outer folded box hits outerL × outerW.
+  // Panel pitch from center
   const floorSpanX = isVGroove ? outerL : innerL + bendAllowance;
   const floorSpanY = isVGroove ? outerW : innerW + bendAllowance;
   const creaseStep = isVGroove ? 0 : doubleCreaseGap;
@@ -241,211 +254,511 @@ function buildRigidTray(opts: TrayGeometryOptions): {
   const flatBlankWidth = bx1 - bx0;
   const flatBlankHeight = by1 - by0;
 
-  // 1. CUT PERIMETER
+  // Clamp glue flap extent so opposite flaps never collide and stay clear of inner corner thickness
+  const receivingSpan = isEW ? innerL : innerW;
+  const tabLen = Math.max(4, Math.min(params.glueFlapLength, (receivingSpan - 2 * T - 2) * 0.45));
+  const tabSetback = T; // Thickness setback so folded glue flap clears bottom/corner thickness T
+  const taper = Math.min(4, wallExtend * 0.15, tabLen * 0.3);
+  const tabTipR = Math.min(4.0, Math.max(1.5, tabLen * 0.35));
+  const wallCornerR = Math.min(3.5, Math.max(1.5, wallExtend * 0.12));
+  const notchR = thumbNotch ? Math.min(params.thumbNotchRadius, outerL * 0.25, wallExtend * 0.65) : 0;
+
+  // 1. CUT PERIMETER & CREASES
   if (isVGroove) {
-    // Milled rigid greyboard cruciform with corner relief chamfers (0.5 * T) for clean 90° folding
-    const relief = Math.min(T * 0.65, wallExtend * 0.25);
-    const notchR = thumbNotch ? Math.min(params.thumbNotchRadius, outerL * 0.25, wallExtend * 0.65) : 0;
-
-    // Top Wall (North)
-    const pts: Array<[number, number]> = [
-      [fx0, by0],
-      [fx1, by0],
-      [fx1, fy0 - relief],
-      [fx1 + relief, fy0],
-      // East Wall
-      [bx1, fy0],
-      [bx1, fy1],
-      [fx1 + relief, fy1],
-      [fx1, fy1 + relief],
-    ];
-
-    // Bottom Wall (South) with optional thumb notch
-    if (thumbNotch && notchR > 1) {
-      pts.push([fx1, by1]);
-      pts.push([cx + notchR, by1]);
-      // Draw arc inward into South wall
-      entities.push({
-        kind: 'arc',
-        layer: 'CUT',
-        cx,
-        cy: by1,
-        r: notchR,
-        startAngle: Math.PI,
-        endAngle: 2 * Math.PI,
-      });
-      pts.push([cx - notchR, by1]);
-    } else {
-      pts.push([fx1, by1]);
-    }
-
-    pts.push(
-      [fx0, by1],
-      [fx0, fy1 + relief],
-      [fx0 - relief, fy1],
-      // West Wall
-      [bx0, fy1],
-      [bx0, fy0],
-      [fx0 - relief, fy0],
-      [fx0, fy0 - relief],
-      [fx0, by0]
-    );
-
-    // Connect segments properly (skipping the thumb notch chord)
-    for (let i = 0; i < pts.length - 1; i++) {
-      const a = pts[i];
-      const b = pts[i + 1];
-      if (thumbNotch && notchR > 1 && Math.abs(a[1] - by1) < 1e-4 && Math.abs(b[1] - by1) < 1e-4 && Math.abs(a[0] - (cx + notchR)) < 1e-4) {
-        continue;
-      }
-      addLine(entities, 'CUT', a[0], a[1], b[0], b[1]);
-    }
-
-    // V-GROOVE Centerlines (on CREASE) + Milled Kerf Shoulder Lines (on V_GROOVE)
     const halfK = vGrooveKerf / 2;
-    // Horizontal grooves (North & South folds)
-    addLine(entities, 'CREASE', fx0, fy0, fx1, fy0);
-    addLine(entities, 'V_GROOVE', fx0, fy0 - halfK, fx1, fy0 - halfK);
-    addLine(entities, 'V_GROOVE', fx0, fy0 + halfK, fx1, fy0 + halfK);
 
-    addLine(entities, 'CREASE', fx0, fy1, fx1, fy1);
-    addLine(entities, 'V_GROOVE', fx0, fy1 - halfK, fx1, fy1 - halfK);
-    addLine(entities, 'V_GROOVE', fx0, fy1 + halfK, fx1, fy1 + halfK);
+    if (isEW) {
+      // North Wall (plain, full outerL span)
+      addPolyline(entities, 'CUT', [
+        [fx0, fy0],
+        [fx0, by0],
+        [fx1, by0],
+        [fx1, fy0],
+      ]);
 
-    // Vertical grooves (West & East folds)
-    addLine(entities, 'CREASE', fx0, fy0, fx0, fy1);
-    addLine(entities, 'V_GROOVE', fx0 - halfK, fy0, fx0 - halfK, fy1);
-    addLine(entities, 'V_GROOVE', fx0 + halfK, fy0, fx0 + halfK, fy1);
-
-    addLine(entities, 'CREASE', fx1, fy0, fx1, fy1);
-    addLine(entities, 'V_GROOVE', fx1 - halfK, fy0, fx1 - halfK, fy1);
-    addLine(entities, 'V_GROOVE', fx1 + halfK, fy0, fx1 + halfK, fy1);
-  } else {
-    // Double-Crease Die-Cut Board with rounded outer wall corners and rounded corner glue/stay tabs
-    const tabLen = Math.min(18, Math.max(8, wallExtend * 0.45));
-    const tabSetback = T; // Setback so tucked corner flap clears outer wall thickness
-    const taper = Math.min(4, wallExtend * 0.15);
-    const notchR = thumbNotch ? Math.min(params.thumbNotchRadius, outerL * 0.25, wallExtend * 0.65) : 0;
-    const wallCornerR = Math.min(3.5, Math.max(1.5, wallExtend * 0.12));
-    const tabTipR = Math.min(4.0, Math.max(1.8, tabLen * 0.35));
-
-    // North Wall (rounded top-left and top-right corners)
-    addFilletedPolyline(
-      entities,
-      'CUT',
-      [
-        [ox0, oy0],
-        [ox0, by0],
-        [ox1, by0],
-        [ox1, oy0],
-      ],
-      [0, wallCornerR, wallCornerR, 0],
-      false
-    );
-
-    // South Wall (rounded bottom-left and bottom-right corners, optional thumb notch)
-    if (thumbNotch && notchR > 1) {
-      addFilletedPolyline(
-        entities,
-        'CUT',
-        [
-          [ox1, oy1],
-          [ox1, by1],
+      // South Wall (plain, full outerL span, optional thumb notch)
+      if (thumbNotch && notchR > 1) {
+        addPolyline(entities, 'CUT', [
+          [fx1, fy1],
+          [fx1, by1],
           [cx + notchR, by1],
-        ],
-        [0, wallCornerR, 0],
-        false
-      );
-      entities.push({
-        kind: 'arc',
-        layer: 'CUT',
-        cx,
-        cy: by1,
-        r: notchR,
-        startAngle: Math.PI,
-        endAngle: 2 * Math.PI,
-      });
-      addFilletedPolyline(
-        entities,
-        'CUT',
-        [
+        ]);
+        entities.push({
+          kind: 'arc',
+          layer: 'CUT',
+          cx,
+          cy: by1,
+          r: notchR,
+          startAngle: Math.PI,
+          endAngle: 2 * Math.PI,
+        });
+        addPolyline(entities, 'CUT', [
           [cx - notchR, by1],
-          [ox0, by1],
-          [ox0, oy1],
-        ],
-        [0, wallCornerR, 0],
-        false
-      );
-    } else {
+          [fx0, by1],
+          [fx0, fy1],
+        ]);
+      } else {
+        addPolyline(entities, 'CUT', [
+          [fx1, fy1],
+          [fx1, by1],
+          [fx0, by1],
+          [fx0, fy1],
+        ]);
+      }
+
+      // West Wall (shortened by T at N/S corners so adjacent walls never collide) + Rounded Corner Glue Flaps
       addFilletedPolyline(
         entities,
         'CUT',
         [
-          [ox1, oy1],
-          [ox1, by1],
-          [ox0, by1],
-          [ox0, oy1],
+          [fx0, fy0],
+          [fx0, fy0 + tabSetback],
+          [fx0 - tabSetback, fy0 + tabSetback],
+          [fx0 - tabSetback, fy0 + tabSetback - tabLen],
+          [bx0 + taper, fy0 + tabSetback - tabLen],
+          [bx0, fy0 + tabSetback],
+          [bx0, fy1 - tabSetback],
+          [bx0 + taper, fy1 - tabSetback + tabLen],
+          [fx0 - tabSetback, fy1 - tabSetback + tabLen],
+          [fx0 - tabSetback, fy1 - tabSetback],
+          [fx0, fy1 - tabSetback],
+          [fx0, fy1],
+        ],
+        [0, 0, 0, tabTipR, tabTipR, 0, 0, tabTipR, tabTipR, 0, 0, 0],
+        false
+      );
+
+      // East Wall (shortened by T at N/S corners) + Rounded Corner Glue Flaps
+      addFilletedPolyline(
+        entities,
+        'CUT',
+        [
+          [fx1, fy0],
+          [fx1, fy0 + tabSetback],
+          [fx1 + tabSetback, fy0 + tabSetback],
+          [fx1 + tabSetback, fy0 + tabSetback - tabLen],
+          [bx1 - taper, fy0 + tabSetback - tabLen],
+          [bx1, fy0 + tabSetback],
+          [bx1, fy1 - tabSetback],
+          [bx1 - taper, fy1 - tabSetback + tabLen],
+          [fx1 + tabSetback, fy1 - tabSetback + tabLen],
+          [fx1 + tabSetback, fy1 - tabSetback],
+          [fx1, fy1 - tabSetback],
+          [fx1, fy1],
+        ],
+        [0, 0, 0, tabTipR, tabTipR, 0, 0, tabTipR, tabTipR, 0, 0, 0],
+        false
+      );
+
+      // V-GROOVE Centerlines & Kerf Shoulders (West & East wall hinges shortened by T at corners)
+      addLine(entities, 'CREASE', fx0, fy0, fx1, fy0);
+      addLine(entities, 'V_GROOVE', fx0, fy0 - halfK, fx1, fy0 - halfK);
+      addLine(entities, 'V_GROOVE', fx0, fy0 + halfK, fx1, fy0 + halfK);
+
+      addLine(entities, 'CREASE', fx0, fy1, fx1, fy1);
+      addLine(entities, 'V_GROOVE', fx0, fy1 - halfK, fx1, fy1 - halfK);
+      addLine(entities, 'V_GROOVE', fx0, fy1 + halfK, fx1, fy1 + halfK);
+
+      addLine(entities, 'CREASE', fx0, fy0 + tabSetback, fx0, fy1 - tabSetback);
+      addLine(entities, 'V_GROOVE', fx0 - halfK, fy0 + tabSetback, fx0 - halfK, fy1 - tabSetback);
+      addLine(entities, 'V_GROOVE', fx0 + halfK, fy0 + tabSetback, fx0 + halfK, fy1 - tabSetback);
+
+      addLine(entities, 'CREASE', fx1, fy0 + tabSetback, fx1, fy1 - tabSetback);
+      addLine(entities, 'V_GROOVE', fx1 - halfK, fy0 + tabSetback, fx1 - halfK, fy1 - tabSetback);
+      addLine(entities, 'V_GROOVE', fx1 + halfK, fy0 + tabSetback, fx1 + halfK, fy1 - tabSetback);
+
+      // Horizontal Glue Flap Scores
+      const flapScores: Array<[number, number, number]> = [
+        [bx0, fx0 - tabSetback, fy0 + tabSetback],
+        [bx0, fx0 - tabSetback, fy1 - tabSetback],
+        [fx1 + tabSetback, bx1, fy0 + tabSetback],
+        [fx1 + tabSetback, bx1, fy1 - tabSetback],
+      ];
+      for (const [sx0, sx1, sy] of flapScores) {
+        addLine(entities, 'CREASE', sx0, sy, sx1, sy);
+        addLine(entities, 'V_GROOVE', sx0, sy - halfK, sx1, sy - halfK);
+        addLine(entities, 'V_GROOVE', sx0, sy + halfK, sx1, sy + halfK);
+      }
+    } else {
+      // North-South Glue Flaps (Lid: West/East walls full outerW; North/South walls shortened by T at E/W corners)
+      // West Wall (plain, full outerW span)
+      addPolyline(entities, 'CUT', [
+        [fx0, fy0],
+        [bx0, fy0],
+        [bx0, fy1],
+        [fx0, fy1],
+      ]);
+
+      // East Wall (plain, full outerW span)
+      addPolyline(entities, 'CUT', [
+        [fx1, fy0],
+        [bx1, fy0],
+        [bx1, fy1],
+        [fx1, fy1],
+      ]);
+
+      // North Wall (shortened by T at W/E corners) + Rounded Corner Glue Flaps (NW & NE)
+      addFilletedPolyline(
+        entities,
+        'CUT',
+        [
+          [fx0, fy0],
+          [fx0 + tabSetback, fy0],
+          [fx0 + tabSetback, fy0 - tabSetback],
+          [fx0 + tabSetback - tabLen, fy0 - tabSetback],
+          [fx0 + tabSetback - tabLen, by0 + taper],
+          [fx0 + tabSetback, by0],
+          [fx1 - tabSetback, by0],
+          [fx1 - tabSetback + tabLen, by0 + taper],
+          [fx1 - tabSetback + tabLen, fy0 - tabSetback],
+          [fx1 - tabSetback, fy0 - tabSetback],
+          [fx1 - tabSetback, fy0],
+          [fx1, fy0],
+        ],
+        [0, 0, 0, tabTipR, tabTipR, 0, 0, tabTipR, tabTipR, 0, 0, 0],
+        false
+      );
+
+      // South Wall (shortened by T at W/E corners) + Rounded Corner Glue Flaps (SW & SE)
+      if (thumbNotch && notchR > 1) {
+        addFilletedPolyline(
+          entities,
+          'CUT',
+          [
+            [fx1, fy1],
+            [fx1 - tabSetback, fy1],
+            [fx1 - tabSetback, fy1 + tabSetback],
+            [fx1 - tabSetback + tabLen, fy1 + tabSetback],
+            [fx1 - tabSetback + tabLen, by1 - taper],
+            [fx1 - tabSetback, by1],
+            [cx + notchR, by1],
+          ],
+          [0, 0, 0, tabTipR, tabTipR, 0, 0],
+          false
+        );
+        entities.push({
+          kind: 'arc',
+          layer: 'CUT',
+          cx,
+          cy: by1,
+          r: notchR,
+          startAngle: Math.PI,
+          endAngle: 2 * Math.PI,
+        });
+        addFilletedPolyline(
+          entities,
+          'CUT',
+          [
+            [cx - notchR, by1],
+            [fx0 + tabSetback, by1],
+            [fx0 + tabSetback - tabLen, by1 - taper],
+            [fx0 + tabSetback - tabLen, fy1 + tabSetback],
+            [fx0 + tabSetback, fy1 + tabSetback],
+            [fx0 + tabSetback, fy1],
+            [fx0, fy1],
+          ],
+          [0, 0, tabTipR, tabTipR, 0, 0, 0],
+          false
+        );
+      } else {
+        addFilletedPolyline(
+          entities,
+          'CUT',
+          [
+            [fx1, fy1],
+            [fx1 - tabSetback, fy1],
+            [fx1 - tabSetback, fy1 + tabSetback],
+            [fx1 - tabSetback + tabLen, fy1 + tabSetback],
+            [fx1 - tabSetback + tabLen, by1 - taper],
+            [fx1 - tabSetback, by1],
+            [fx0 + tabSetback, by1],
+            [fx0 + tabSetback - tabLen, by1 - taper],
+            [fx0 + tabSetback - tabLen, fy1 + tabSetback],
+            [fx0 + tabSetback, fy1 + tabSetback],
+            [fx0 + tabSetback, fy1],
+            [fx0, fy1],
+          ],
+          [0, 0, 0, tabTipR, tabTipR, 0, 0, tabTipR, tabTipR, 0, 0, 0],
+          false
+        );
+      }
+
+      // V-GROOVE Centerlines & Kerf Shoulders (North & South wall hinges shortened by T at corners)
+      addLine(entities, 'CREASE', fx0 + tabSetback, fy0, fx1 - tabSetback, fy0);
+      addLine(entities, 'V_GROOVE', fx0 + tabSetback, fy0 - halfK, fx1 - tabSetback, fy0 - halfK);
+      addLine(entities, 'V_GROOVE', fx0 + tabSetback, fy0 + halfK, fx1 - tabSetback, fy0 + halfK);
+
+      addLine(entities, 'CREASE', fx0 + tabSetback, fy1, fx1 - tabSetback, fy1);
+      addLine(entities, 'V_GROOVE', fx0 + tabSetback, fy1 - halfK, fx1 - tabSetback, fy1 - halfK);
+      addLine(entities, 'V_GROOVE', fx0 + tabSetback, fy1 + halfK, fx1 - tabSetback, fy1 + halfK);
+
+      addLine(entities, 'CREASE', fx0, fy0, fx0, fy1);
+      addLine(entities, 'V_GROOVE', fx0 - halfK, fy0, fx0 - halfK, fy1);
+      addLine(entities, 'V_GROOVE', fx0 + halfK, fy0, fx0 + halfK, fy1);
+
+      addLine(entities, 'CREASE', fx1, fy0, fx1, fy1);
+      addLine(entities, 'V_GROOVE', fx1 - halfK, fy0, fx1 - halfK, fy1);
+      addLine(entities, 'V_GROOVE', fx1 + halfK, fy0, fx1 + halfK, fy1);
+
+      // Vertical Glue Flap Scores
+      const vFlapScores: Array<[number, number, number]> = [
+        [fx0 + tabSetback, by0, fy0 - tabSetback],
+        [fx1 - tabSetback, by0, fy0 - tabSetback],
+        [fx0 + tabSetback, fy1 + tabSetback, by1],
+        [fx1 - tabSetback, fy1 + tabSetback, by1],
+      ];
+      for (const [sx, sy0, sy1] of vFlapScores) {
+        addLine(entities, 'CREASE', sx, sy0, sx, sy1);
+        addLine(entities, 'V_GROOVE', sx - halfK, sy0, sx - halfK, sy1);
+        addLine(entities, 'V_GROOVE', sx + halfK, sy0, sx + halfK, sy1);
+      }
+    }
+  } else {
+    // Double-Crease Die-Cut Board with rounded outer wall corners, T corner relief, and rounded corner glue flaps
+    if (isEW) {
+      // North Wall (full ox0..ox1, rounded outer corners)
+      addFilletedPolyline(
+        entities,
+        'CUT',
+        [
+          [ox0, fy0],
+          [ox0, by0],
+          [ox1, by0],
+          [ox1, fy0],
         ],
         [0, wallCornerR, wallCornerR, 0],
         false
       );
+
+      // South Wall (full ox0..ox1, rounded outer corners, optional thumb notch)
+      if (thumbNotch && notchR > 1) {
+        addFilletedPolyline(
+          entities,
+          'CUT',
+          [
+            [ox1, fy1],
+            [ox1, by1],
+            [cx + notchR, by1],
+          ],
+          [0, wallCornerR, 0],
+          false
+        );
+        entities.push({
+          kind: 'arc',
+          layer: 'CUT',
+          cx,
+          cy: by1,
+          r: notchR,
+          startAngle: Math.PI,
+          endAngle: 2 * Math.PI,
+        });
+        addFilletedPolyline(
+          entities,
+          'CUT',
+          [
+            [cx - notchR, by1],
+            [ox0, by1],
+            [ox0, fy1],
+          ],
+          [0, wallCornerR, 0],
+          false
+        );
+      } else {
+        addFilletedPolyline(
+          entities,
+          'CUT',
+          [
+            [ox1, fy1],
+            [ox1, by1],
+            [ox0, by1],
+            [ox0, fy1],
+          ],
+          [0, wallCornerR, wallCornerR, 0],
+          false
+        );
+      }
+
+      // West Wall (shortened to fy0..fy1) + Rounded Corner Flaps (NW & SW)
+      addFilletedPolyline(
+        entities,
+        'CUT',
+        [
+          [ox0, fy0],
+          [ox0 - tabSetback, fy0],
+          [ox0 - tabSetback, fy0 - tabLen],
+          [bx0 + taper, fy0 - tabLen],
+          [bx0, fy0],
+          [bx0, fy1],
+          [bx0 + taper, fy1 + tabLen],
+          [ox0 - tabSetback, fy1 + tabLen],
+          [ox0 - tabSetback, fy1],
+          [ox0, fy1],
+        ],
+        [0, 0, tabTipR, tabTipR, 0, 0, tabTipR, tabTipR, 0, 0],
+        false
+      );
+
+      // East Wall (shortened to fy0..fy1) + Rounded Corner Flaps (NE & SE)
+      addFilletedPolyline(
+        entities,
+        'CUT',
+        [
+          [ox1, fy0],
+          [ox1 + tabSetback, fy0],
+          [ox1 + tabSetback, fy0 - tabLen],
+          [bx1 - taper, fy0 - tabLen],
+          [bx1, fy0],
+          [bx1, fy1],
+          [bx1 - taper, fy1 + tabLen],
+          [ox1 + tabSetback, fy1 + tabLen],
+          [ox1 + tabSetback, fy1],
+          [ox1, fy1],
+        ],
+        [0, 0, tabTipR, tabTipR, 0, 0, tabTipR, tabTipR, 0, 0],
+        false
+      );
+
+      // Flap fold scores
+      addLine(entities, 'CREASE', bx0, fy0, ox0 - tabSetback, fy0);
+      addLine(entities, 'CREASE', bx0, fy1, ox0 - tabSetback, fy1);
+      addLine(entities, 'CREASE', ox1 + tabSetback, fy0, bx1, fy0);
+      addLine(entities, 'CREASE', ox1 + tabSetback, fy1, bx1, fy1);
+
+      // Double-Crease Main Wall Lines (Inner & Outer scores spaced by T)
+      addLine(entities, 'CREASE', ox0, fy0, ox1, fy0);
+      addLine(entities, 'CREASE', ox0, oy0, ox1, oy0);
+      addLine(entities, 'CREASE', ox0, fy1, ox1, fy1);
+      addLine(entities, 'CREASE', ox0, oy1, ox1, oy1);
+      addLine(entities, 'CREASE', fx0, fy0, fx0, fy1);
+      addLine(entities, 'CREASE', ox0, fy0, ox0, fy1);
+      addLine(entities, 'CREASE', fx1, fy0, fx1, fy1);
+      addLine(entities, 'CREASE', ox1, fy0, ox1, fy1);
+    } else {
+      // North-South Flaps in Double-Crease Mode (for Lid)
+      // West Wall (full oy0..oy1, rounded outer corners)
+      addFilletedPolyline(
+        entities,
+        'CUT',
+        [
+          [fx0, oy0],
+          [bx0, oy0],
+          [bx0, oy1],
+          [fx0, oy1],
+        ],
+        [0, wallCornerR, wallCornerR, 0],
+        false
+      );
+
+      // East Wall (full oy0..oy1, rounded outer corners)
+      addFilletedPolyline(
+        entities,
+        'CUT',
+        [
+          [fx1, oy0],
+          [bx1, oy0],
+          [bx1, oy1],
+          [fx1, oy1],
+        ],
+        [0, wallCornerR, wallCornerR, 0],
+        false
+      );
+
+      // North Wall (shortened to fx0..fx1) + Rounded Corner Flaps (NW & NE)
+      addFilletedPolyline(
+        entities,
+        'CUT',
+        [
+          [fx0, oy0],
+          [fx0, oy0 - tabSetback],
+          [fx0 - tabLen, oy0 - tabSetback],
+          [fx0 - tabLen, by0 + taper],
+          [fx0, by0],
+          [fx1, by0],
+          [fx1 + tabLen, by0 + taper],
+          [fx1 + tabLen, oy0 - tabSetback],
+          [fx1, oy0 - tabSetback],
+          [fx1, oy0],
+        ],
+        [0, 0, tabTipR, tabTipR, 0, 0, tabTipR, tabTipR, 0, 0],
+        false
+      );
+
+      // South Wall (shortened to fx0..fx1) + Rounded Corner Flaps (SW & SE)
+      if (thumbNotch && notchR > 1) {
+        addFilletedPolyline(
+          entities,
+          'CUT',
+          [
+            [fx1, oy1],
+            [fx1, oy1 + tabSetback],
+            [fx1 + tabLen, oy1 + tabSetback],
+            [fx1 + tabLen, by1 - taper],
+            [fx1, by1],
+            [cx + notchR, by1],
+          ],
+          [0, 0, tabTipR, tabTipR, 0, 0],
+          false
+        );
+        entities.push({
+          kind: 'arc',
+          layer: 'CUT',
+          cx,
+          cy: by1,
+          r: notchR,
+          startAngle: Math.PI,
+          endAngle: 2 * Math.PI,
+        });
+        addFilletedPolyline(
+          entities,
+          'CUT',
+          [
+            [cx - notchR, by1],
+            [fx0, by1],
+            [fx0 - tabLen, by1 - taper],
+            [fx0 - tabLen, oy1 + tabSetback],
+            [fx0, oy1 + tabSetback],
+            [fx0, oy1],
+          ],
+          [0, 0, tabTipR, tabTipR, 0, 0],
+          false
+        );
+      } else {
+        addFilletedPolyline(
+          entities,
+          'CUT',
+          [
+            [fx1, oy1],
+            [fx1, oy1 + tabSetback],
+            [fx1 + tabLen, oy1 + tabSetback],
+            [fx1 + tabLen, by1 - taper],
+            [fx1, by1],
+            [fx0, by1],
+            [fx0 - tabLen, by1 - taper],
+            [fx0 - tabLen, oy1 + tabSetback],
+            [fx0, oy1 + tabSetback],
+            [fx0, oy1],
+          ],
+          [0, 0, tabTipR, tabTipR, 0, 0, tabTipR, tabTipR, 0, 0],
+          false
+        );
+      }
+
+      // Vertical Flap Fold Scores
+      addLine(entities, 'CREASE', fx0, by0, fx0, oy0 - tabSetback);
+      addLine(entities, 'CREASE', fx1, by0, fx1, oy0 - tabSetback);
+      addLine(entities, 'CREASE', fx0, oy1 + tabSetback, fx0, by1);
+      addLine(entities, 'CREASE', fx1, oy1 + tabSetback, fx1, by1);
+
+      // Double-Crease Main Wall Lines (Inner & Outer scores spaced by T)
+      addLine(entities, 'CREASE', fx0, fy0, fx1, fy0);
+      addLine(entities, 'CREASE', fx0, oy0, fx1, oy0);
+      addLine(entities, 'CREASE', fx0, fy1, fx1, fy1);
+      addLine(entities, 'CREASE', fx0, oy1, fx1, oy1);
+      addLine(entities, 'CREASE', fx0, oy0, fx0, oy1);
+      addLine(entities, 'CREASE', ox0, oy0, ox0, oy1);
+      addLine(entities, 'CREASE', fx1, oy0, fx1, oy1);
+      addLine(entities, 'CREASE', ox1, oy0, ox1, oy1);
     }
-
-    // West Wall + Rounded Corner Tabs (North-West and South-West)
-    addFilletedPolyline(
-      entities,
-      'CUT',
-      [
-        [ox0, oy0],
-        [ox0 - tabSetback, oy0 - tabLen],
-        [bx0 + taper, oy0 - tabLen],
-        [bx0, oy0 - tabSetback],
-        [bx0, oy1 + tabSetback],
-        [bx0 + taper, oy1 + tabLen],
-        [ox0 - tabSetback, oy1 + tabLen],
-        [ox0, oy1],
-      ],
-      [0, tabTipR, tabTipR, wallCornerR, wallCornerR, tabTipR, tabTipR, 0],
-      false
-    );
-
-    // East Wall + Rounded Corner Tabs (North-East and South-East)
-    addFilletedPolyline(
-      entities,
-      'CUT',
-      [
-        [ox1, oy0],
-        [ox1 + tabSetback, oy0 - tabLen],
-        [bx1 - taper, oy0 - tabLen],
-        [bx1, oy0 - tabSetback],
-        [bx1, oy1 + tabSetback],
-        [bx1 - taper, oy1 + tabLen],
-        [ox1 + tabSetback, oy1 + tabLen],
-        [ox1, oy1],
-      ],
-      [0, tabTipR, tabTipR, wallCornerR, wallCornerR, tabTipR, tabTipR, 0],
-      false
-    );
-
-    // Double-Crease Lines (Inner score & Outer score spaced by T = doubleCreaseGap)
-    // North
-    addLine(entities, 'CREASE', ox0, fy0, ox1, fy0);
-    addLine(entities, 'CREASE', ox0, oy0, ox1, oy0);
-    // South
-    addLine(entities, 'CREASE', ox0, fy1, ox1, fy1);
-    addLine(entities, 'CREASE', ox0, oy1, ox1, oy1);
-    // West
-    addLine(entities, 'CREASE', fx0, oy0, fx0, oy1);
-    addLine(entities, 'CREASE', ox0, oy0, ox0, oy1);
-    // East
-    addLine(entities, 'CREASE', fx1, oy0, fx1, oy1);
-    addLine(entities, 'CREASE', ox1, oy0, ox1, oy1);
-
-    // Tab fold lines (compensated by T setback)
-    addLine(entities, 'CREASE', bx0, oy0 - tabSetback, ox0, oy0 - tabSetback);
-    addLine(entities, 'CREASE', bx0, oy1 + tabSetback, ox0, oy1 + tabSetback);
-    addLine(entities, 'CREASE', ox1, oy0 - tabSetback, bx1, oy0 - tabSetback);
-    addLine(entities, 'CREASE', ox1, oy1 + tabSetback, bx1, oy1 + tabSetback);
   }
 
   // Optional Magnet Recess Circles on South Wall (for Magnetic Clamshell Inner Tray)
@@ -815,18 +1128,19 @@ function buildDrawerSleeve(
   const bendAllowance = (Math.PI / 2) * params.kFactor * T;
 
   // Drawer slides along W axis (front/back open), sleeve wraps around L & H
+  // Add + T to sleeveInnerH to account for the Sleeve's internal folded glue lap thickness
   const sleeveInnerL = trayOuterL + 2 * wT + 2 * clear;
-  const sleeveInnerH = trayOuterH + 2 * wT + 2 * clear;
+  const sleeveInnerH = trayOuterH + 2 * wT + T + 2 * clear;
   const sleeveLength = trayOuterW + 2 * wT + 1.0;
 
   const panelTopOuter = sleeveInnerL + 2 * T;
   const panelSideOuter = sleeveInnerH + 2 * T;
 
-  // Panel widths along X: Top -> Right Side -> Bottom -> Left Side
+  // Panel widths along X: Top -> Right Side -> Bottom -> Left Side -> Glue Flap
   const pW1 = isVGroove ? panelTopOuter : sleeveInnerL + bendAllowance;
   const pW2 = isVGroove ? panelSideOuter : sleeveInnerH + bendAllowance;
   const gap = isVGroove ? 0 : T; // double-crease gap between adjacent folds
-  const glueLap = isVGroove ? 0 : 14;
+  const glueLap = Math.max(4, params.glueFlapLength);
 
   const x0 = originX;
   const x1 = x0 + pW1;
@@ -838,24 +1152,21 @@ function buildDrawerSleeve(
   const y0 = originY;
   const y1 = y0 + sleeveLength;
 
-  // Outer cut outline
-  if (glueLap > 0) {
-    addPolyline(
-      entities,
-      'CUT',
-      [
-        [x0, y0],
-        [x4, y0],
-        [x5, y0 + 5],
-        [x5, y1 - 5],
-        [x4, y1],
-        [x0, y1],
-      ],
-      true
-    );
-  } else {
-    addRect(entities, 'CUT', x0, y0, x4 - x0, sleeveLength);
-  }
+  // Outer cut outline with rounded glue flap corners
+  addFilletedPolyline(
+    entities,
+    'CUT',
+    [
+      [x0, y0],
+      [x4, y0],
+      [x5, y0 + 5],
+      [x5, y1 - 5],
+      [x4, y1],
+      [x0, y1],
+    ],
+    [0, 0, 3, 3, 0, 0],
+    true
+  );
 
   // Optional thumb notch on sleeve top panel at front edge (y1)
   const notchR = Math.min(params.thumbNotchRadius, panelTopOuter * 0.22);
@@ -872,9 +1183,9 @@ function buildDrawerSleeve(
     });
   }
 
-  // Crease / V-Groove fold lines at x1, x2, x3, x4
+  // Crease / V-Groove fold lines at panel folds + glue flap score (x4)
   const foldXs = isVGroove
-    ? [x1, x1 + pW2, x1 + pW2 + pW1]
+    ? [x1, x1 + pW2, x1 + pW2 + pW1, x4]
     : [x1, x1 + gap, x2, x2 + gap, x3, x3 + gap, x4];
 
   for (const fx of foldXs) {
@@ -1120,7 +1431,7 @@ export function generateRigidBoxDieline(params: BoxParams, scope: PartScope = 'a
   let cursorX = 0;
 
   if (params.style === 'telescoping') {
-    // 1. Base Tray
+    // 1. Base Tray (East-West glue flaps fold inside North/South walls)
     if (scope === 'all' || scope === 'primary') {
       const base = buildRigidTray({
         originX: cursorX,
@@ -1131,15 +1442,17 @@ export function generateRigidBoxDieline(params: BoxParams, scope: PartScope = 'a
         params,
         partCode: 'BASE-01',
         partTitle: 'Base Rigid Tray',
+        flapOrientation: 'east-west',
       });
       entities.push(...base.entities);
       components.push(base.summary);
       cursorX = base.bounds.maxX + partGap;
     }
 
-    // 2. Telescoping Lid (automatically compensated for Base Board T + Wrap T + Fit Clearance)
+    // 2. Telescoping Lid (North-South glue flaps fold inside East/West walls!)
+    // Lid Length (L) adds +2*T so folded N/S glue flaps clear Base East/West walls with exact fitClearance
     if (scope === 'all' || scope === 'secondary') {
-      const lidInnerL = params.length + 2 * lidInnerOffset;
+      const lidInnerL = params.length + 2 * lidInnerOffset + 2 * T;
       const lidInnerW = params.width + 2 * lidInnerOffset;
       const lid = buildRigidTray({
         originX: cursorX,
@@ -1150,18 +1463,18 @@ export function generateRigidBoxDieline(params: BoxParams, scope: PartScope = 'a
         params,
         partCode: 'LID-01',
         partTitle: 'Telescoping Lid',
+        flapOrientation: 'north-south',
       });
       entities.push(...lid.entities);
       components.push(lid.summary);
     }
   } else if (params.style === 'shoulder') {
     // Neck / Shoulder Rigid Box:
-    // L x W = usable interior cavity inside the inner Neck.
-    // Neck outer = (L + 2T) x (W + 2T).
-    // Base & Lid share identical outer dimensions so they meet flush along the shoulder reveal!
+    // Base uses East-West flaps (2*T inside N/S walls), Lid uses North-South flaps (2*T inside E/W walls).
+    // Both Base & Lid share identical outer dimensions so they meet flush externally and clear Neck + folded flaps internally!
     const neckWrapClear = wT + clear * 0.5;
-    const baseInnerL = params.length + 2 * T + 2 * neckWrapClear;
-    const baseInnerW = params.width + 2 * T + 2 * neckWrapClear;
+    const baseInnerL = params.length + 2 * T + 2 * neckWrapClear + 2 * T;
+    const baseInnerW = params.width + 2 * T + 2 * neckWrapClear + 2 * T;
     const baseInnerH = params.height;
     const lidInnerH = params.lidHeight;
     const neckH = Math.max(15, baseInnerH + params.shoulderReveal + lidInnerH - 2.5);
@@ -1176,6 +1489,7 @@ export function generateRigidBoxDieline(params: BoxParams, scope: PartScope = 'a
         params,
         partCode: 'BASE-01',
         partTitle: 'Shoulder Base Tray',
+        flapOrientation: 'east-west',
       });
       entities.push(...base.entities);
       components.push(base.summary);
@@ -1192,6 +1506,7 @@ export function generateRigidBoxDieline(params: BoxParams, scope: PartScope = 'a
         params,
         partCode: 'LID-01',
         partTitle: 'Flush Shoulder Lid',
+        flapOrientation: 'north-south',
       });
       entities.push(...lid.entities);
       components.push(lid.summary);
@@ -1208,6 +1523,7 @@ export function generateRigidBoxDieline(params: BoxParams, scope: PartScope = 'a
         params,
         partCode: 'NECK-01',
         partTitle: 'Inner Shoulder Collar',
+        flapOrientation: 'east-west',
       });
       entities.push(...neck.entities);
       components.push(neck.summary);

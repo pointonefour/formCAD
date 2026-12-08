@@ -482,6 +482,34 @@ export function ParameterSidebar({
           </div>
         )}
 
+        {/* Glue Flap Extent Control */}
+        <div className="mt-3 pt-3 border-t border-slate-100">
+          <div className="grid grid-cols-2 gap-2.5 items-end">
+            <NumericField
+              label="Glue Flap Extent"
+              valueMm={params.glueFlapLength}
+              unit={params.unit}
+              minMm={4}
+              maxMm={80}
+              stepMm={1}
+              decimals={params.unit === 'in' ? 3 : 1}
+              onChangeMm={(v) => update('glueFlapLength', v)}
+            />
+            <div className="pb-2">
+              <input
+                type="range"
+                min={4}
+                max={60}
+                step={0.5}
+                value={Math.min(60, params.glueFlapLength)}
+                onChange={(e) => update('glueFlapLength', parseFloat(e.target.value))}
+                aria-label="Glue flap extent slider"
+                className="w-full accent-blue-600 cursor-pointer"
+              />
+            </div>
+          </div>
+        </div>
+
         {/* Live Automatic Crease Formula Readout */}
         <div className="mt-3 p-2.5 bg-slate-50 border border-slate-200 rounded text-xs">
           <div className="flex items-center justify-between text-slate-600">
