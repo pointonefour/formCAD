@@ -1,0 +1,6 @@
+{
+  "name": "FormaCAD — Rigid Box Dieline Generator",
+  "description": "Parametric CAD dieline generator for custom rigid boxes with automatic material thickness crease compensation and production SVG/DXF export.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

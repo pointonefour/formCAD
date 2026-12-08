@@ -1,0 +1,210 @@
+import { BoxParams, GeneratedDieline } from '../types/dieline';
+import { formatDim } from '../engine/presets';
+
+interface SpecSheetViewProps {
+  dieline: GeneratedDieline;
+  params: BoxParams;
+}
+
+const MILL_SHEETS = [
+  { name: 'Standard Greyboard Sheet (787 × 1092 mm)', w: 787, h: 1092 },
+  { name: 'Large Format Board (889 × 1194 mm)', w: 889, h: 1194 },
+  { name: 'Euro Mill Sheet (1000 × 1400 mm)', w: 1000, h: 1400 },
+];
+
+export function SpecSheetView({ dieline, params }: SpecSheetViewProps) {
+  const unit = params.unit;
+  const comp = dieline.compensationSummary;
+
+  const computeNesting = (sheetW: number, sheetH: number, blankW: number, blankH: number) => {
+    const gap = 8; // 8mm die-cut stripping gutter
+    const fitNormal =
+      Math.floor((sheetW - 20) / (blankW + gap)) * Math.floor((sheetH - 20) / (blankH + gap));
+    const fitRotated =
+      Math.floor((sheetW - 20) / (blankH + gap)) * Math.floor((sheetH - 20) / (blankW + gap));
+    const best = Math.max(fitNormal, fitRotated);
+    const yieldPct = ((best * blankW * blankH) / (sheetW * sheetH)) * 100;
+    return {
+      ups: best,
+      orientation: fitRotated > fitNormal ? 'Rotated 90°' : 'Grain Standard',
+      yieldPct: Math.min(99.9, yieldPct),
+    };
+  };
+
+  return (
+    <div className="flex-1 bg-slate-50 h-[calc(100vh-3.5rem)] overflow-y-auto p-6 lg:p-8">
+      <div className="max-w-5xl mx-auto space-y-8">
+        {/* Header block */}
+        <div className="flex flex-wrap items-end justify-between gap-4 pb-5 border-b border-slate-200">
+          <div>
+            <div className="text-xs font-mono text-slate-500">
+              {params.partNumber} · {params.style.toUpperCase()} RIGID CONSTRUCTION
+            </div>
+            <h1 className="text-2xl font-bold text-slate-900 mt-1">{params.partName}</h1>
+            <p className="text-sm text-slate-600 mt-1">{params.materialLabel}</p>
+          </div>
+          <div className="text-right font-mono text-xs text-slate-600 tabular-nums">
+            <div>
+              INTERNAL CAVITY: {formatDim(params.length, unit, 1)} × {formatDim(params.width, unit, 1)} ×{' '}
+              {formatDim(params.height, unit, 1)} {unit}
+            </div>
+            <div className="mt-1">
+              CALIPER T: {formatDim(params.boardThickness, unit, 2)} {unit} · WRAP:{' '}
+              {formatDim(params.wrapThickness, unit, 2)} {unit}
+            </div>
+          </div>
+        </div>
+
+        {/* Crease & Thickness Compensation Engineering Summary */}
+        <section>
+          <h2 className="text-sm font-semibold text-slate-900 mb-3">
+            01. Material Thickness &amp; Crease Compensation Formulas
+          </h2>
+          <div className="grid grid-cols-1 md:grid-cols-4 gap-px bg-slate-200 border border-slate-200 rounded-md overflow-hidden">
+            <div className="bg-white p-4">
+              <div className="text-xs text-slate-500">Board Caliper (T)</div>
+              <div className="text-xl font-mono font-semibold text-slate-900 tabular-nums mt-1">
+                {formatDim(comp.boardThickness, unit, 2)}{' '}
+                <span className="text-xs font-normal text-slate-400">{unit}</span>
+              </div>
+              <div className="text-[11px] text-slate-500 mt-1">
+                Outer dim = Inner + 2T
+              </div>
+            </div>
+            <div className="bg-white p-4">
+              <div className="text-xs text-slate-500">
+                {comp.method === 'v-groove' ? 'V-Groove Kerf Width' : 'Double-Crease Gap'}
+              </div>
+              <div className="text-xl font-mono font-semibold text-blue-600 tabular-nums mt-1">
+                {formatDim(comp.method === 'v-groove' ? comp.vGrooveKerf : comp.doubleCreaseGap, unit, 2)}{' '}
+                <span className="text-xs font-normal text-slate-400">{unit}</span>
+              </div>
+              <div className="text-[11px] text-slate-500 mt-1 font-mono">
+                {comp.method === 'v-groove' ? '2·(T−web)·tan(θ/2)' : 'Δ = 1.0 × T'}
+              </div>
+            </div>
+            <div className="bg-white p-4">
+              <div className="text-xs text-slate-500">
+                {comp.method === 'v-groove' ? 'Milled Cut Depth' : '90° Bend Allowance'}
+              </div>
+              <div className="text-xl font-mono font-semibold text-slate-900 tabular-nums mt-1">
+                {formatDim(comp.method === 'v-groove' ? comp.vGrooveDepth : comp.bendAllowance, unit, 2)}{' '}
+                <span className="text-xs font-normal text-slate-400">{unit}</span>
+              </div>
+              <div className="text-[11px] text-slate-500 mt-1 font-mono">
+                {comp.method === 'v-groove'
+                  ? `Web ${formatDim(params.vGrooveWeb, unit, 2)}${unit} retained`
+                  : `(π/2) × K(${params.kFactor}) × T`}
+              </div>
+            </div>
+            <div className="bg-white p-4">
+              <div className="text-xs text-slate-500">Telescoping / Hinge Offset</div>
+              <div className="text-xl font-mono font-semibold text-slate-900 tabular-nums mt-1">
+                {formatDim(params.style === 'magnetic' ? comp.hingeGutter : comp.lidInnerOffset, unit, 2)}{' '}
+                <span className="text-xs font-normal text-slate-400">{unit}</span>
+              </div>
+              <div className="text-[11px] text-slate-500 mt-1 font-mono">
+                {params.style === 'magnetic' ? 'Gutter = 2T + 0.6mm' : 'T + Wrap + Clearance'}
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* Component BOM & Blank Dimensions Table */}
+        <section>
+          <h2 className="text-sm font-semibold text-slate-900 mb-3">
+            02. Component Cut Sheet &amp; Blank Schedule
+          </h2>
+          <div className="bg-white border border-slate-200 rounded-md overflow-x-auto">
+            <table className="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr className="border-b border-slate-200 bg-slate-50 text-slate-600">
+                  <th className="py-2.5 px-3 font-semibold">Part Code</th>
+                  <th className="py-2.5 px-3 font-semibold">Component</th>
+                  <th className="py-2.5 px-3 font-semibold text-right">Assembled Outer ({unit})</th>
+                  <th className="py-2.5 px-3 font-semibold text-right">Flat Board Blank ({unit})</th>
+                  <th className="py-2.5 px-3 font-semibold text-right">Wrap Sheet ({unit})</th>
+                  <th className="py-2.5 px-3 font-semibold text-right">Cut / Crease ({unit})</th>
+                  <th className="py-2.5 px-3 font-semibold">Engineering Notes</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {dieline.components.map((c) => (
+                  <tr key={c.id} className="hover:bg-slate-50/70">
+                    <td className="py-3 px-3 font-mono font-semibold text-slate-900 whitespace-nowrap">
+                      {c.code}
+                    </td>
+                    <td className="py-3 px-3 text-slate-700 whitespace-nowrap">{c.name}</td>
+                    <td className="py-3 px-3 font-mono tabular-nums text-right text-slate-700 whitespace-nowrap">
+                      {formatDim(c.outerDimensions.l, unit, 1)} × {formatDim(c.outerDimensions.w, unit, 1)} ×{' '}
+                      {formatDim(c.outerDimensions.h, unit, 1)}
+                    </td>
+                    <td className="py-3 px-3 font-mono tabular-nums text-right font-semibold text-slate-900 whitespace-nowrap">
+                      {formatDim(c.flatBlankWidth, unit, 1)} × {formatDim(c.flatBlankHeight, unit, 1)}
+                    </td>
+                    <td className="py-3 px-3 font-mono tabular-nums text-right text-amber-700 whitespace-nowrap">
+                      {c.wrapSheetWidth && c.wrapSheetHeight
+                        ? `${formatDim(c.wrapSheetWidth, unit, 1)} × ${formatDim(c.wrapSheetHeight, unit, 1)}`
+                        : '—'}
+                    </td>
+                    <td className="py-3 px-3 font-mono tabular-nums text-right text-slate-600 whitespace-nowrap">
+                      {formatDim(c.cutLengthMm, unit, 0)} / {formatDim(c.creaseLengthMm, unit, 0)}
+                    </td>
+                    <td className="py-3 px-3 text-slate-600">{c.notes}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        {/* Mill Sheet Nesting & Yield Estimate */}
+        <section>
+          <h2 className="text-sm font-semibold text-slate-900 mb-3">
+            03. Greyboard Mill Sheet Yield Estimate (Primary Blank)
+          </h2>
+          {dieline.components[0] && (
+            <div className="bg-white border border-slate-200 rounded-md overflow-x-auto">
+              <table className="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr className="border-b border-slate-200 bg-slate-50 text-slate-600">
+                    <th className="py-2.5 px-3 font-semibold">Mill Sheet Stock</th>
+                    <th className="py-2.5 px-3 font-semibold text-right">Sheet Size (mm)</th>
+                    <th className="py-2.5 px-3 font-semibold text-right">Blanks / Sheet</th>
+                    <th className="py-2.5 px-3 font-semibold">Optimal Grain</th>
+                    <th className="py-2.5 px-3 font-semibold text-right">Material Yield</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {MILL_SHEETS.map((ms) => {
+                    const res = computeNesting(
+                      ms.w,
+                      ms.h,
+                      dieline.components[0].flatBlankWidth,
+                      dieline.components[0].flatBlankHeight
+                    );
+                    return (
+                      <tr key={ms.name} className="hover:bg-slate-50/70">
+                        <td className="py-2.5 px-3 font-medium text-slate-900">{ms.name}</td>
+                        <td className="py-2.5 px-3 font-mono tabular-nums text-right text-slate-600">
+                          {ms.w} × {ms.h}
+                        </td>
+                        <td className="py-2.5 px-3 font-mono tabular-nums text-right font-semibold text-slate-900">
+                          {res.ups} up
+                        </td>
+                        <td className="py-2.5 px-3 text-slate-600">{res.orientation}</td>
+                        <td className="py-2.5 px-3 font-mono tabular-nums text-right text-slate-900">
+                          {res.yieldPct.toFixed(1)}%
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+      </div>
+    </div>
+  );
+}

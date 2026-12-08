@@ -1,0 +1,174 @@
+import {
+  CadDimension,
+  CadEntity,
+  GeneratedDieline,
+  LayerName,
+} from '../types/dieline';
+import { ExportOptions } from './dxfExporter';
+
+const SVG_LAYER_STYLE: Record<
+  LayerName,
+  { stroke: string; strokeWidth: number; dasharray?: string }
+> = {
+  CUT: { stroke: '#DC2626', strokeWidth: 0.35 },
+  CREASE: { stroke: '#2563EB', strokeWidth: 0.25, dasharray: '4 2.5' },
+  V_GROOVE: { stroke: '#0891B2', strokeWidth: 0.22, dasharray: '5 1.8 1.2 1.8' },
+  WRAP_CUT: { stroke: '#D97706', strokeWidth: 0.3 },
+  ADVERT_ZONE: { stroke: '#16A34A', strokeWidth: 0.25, dasharray: '3 2' },
+  BLEED: { stroke: '#DB2777', strokeWidth: 0.22, dasharray: '1.2 2' },
+  DIMENSIONS: { stroke: '#475569', strokeWidth: 0.18 },
+  TITLE_BLOCK: { stroke: '#0F172A', strokeWidth: 0.28 },
+};
+
+function escapeXml(str: string): string {
+  return str
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function fmt(n: number): string {
+  return Number.isFinite(n) ? n.toFixed(3) : '0';
+}
+
+function renderDimensionSvg(dim: CadDimension): string {
+  const dx = dim.x2 - dim.x1;
+  const dy = dim.y2 - dim.y1;
+  const len = Math.hypot(dx, dy) || 1;
+  const ux = dx / len;
+  const uy = dy / len;
+  const nx = -uy;
+  const ny = ux;
+  const sign = dim.offset >= 0 ? 1 : -1;
+
+  const p1x = dim.x1 + nx * dim.offset;
+  const p1y = dim.y1 + ny * dim.offset;
+  const p2x = dim.x2 + nx * dim.offset;
+  const p2y = dim.y2 + ny * dim.offset;
+
+  const overhang = 2.0 * sign;
+  const gap = 1.5 * sign;
+
+  const aLen = 2.5;
+  const aW = 0.85;
+
+  const midX = (p1x + p2x) / 2 + nx * (dim.offset >= 0 ? 2.5 : -2.5);
+  const midY = (p1y + p2y) / 2 + ny * (dim.offset >= 0 ? 2.5 : -2.5);
+  let angle = (Math.atan2(dy, dx) * 180) / Math.PI;
+  if (angle > 90 || angle < -90) angle += 180;
+
+  return [
+    `<line x1="${fmt(dim.x1 + nx * gap)}" y1="${fmt(dim.y1 + ny * gap)}" x2="${fmt(p1x + nx * overhang)}" y2="${fmt(p1y + ny * overhang)}" />`,
+    `<line x1="${fmt(dim.x2 + nx * gap)}" y1="${fmt(dim.y2 + ny * gap)}" x2="${fmt(p2x + nx * overhang)}" y2="${fmt(p2y + ny * overhang)}" />`,
+    `<line x1="${fmt(p1x)}" y1="${fmt(p1y)}" x2="${fmt(p2x)}" y2="${fmt(p2y)}" />`,
+    `<polyline points="${fmt(p1x + ux * aLen + nx * aW)},${fmt(p1y + uy * aLen + ny * aW)} ${fmt(p1x)},${fmt(p1y)} ${fmt(p1x + ux * aLen - nx * aW)},${fmt(p1y + uy * aLen - ny * aW)}" fill="none" />`,
+    `<polyline points="${fmt(p2x - ux * aLen + nx * aW)},${fmt(p2y - uy * aLen + ny * aW)} ${fmt(p2x)},${fmt(p2y)} ${fmt(p2x - ux * aLen - nx * aW)},${fmt(p2y - uy * aLen - ny * aW)}" fill="none" />`,
+    `<text x="${fmt(midX)}" y="${fmt(midY)}" font-family="JetBrains Mono, monospace" font-size="2.8" fill="#334155" stroke="none" text-anchor="middle" dominant-baseline="central" transform="rotate(${fmt(angle)} ${fmt(midX)} ${fmt(midY)})">${escapeXml(dim.label)}</text>`,
+  ].join('\n    ');
+}
+
+export function exportToSvg(dieline: GeneratedDieline, options: ExportOptions): {
+  content: string;
+  entityCount: number;
+} {
+  const { includedLayers, unit, includeTitleBlock } = options;
+  const activeBounds = includeTitleBlock ? dieline.sheetBounds : dieline.bounds;
+  const pad = includeTitleBlock ? 0 : 8;
+
+  const vx = activeBounds.minX - pad;
+  const vy = activeBounds.minY - pad;
+  const vw = activeBounds.width + pad * 2;
+  const vh = activeBounds.height + pad * 2;
+
+  const physW = unit === 'in' ? `${(vw / 25.4).toFixed(4)}in` : `${vw.toFixed(3)}mm`;
+  const physH = unit === 'in' ? `${(vh / 25.4).toFixed(4)}in` : `${vh.toFixed(3)}mm`;
+
+  const grouped: Record<LayerName, string[]> = {
+    BLEED: [],
+    WRAP_CUT: [],
+    ADVERT_ZONE: [],
+    V_GROOVE: [],
+    CREASE: [],
+    CUT: [],
+    DIMENSIONS: [],
+    TITLE_BLOCK: [],
+  };
+
+  let entityCount = 0;
+
+  for (const e of dieline.entities) {
+    if (e.layer === 'TITLE_BLOCK' && !includeTitleBlock) continue;
+    if (!includedLayers.has(e.layer)) continue;
+
+    if (e.kind === 'line') {
+      grouped[e.layer].push(
+        `<line x1="${fmt(e.x1)}" y1="${fmt(e.y1)}" x2="${fmt(e.x2)}" y2="${fmt(e.y2)}" />`
+      );
+      entityCount++;
+    } else if (e.kind === 'circle') {
+      grouped[e.layer].push(
+        `<circle cx="${fmt(e.cx)}" cy="${fmt(e.cy)}" r="${fmt(e.r)}" />`
+      );
+      entityCount++;
+    } else if (e.kind === 'arc') {
+      const x1 = e.cx + e.r * Math.cos(e.startAngle);
+      const y1 = e.cy + e.r * Math.sin(e.startAngle);
+      const x2 = e.cx + e.r * Math.cos(e.endAngle);
+      const y2 = e.cy + e.r * Math.sin(e.endAngle);
+      const sweepDiff = Math.abs(e.endAngle - e.startAngle);
+      const largeArc = sweepDiff > Math.PI ? 1 : 0;
+      const sweep = e.endAngle > e.startAngle ? 1 : 0;
+      grouped[e.layer].push(
+        `<path d="M ${fmt(x1)} ${fmt(y1)} A ${fmt(e.r)} ${fmt(e.r)} 0 ${largeArc} ${sweep} ${fmt(x2)} ${fmt(y2)}" />`
+      );
+      entityCount++;
+    } else if (e.kind === 'text') {
+      const anchor = e.align === 'center' ? 'middle' : e.align === 'right' ? 'end' : 'start';
+      const fill =
+        e.layer === 'TITLE_BLOCK'
+          ? '#0F172A'
+          : e.layer === 'ADVERT_ZONE'
+            ? '#15803D'
+            : '#334155';
+      const rotAttr = e.rotation ? ` transform="rotate(${fmt(e.rotation)} ${fmt(e.x)} ${fmt(e.y)})"` : '';
+      grouped[e.layer].push(
+        `<text x="${fmt(e.x)}" y="${fmt(e.y)}" font-family="JetBrains Mono, monospace" font-size="${fmt(e.size)}" fill="${fill}" stroke="none" text-anchor="${anchor}" dominant-baseline="central"${rotAttr}>${escapeXml(e.text)}</text>`
+      );
+      entityCount++;
+    } else if (e.kind === 'dimension') {
+      grouped.DIMENSIONS.push(renderDimensionSvg(e));
+      entityCount++;
+    }
+  }
+
+  const layerOrder: LayerName[] = [
+    'TITLE_BLOCK',
+    'BLEED',
+    'WRAP_CUT',
+    'ADVERT_ZONE',
+    'V_GROOVE',
+    'CREASE',
+    'CUT',
+    'DIMENSIONS',
+  ];
+
+  const groupsXml = layerOrder
+    .filter((layer) => grouped[layer].length > 0)
+    .map((layer) => {
+      const st = SVG_LAYER_STYLE[layer];
+      const dash = st.dasharray ? ` stroke-dasharray="${st.dasharray}"` : '';
+      return `  <g id="${layer}" fill="none" stroke="${st.stroke}" stroke-width="${st.strokeWidth}" stroke-linecap="round" stroke-linejoin="round"${dash}>\n    ${grouped[layer].join('\n    ')}\n  </g>`;
+    })
+    .join('\n');
+
+  const content = [
+    `<?xml version="1.0" encoding="UTF-8"?>`,
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${physW}" height="${physH}" viewBox="${fmt(vx)} ${fmt(vy)} ${fmt(vw)} ${fmt(vh)}">`,
+    `  <title>${escapeXml(dieline.components.map((c) => c.code).join(' + '))} Rigid Box Dieline (1:1 Scale)</title>`,
+    groupsXml,
+    `</svg>`,
+  ].join('\n');
+
+  return { content, entityCount };
+}

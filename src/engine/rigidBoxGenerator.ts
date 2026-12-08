@@ -1,0 +1,1291 @@
+import {
+  BoxParams,
+  CadDimension,
+  CadEntity,
+  CadLine,
+  CadText,
+  ComponentSummary,
+  GeneratedDieline,
+  LayerName,
+  PartScope,
+} from '../types/dieline';
+import { formatDim } from './presets';
+
+function addLine(
+  entities: CadEntity[],
+  layer: LayerName,
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number
+) {
+  if (Math.hypot(x2 - x1, y2 - y1) < 1e-4) return;
+  entities.push({ kind: 'line', layer, x1, y1, x2, y2 });
+}
+
+function addRect(
+  entities: CadEntity[],
+  layer: LayerName,
+  x: number,
+  y: number,
+  w: number,
+  h: number
+) {
+  addLine(entities, layer, x, y, x + w, y);
+  addLine(entities, layer, x + w, y, x + w, y + h);
+  addLine(entities, layer, x + w, y + h, x, y + h);
+  addLine(entities, layer, x, y + h, x, y);
+}
+
+function addPolyline(entities: CadEntity[], layer: LayerName, pts: Array<[number, number]>, closed = false) {
+  for (let i = 0; i < pts.length - 1; i++) {
+    addLine(entities, layer, pts[i][0], pts[i][1], pts[i + 1][0], pts[i + 1][1]);
+  }
+  if (closed && pts.length > 2) {
+    addLine(entities, layer, pts[pts.length - 1][0], pts[pts.length - 1][1], pts[0][0], pts[0][1]);
+  }
+}
+
+/**
+ * Draws an open or closed polyline with circular fillet arcs at corners.
+ * `radii` provides the fillet radius for each vertex (0 = sharp corner).
+ */
+function addFilletedPolyline(
+  entities: CadEntity[],
+  layer: LayerName,
+  pts: Array<[number, number]>,
+  radii: number[],
+  closed = false
+) {
+  const n = pts.length;
+  if (n < 2) return;
+
+  type CornerFillet = {
+    t1: [number, number];
+    t2: [number, number];
+    arc?: { cx: number; cy: number; r: number; startAngle: number; endAngle: number };
+  };
+
+  const corners: CornerFillet[] = pts.map((p, i) => {
+    const r = radii[i] ?? 0;
+    if (r <= 0.05 || (!closed && (i === 0 || i === n - 1))) {
+      return { t1: p, t2: p };
+    }
+    const prev = pts[(i - 1 + n) % n];
+    const next = pts[(i + 1) % n];
+
+    const v1x = prev[0] - p[0];
+    const v1y = prev[1] - p[1];
+    const v2x = next[0] - p[0];
+    const v2y = next[1] - p[1];
+    const l1 = Math.hypot(v1x, v1y);
+    const l2 = Math.hypot(v2x, v2y);
+    if (l1 < 1e-4 || l2 < 1e-4) return { t1: p, t2: p };
+
+    const u1x = v1x / l1;
+    const u1y = v1y / l1;
+    const u2x = v2x / l2;
+    const u2y = v2y / l2;
+
+    const dot = Math.max(-1, Math.min(1, u1x * u2x + u1y * u2y));
+    const theta = Math.acos(dot);
+    if (theta < 0.02 || theta > Math.PI - 0.02) {
+      return { t1: p, t2: p };
+    }
+
+    const halfTan = Math.tan(theta / 2);
+    const maxD = 0.45 * Math.min(l1, l2);
+    const d = Math.min(maxD, r / halfTan);
+    const rEff = d * halfTan;
+
+    const t1: [number, number] = [p[0] + u1x * d, p[1] + u1y * d];
+    const t2: [number, number] = [p[0] + u2x * d, p[1] + u2y * d];
+
+    const bx = u1x + u2x;
+    const by = u1y + u2y;
+    const bLen = Math.hypot(bx, by) || 1;
+    const distC = rEff / Math.sin(theta / 2);
+    const cx = p[0] + (bx / bLen) * distC;
+    const cy = p[1] + (by / bLen) * distC;
+
+    const a1 = Math.atan2(t1[1] - cy, t1[0] - cx);
+    let diff = Math.atan2(t2[1] - cy, t2[0] - cx) - a1;
+    while (diff <= -Math.PI) diff += 2 * Math.PI;
+    while (diff > Math.PI) diff -= 2 * Math.PI;
+
+    return {
+      t1,
+      t2,
+      arc: { cx, cy, r: rEff, startAngle: a1, endAngle: a1 + diff },
+    };
+  });
+
+  const segCount = closed ? n : n - 1;
+  for (let i = 0; i < segCount; i++) {
+    const cur = corners[i];
+    const nxt = corners[(i + 1) % n];
+    addLine(entities, layer, cur.t2[0], cur.t2[1], nxt.t1[0], nxt.t1[1]);
+    if (nxt.arc && (closed || i + 1 < n - 1)) {
+      entities.push({ kind: 'arc', layer, ...nxt.arc });
+    }
+  }
+  if (closed && corners[0].arc) {
+    entities.push({ kind: 'arc', layer, ...corners[0].arc });
+  }
+}
+
+function addText(
+  entities: CadEntity[],
+  layer: LayerName,
+  x: number,
+  y: number,
+  text: string,
+  size: number,
+  align: 'left' | 'center' | 'right' = 'left',
+  rotation = 0
+) {
+  entities.push({ kind: 'text', layer, x, y, text, size, align, rotation });
+}
+
+function addDim(
+  entities: CadEntity[],
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number,
+  offset: number,
+  label: string
+) {
+  const dim: CadDimension = {
+    kind: 'dimension',
+    layer: 'DIMENSIONS',
+    x1,
+    y1,
+    x2,
+    y2,
+    offset,
+    label,
+  };
+  entities.push(dim);
+}
+
+export interface TrayGeometryOptions {
+  originX: number;
+  originY: number;
+  innerL: number;
+  innerW: number;
+  innerH: number;
+  params: BoxParams;
+  partCode: string;
+  partTitle: string;
+  thumbNotch?: boolean;
+  magnetPockets?: boolean;
+}
+
+/**
+ * Generates a thickness-compensated Rigid Board Tray (Base, Lid, Neck, or Drawer)
+ * plus optional Overwrap Paper Sheet positioned directly below the greyboard blank.
+ */
+function buildRigidTray(opts: TrayGeometryOptions): {
+  entities: CadEntity[];
+  summary: ComponentSummary;
+  bounds: { minX: number; minY: number; maxX: number; maxY: number };
+} {
+  const { originX, originY, innerL, innerW, innerH, params, partCode, partTitle, thumbNotch, magnetPockets } = opts;
+  const entities: CadEntity[] = [];
+  const T = params.boardThickness;
+  const unit = params.unit;
+  const isVGroove = params.creaseMethod === 'v-groove';
+
+  // Automatic thickness compensation math
+  const vGrooveDepth = Math.max(0.2, T - params.vGrooveWeb);
+  const halfAngleRad = ((params.vGrooveAngle / 2) * Math.PI) / 180;
+  const vGrooveKerf = isVGroove ? 2 * vGrooveDepth * Math.tan(halfAngleRad) : 0;
+
+  // For Double-Crease: 90 deg neutral-axis bend allowance & double score spacing
+  const bendAllowance = (Math.PI / 2) * params.kFactor * T;
+  const doubleCreaseGap = T;
+
+  // Outer tray dimensions
+  const outerL = innerL + 2 * T;
+  const outerW = innerW + 2 * T;
+  const wallH = innerH + T;
+
+  // Panel pitch from center:
+  // In V-Groove, outer face stays continuous; fold centerline sits at ±outerL/2, ±outerW/2,
+  // and walls extend outward by wallH.
+  // In Double-Crease, floor panel between inner scores has bend compensation so outer folded box hits outerL × outerW.
+  const floorSpanX = isVGroove ? outerL : innerL + bendAllowance;
+  const floorSpanY = isVGroove ? outerW : innerW + bendAllowance;
+  const creaseStep = isVGroove ? 0 : doubleCreaseGap;
+  const wallExtend = isVGroove ? wallH : innerH + T - bendAllowance * 0.5;
+
+  const cx = originX + wallExtend + creaseStep + floorSpanX / 2;
+  const cy = originY + wallExtend + creaseStep + floorSpanY / 2;
+
+  const fx0 = cx - floorSpanX / 2;
+  const fx1 = cx + floorSpanX / 2;
+  const fy0 = cy - floorSpanY / 2;
+  const fy1 = cy + floorSpanY / 2;
+
+  const ox0 = fx0 - creaseStep;
+  const ox1 = fx1 + creaseStep;
+  const oy0 = fy0 - creaseStep;
+  const oy1 = fy1 + creaseStep;
+
+  const bx0 = ox0 - wallExtend;
+  const bx1 = ox1 + wallExtend;
+  const by0 = oy0 - wallExtend;
+  const by1 = oy1 + wallExtend;
+
+  const flatBlankWidth = bx1 - bx0;
+  const flatBlankHeight = by1 - by0;
+
+  // 1. CUT PERIMETER
+  if (isVGroove) {
+    // Milled rigid greyboard cruciform with corner relief chamfers (0.5 * T) for clean 90° folding
+    const relief = Math.min(T * 0.65, wallExtend * 0.25);
+    const notchR = thumbNotch ? Math.min(params.thumbNotchRadius, outerL * 0.25, wallExtend * 0.65) : 0;
+
+    // Top Wall (North)
+    const pts: Array<[number, number]> = [
+      [fx0, by0],
+      [fx1, by0],
+      [fx1, fy0 - relief],
+      [fx1 + relief, fy0],
+      // East Wall
+      [bx1, fy0],
+      [bx1, fy1],
+      [fx1 + relief, fy1],
+      [fx1, fy1 + relief],
+    ];
+
+    // Bottom Wall (South) with optional thumb notch
+    if (thumbNotch && notchR > 1) {
+      pts.push([fx1, by1]);
+      pts.push([cx + notchR, by1]);
+      // Draw arc inward into South wall
+      entities.push({
+        kind: 'arc',
+        layer: 'CUT',
+        cx,
+        cy: by1,
+        r: notchR,
+        startAngle: Math.PI,
+        endAngle: 2 * Math.PI,
+      });
+      pts.push([cx - notchR, by1]);
+    } else {
+      pts.push([fx1, by1]);
+    }
+
+    pts.push(
+      [fx0, by1],
+      [fx0, fy1 + relief],
+      [fx0 - relief, fy1],
+      // West Wall
+      [bx0, fy1],
+      [bx0, fy0],
+      [fx0 - relief, fy0],
+      [fx0, fy0 - relief],
+      [fx0, by0]
+    );
+
+    // Connect segments properly (skipping the thumb notch chord)
+    for (let i = 0; i < pts.length - 1; i++) {
+      const a = pts[i];
+      const b = pts[i + 1];
+      if (thumbNotch && notchR > 1 && Math.abs(a[1] - by1) < 1e-4 && Math.abs(b[1] - by1) < 1e-4 && Math.abs(a[0] - (cx + notchR)) < 1e-4) {
+        continue;
+      }
+      addLine(entities, 'CUT', a[0], a[1], b[0], b[1]);
+    }
+
+    // V-GROOVE Centerlines (on CREASE) + Milled Kerf Shoulder Lines (on V_GROOVE)
+    const halfK = vGrooveKerf / 2;
+    // Horizontal grooves (North & South folds)
+    addLine(entities, 'CREASE', fx0, fy0, fx1, fy0);
+    addLine(entities, 'V_GROOVE', fx0, fy0 - halfK, fx1, fy0 - halfK);
+    addLine(entities, 'V_GROOVE', fx0, fy0 + halfK, fx1, fy0 + halfK);
+
+    addLine(entities, 'CREASE', fx0, fy1, fx1, fy1);
+    addLine(entities, 'V_GROOVE', fx0, fy1 - halfK, fx1, fy1 - halfK);
+    addLine(entities, 'V_GROOVE', fx0, fy1 + halfK, fx1, fy1 + halfK);
+
+    // Vertical grooves (West & East folds)
+    addLine(entities, 'CREASE', fx0, fy0, fx0, fy1);
+    addLine(entities, 'V_GROOVE', fx0 - halfK, fy0, fx0 - halfK, fy1);
+    addLine(entities, 'V_GROOVE', fx0 + halfK, fy0, fx0 + halfK, fy1);
+
+    addLine(entities, 'CREASE', fx1, fy0, fx1, fy1);
+    addLine(entities, 'V_GROOVE', fx1 - halfK, fy0, fx1 - halfK, fy1);
+    addLine(entities, 'V_GROOVE', fx1 + halfK, fy0, fx1 + halfK, fy1);
+  } else {
+    // Double-Crease Die-Cut Board with rounded outer wall corners and rounded corner glue/stay tabs
+    const tabLen = Math.min(18, Math.max(8, wallExtend * 0.45));
+    const tabSetback = T; // Setback so tucked corner flap clears outer wall thickness
+    const taper = Math.min(4, wallExtend * 0.15);
+    const notchR = thumbNotch ? Math.min(params.thumbNotchRadius, outerL * 0.25, wallExtend * 0.65) : 0;
+    const wallCornerR = Math.min(3.5, Math.max(1.5, wallExtend * 0.12));
+    const tabTipR = Math.min(4.0, Math.max(1.8, tabLen * 0.35));
+
+    // North Wall (rounded top-left and top-right corners)
+    addFilletedPolyline(
+      entities,
+      'CUT',
+      [
+        [ox0, oy0],
+        [ox0, by0],
+        [ox1, by0],
+        [ox1, oy0],
+      ],
+      [0, wallCornerR, wallCornerR, 0],
+      false
+    );
+
+    // South Wall (rounded bottom-left and bottom-right corners, optional thumb notch)
+    if (thumbNotch && notchR > 1) {
+      addFilletedPolyline(
+        entities,
+        'CUT',
+        [
+          [ox1, oy1],
+          [ox1, by1],
+          [cx + notchR, by1],
+        ],
+        [0, wallCornerR, 0],
+        false
+      );
+      entities.push({
+        kind: 'arc',
+        layer: 'CUT',
+        cx,
+        cy: by1,
+        r: notchR,
+        startAngle: Math.PI,
+        endAngle: 2 * Math.PI,
+      });
+      addFilletedPolyline(
+        entities,
+        'CUT',
+        [
+          [cx - notchR, by1],
+          [ox0, by1],
+          [ox0, oy1],
+        ],
+        [0, wallCornerR, 0],
+        false
+      );
+    } else {
+      addFilletedPolyline(
+        entities,
+        'CUT',
+        [
+          [ox1, oy1],
+          [ox1, by1],
+          [ox0, by1],
+          [ox0, oy1],
+        ],
+        [0, wallCornerR, wallCornerR, 0],
+        false
+      );
+    }
+
+    // West Wall + Rounded Corner Tabs (North-West and South-West)
+    addFilletedPolyline(
+      entities,
+      'CUT',
+      [
+        [ox0, oy0],
+        [ox0 - tabSetback, oy0 - tabLen],
+        [bx0 + taper, oy0 - tabLen],
+        [bx0, oy0 - tabSetback],
+        [bx0, oy1 + tabSetback],
+        [bx0 + taper, oy1 + tabLen],
+        [ox0 - tabSetback, oy1 + tabLen],
+        [ox0, oy1],
+      ],
+      [0, tabTipR, tabTipR, wallCornerR, wallCornerR, tabTipR, tabTipR, 0],
+      false
+    );
+
+    // East Wall + Rounded Corner Tabs (North-East and South-East)
+    addFilletedPolyline(
+      entities,
+      'CUT',
+      [
+        [ox1, oy0],
+        [ox1 + tabSetback, oy0 - tabLen],
+        [bx1 - taper, oy0 - tabLen],
+        [bx1, oy0 - tabSetback],
+        [bx1, oy1 + tabSetback],
+        [bx1 - taper, oy1 + tabLen],
+        [ox1 + tabSetback, oy1 + tabLen],
+        [ox1, oy1],
+      ],
+      [0, tabTipR, tabTipR, wallCornerR, wallCornerR, tabTipR, tabTipR, 0],
+      false
+    );
+
+    // Double-Crease Lines (Inner score & Outer score spaced by T = doubleCreaseGap)
+    // North
+    addLine(entities, 'CREASE', ox0, fy0, ox1, fy0);
+    addLine(entities, 'CREASE', ox0, oy0, ox1, oy0);
+    // South
+    addLine(entities, 'CREASE', ox0, fy1, ox1, fy1);
+    addLine(entities, 'CREASE', ox0, oy1, ox1, oy1);
+    // West
+    addLine(entities, 'CREASE', fx0, oy0, fx0, oy1);
+    addLine(entities, 'CREASE', ox0, oy0, ox0, oy1);
+    // East
+    addLine(entities, 'CREASE', fx1, oy0, fx1, oy1);
+    addLine(entities, 'CREASE', ox1, oy0, ox1, oy1);
+
+    // Tab fold lines (compensated by T setback)
+    addLine(entities, 'CREASE', bx0, oy0 - tabSetback, ox0, oy0 - tabSetback);
+    addLine(entities, 'CREASE', bx0, oy1 + tabSetback, ox0, oy1 + tabSetback);
+    addLine(entities, 'CREASE', ox1, oy0 - tabSetback, bx1, oy0 - tabSetback);
+    addLine(entities, 'CREASE', ox1, oy1 + tabSetback, bx1, oy1 + tabSetback);
+  }
+
+  // Optional Magnet Recess Circles on South Wall (for Magnetic Clamshell Inner Tray)
+  if (magnetPockets) {
+    const mRadius = 5; // 10mm disc magnet
+    const mY = by1 - Math.min(12, wallExtend * 0.35);
+    const mOffset = Math.min(28, outerL * 0.22);
+    entities.push({ kind: 'circle', layer: 'CUT', cx: cx - outerL / 2 + mOffset, cy: mY, r: mRadius });
+    entities.push({ kind: 'circle', layer: 'CUT', cx: cx + outerL / 2 - mOffset, cy: mY, r: mRadius });
+  }
+
+  // Component Title & Inner Spec Label inside floor panel
+  addText(entities, 'DIMENSIONS', cx, cy - 5, `${partCode} · ${partTitle}`, 4.5, 'center');
+  addText(
+    entities,
+    'DIMENSIONS',
+    cx,
+    cy + 2,
+    `INNER ${formatDim(innerL, unit, 1)} × ${formatDim(innerW, unit, 1)} × ${formatDim(innerH, unit, 1)} ${unit}`,
+    3.2,
+    'center'
+  );
+  addText(
+    entities,
+    'DIMENSIONS',
+    cx,
+    cy + 7.5,
+    isVGroove
+      ? `V-GROOVE ${params.vGrooveAngle}° · KERF ${formatDim(vGrooveKerf, unit, 2)} ${unit} · T=${formatDim(T, unit, 2)}${unit}`
+      : `2X CREASE GAP Δ=${formatDim(doubleCreaseGap, unit, 2)} ${unit} · K=${params.kFactor.toFixed(2)}`,
+    2.7,
+    'center'
+  );
+
+  // Dimensions around Greyboard Blank
+  addDim(entities, bx0, by0, bx1, by0, -14, `BLANK W: ${formatDim(flatBlankWidth, unit, 1)} ${unit}`);
+  addDim(entities, bx1, by0, bx1, by1, 14, `BLANK H: ${formatDim(flatBlankHeight, unit, 1)} ${unit}`);
+  addDim(entities, fx0, by0, fx1, by0, -6, `FLOOR: ${formatDim(floorSpanX, unit, 1)} ${unit}`);
+  addDim(entities, bx0, fy0, fx0, fy0, -5, `WALL: ${formatDim(wallExtend, unit, 1)} ${unit}`);
+
+  let maxY = by1;
+  let minX = bx0;
+  let maxX = bx1;
+  let wrapSheetWidth: number | undefined;
+  let wrapSheetHeight: number | undefined;
+
+  // 2. OVERWRAP PAPER DIELINE (Generated cleanly below the greyboard blank)
+  if (params.includeWrap) {
+    const turnIn = params.wrapTurnIn;
+    const wT = params.wrapThickness;
+    // Wrap flap length covers outer wall + board rim thickness T + turn-in margin + paper wrap radius allowance
+    const wrapWing = wallH + T + turnIn + wT;
+    const wingEar = Math.min(18, Math.max(10, turnIn)); // wrap ear wrapping around corner
+    const miterTrim = T * 1.2 + 1.5; // Corner miter setback for clean turn-in without paper bunching
+
+    const wGap = 28; // clean separation on sheet below greyboard blank
+    const wCenterX = cx;
+    const wCenterY = by1 + wGap + wrapWing + outerW / 2;
+
+    const wfX0 = wCenterX - outerL / 2;
+    const wfX1 = wCenterX + outerL / 2;
+    const wfY0 = wCenterY - outerW / 2;
+    const wfY1 = wCenterY + outerW / 2;
+
+    const wbX0 = wfX0 - wrapWing;
+    const wbX1 = wfX1 + wrapWing;
+    const wbY0 = wfY0 - wrapWing;
+    const wbY1 = wfY1 + wrapWing;
+
+    wrapSheetWidth = wbX1 - wbX0;
+    wrapSheetHeight = wbY1 - wbY0;
+
+    // Wrap paper outer cut contour with angled corner ears on West/East wings and beveled flaps on North/South
+    const wPts: Array<[number, number]> = [
+      // North flap
+      [wfX0 + miterTrim, wbY0],
+      [wfX1 - miterTrim, wbY0],
+      [wfX1, wfY0 - T],
+      // East corner ear + East flap
+      [wfX1 + miterTrim, wfY0 - wingEar],
+      [wbX1, wfY0 - wingEar + 4],
+      [wbX1, wfY1 + wingEar - 4],
+      [wfX1 + miterTrim, wfY1 + wingEar],
+      [wfX1, wfY1 + T],
+      // South flap
+      [wfX1 - miterTrim, wbY1],
+      [wfX0 + miterTrim, wbY1],
+      [wfX0, wfY1 + T],
+      // West corner ear + West flap
+      [wfX0 - miterTrim, wfY1 + wingEar],
+      [wbX0, wfY1 + wingEar - 4],
+      [wbX0, wfY0 - wingEar + 4],
+      [wfX0 - miterTrim, wfY0 - wingEar],
+      [wfX0, wfY0 - T],
+      [wfX0 + miterTrim, wbY0],
+    ];
+    addPolyline(entities, 'WRAP_CUT', wPts, false);
+
+    // Board placement & turn-in registration lines (on CREASE)
+    addRect(entities, 'CREASE', wfX0, wfY0, outerL, outerW);
+    // Turn-in fold lines (board rim)
+    addLine(entities, 'CREASE', wfX0 + miterTrim, wbY0 + turnIn, wfX1 - miterTrim, wbY0 + turnIn);
+    addLine(entities, 'CREASE', wfX0 + miterTrim, wbY1 - turnIn, wfX1 - miterTrim, wbY1 - turnIn);
+    addLine(entities, 'CREASE', wbX0 + turnIn, wfY0, wbX0 + turnIn, wfY1);
+    addLine(entities, 'CREASE', wbX1 - turnIn, wfY0, wbX1 - turnIn, wfY1);
+
+    // Bleed margin rectangle outside wrap sheet
+    if (params.bleed > 0) {
+      const b = params.bleed;
+      addRect(entities, 'BLEED', wbX0 - b, wbY0 - b, wrapSheetWidth + 2 * b, wrapSheetHeight + 2 * b);
+    }
+
+    // Advert / Artwork Safe Zone (Visible exterior face + 4 exterior walls, inset from fold/rim edges)
+    const advMargin = Math.min(3.0, Math.max(1.5, wallH * 0.12));
+    // Primary Face Safe Zone
+    if (outerL > advMargin * 4 && outerW > advMargin * 4) {
+      addRect(
+        entities,
+        'ADVERT_ZONE',
+        wfX0 + advMargin,
+        wfY0 + advMargin,
+        outerL - 2 * advMargin,
+        outerW - 2 * advMargin
+      );
+    }
+    // Visible Exterior Side Wall Safe Zones (stop before rim & turn-in flaps)
+    if (wallH > advMargin * 2.5) {
+      // North Wall Advert Zone
+      addRect(entities, 'ADVERT_ZONE', wfX0 + advMargin, wfY0 - wallH + advMargin, outerL - 2 * advMargin, wallH - 2 * advMargin);
+      // South Wall Advert Zone
+      addRect(entities, 'ADVERT_ZONE', wfX0 + advMargin, wfY1 + advMargin, outerL - 2 * advMargin, wallH - 2 * advMargin);
+      // West Wall Advert Zone
+      addRect(entities, 'ADVERT_ZONE', wfX0 - wallH + advMargin, wfY0 + advMargin, wallH - 2 * advMargin, outerW - 2 * advMargin);
+      // East Wall Advert Zone
+      addRect(entities, 'ADVERT_ZONE', wfX1 + advMargin, wfY0 + advMargin, wallH - 2 * advMargin, outerW - 2 * advMargin);
+    }
+
+    addText(entities, 'DIMENSIONS', wCenterX, wCenterY - 5, `${partCode}-WRAP · OVERWRAP PAPER SHEET`, 4.0, 'center');
+    addText(
+      entities,
+      'DIMENSIONS',
+      wCenterX,
+      wCenterY + 0.5,
+      `TURN-IN ${formatDim(turnIn, unit, 1)} ${unit} · BLEED ${formatDim(params.bleed, unit, 1)} ${unit}`,
+      3.0,
+      'center'
+    );
+    addText(
+      entities,
+      'ADVERT_ZONE',
+      wCenterX,
+      wCenterY + 6,
+      `ADVERT / ARTWORK SAFE ZONE (INSET ${formatDim(advMargin, unit, 1)} ${unit})`,
+      2.6,
+      'center'
+    );
+
+    addDim(entities, wbX0, wbY1, wbX1, wbY1, 14, `WRAP W: ${formatDim(wrapSheetWidth, unit, 1)} ${unit}`);
+    addDim(entities, wbX1, wbY0, wbX1, wbY1, 14, `WRAP H: ${formatDim(wrapSheetHeight, unit, 1)} ${unit}`);
+
+    maxY = wbY1 + params.bleed;
+    minX = Math.min(minX, wbX0 - params.bleed);
+    maxX = Math.max(maxX, wbX1 + params.bleed);
+  }
+
+  const { cutLengthMm, creaseLengthMm } = measureLengths(entities);
+
+  const summary: ComponentSummary = {
+    id: partCode,
+    code: partCode,
+    name: partTitle,
+    innerDimensions: { l: innerL, w: innerW, h: innerH },
+    outerDimensions: { l: outerL, w: outerW, h: wallH },
+    flatBlankWidth,
+    flatBlankHeight,
+    wrapSheetWidth,
+    wrapSheetHeight,
+    creaseOffset: isVGroove ? vGrooveKerf / 2 : doubleCreaseGap,
+    vGrooveKerf,
+    cutLengthMm,
+    creaseLengthMm,
+    areaSqM: (flatBlankWidth * flatBlankHeight) / 1_000_000,
+    notes: isVGroove
+      ? `90° V-Groove milled ${formatDim(vGrooveDepth, unit, 2)}${unit} deep (${formatDim(params.vGrooveWeb, unit, 2)}${unit} web)`
+      : `Double-crease gap ${formatDim(doubleCreaseGap, unit, 2)}${unit} with ${formatDim(T, unit, 2)}${unit} tab setback`,
+  };
+
+  return {
+    entities,
+    summary,
+    bounds: { minX, minY: by0, maxX, maxY },
+  };
+}
+
+/**
+ * Generates Magnetic Clamshell Outer Rigid Case (4 boards: Back, Spine, Front, Flap)
+ * placed on a continuous overwrap sheet with automatic hinge gutters (2*T + allowance).
+ */
+function buildMagneticOuterCase(
+  originX: number,
+  originY: number,
+  trayOuterL: number,
+  trayOuterW: number,
+  trayOuterH: number,
+  params: BoxParams
+): {
+  entities: CadEntity[];
+  summary: ComponentSummary;
+  bounds: { minX: number; minY: number; maxX: number; maxY: number };
+} {
+  const entities: CadEntity[] = [];
+  const T = params.boardThickness;
+  const unit = params.unit;
+  const wT = params.wrapThickness;
+  const turnIn = params.wrapTurnIn;
+
+  // Standard luxury magnetic clamshell overhang beyond inner tray
+  const lipOverhang = Math.max(2.5, T * 1.25);
+  const coverL = trayOuterL + 2 * lipOverhang;
+  const coverW = trayOuterW + lipOverhang; // spine edge aligns flush, 3 other edges overhang
+  const spineW = trayOuterH + 2 * wT + T * 0.5;
+  const flapW = Math.max(25, params.magneticFlap);
+
+  // Automatic hinge gutter width between rigid boards so 90° folds don't bind or tear wrap
+  const hingeGutter = 2 * T + 0.6;
+
+  // Layout vertically (along Y) from top to bottom:
+  // [Back Cover] -> gutter -> [Spine] -> gutter -> [Front Cover] -> gutter -> [Magnetic Flap]
+  const totalCaseBoardH = coverW + hingeGutter + spineW + hingeGutter + coverW + hingeGutter + flapW;
+  const totalWrapW = coverL + 2 * turnIn;
+  const totalWrapH = totalCaseBoardH + 2 * turnIn;
+
+  const wrapX0 = originX;
+  const wrapY0 = originY;
+  const boardX0 = wrapX0 + turnIn;
+  const boardX1 = boardX0 + coverL;
+  const cx = (boardX0 + boardX1) / 2;
+
+  const backY0 = wrapY0 + turnIn;
+  const backY1 = backY0 + coverW;
+
+  const spineY0 = backY1 + hingeGutter;
+  const spineY1 = spineY0 + spineW;
+
+  const frontY0 = spineY1 + hingeGutter;
+  const frontY1 = frontY0 + coverW;
+
+  const flapY0 = frontY1 + hingeGutter;
+  const flapY1 = flapY0 + flapW;
+
+  // Individual Rigid Greyboard Panels (CUT layer)
+  addRect(entities, 'CUT', boardX0, backY0, coverL, coverW);
+  addRect(entities, 'CUT', boardX0, spineY0, coverL, spineW);
+  addRect(entities, 'CUT', boardX0, frontY0, coverL, coverW);
+  addRect(entities, 'CUT', boardX0, flapY0, coverL, flapW);
+
+  // Magnet recess holes on Magnetic Flap
+  const mRadius = 5;
+  const mOffset = Math.min(28, trayOuterL * 0.22);
+  const mY = flapY0 + flapW * 0.55;
+  entities.push({ kind: 'circle', layer: 'CUT', cx: cx - trayOuterL / 2 + mOffset, cy: mY, r: mRadius });
+  entities.push({ kind: 'circle', layer: 'CUT', cx: cx + trayOuterL / 2 - mOffset, cy: mY, r: mRadius });
+
+  // Hinge Gutter Centerlines (CREASE layer)
+  addLine(entities, 'CREASE', wrapX0, backY1 + hingeGutter / 2, wrapX0 + totalWrapW, backY1 + hingeGutter / 2);
+  addLine(entities, 'CREASE', wrapX0, spineY1 + hingeGutter / 2, wrapX0 + totalWrapW, spineY1 + hingeGutter / 2);
+  addLine(entities, 'CREASE', wrapX0, frontY1 + hingeGutter / 2, wrapX0 + totalWrapW, frontY1 + hingeGutter / 2);
+
+  // Outer Wrap Sheet Perimeter with chamfered corners (WRAP_CUT layer)
+  const cTrim = 4;
+  addPolyline(
+    entities,
+    'WRAP_CUT',
+    [
+      [wrapX0 + cTrim, wrapY0],
+      [wrapX0 + totalWrapW - cTrim, wrapY0],
+      [wrapX0 + totalWrapW, wrapY0 + cTrim],
+      [wrapX0 + totalWrapW, wrapY0 + totalWrapH - cTrim],
+      [wrapX0 + totalWrapW - cTrim, wrapY0 + totalWrapH],
+      [wrapX0 + cTrim, wrapY0 + totalWrapH],
+      [wrapX0, wrapY0 + totalWrapH - cTrim],
+      [wrapX0, wrapY0 + cTrim],
+    ],
+    true
+  );
+
+  // Bleed Outline
+  if (params.bleed > 0) {
+    const b = params.bleed;
+    addRect(entities, 'BLEED', wrapX0 - b, wrapY0 - b, totalWrapW + 2 * b, totalWrapH + 2 * b);
+  }
+
+  // Advert / Artwork Safe Print Zones on Case Panels
+  const caseAdvMargin = 3.0;
+  addRect(entities, 'ADVERT_ZONE', boardX0 + caseAdvMargin, backY0 + caseAdvMargin, coverL - 2 * caseAdvMargin, coverW - 2 * caseAdvMargin);
+  addRect(entities, 'ADVERT_ZONE', boardX0 + caseAdvMargin, spineY0 + caseAdvMargin, coverL - 2 * caseAdvMargin, Math.max(4, spineW - 2 * caseAdvMargin));
+  addRect(entities, 'ADVERT_ZONE', boardX0 + caseAdvMargin, frontY0 + caseAdvMargin, coverL - 2 * caseAdvMargin, coverW - 2 * caseAdvMargin);
+  addRect(entities, 'ADVERT_ZONE', boardX0 + caseAdvMargin, flapY0 + caseAdvMargin, coverL - 2 * caseAdvMargin, flapW - 2 * caseAdvMargin);
+
+  // Labels
+  addText(entities, 'DIMENSIONS', cx, (backY0 + backY1) / 2, `BACK COVER (${formatDim(coverL, unit, 1)} × ${formatDim(coverW, unit, 1)})`, 3.4, 'center');
+  addText(entities, 'DIMENSIONS', cx, (spineY0 + spineY1) / 2, `SPINE (${formatDim(spineW, unit, 1)}) · GUTTER ${formatDim(hingeGutter, unit, 2)}`, 3.0, 'center');
+  addText(entities, 'DIMENSIONS', cx, (frontY0 + frontY1) / 2 - 3, `FRONT COVER (${formatDim(coverL, unit, 1)} × ${formatDim(coverW, unit, 1)})`, 3.4, 'center');
+  addText(entities, 'ADVERT_ZONE', cx, (frontY0 + frontY1) / 2 + 4, `ADVERT / ARTWORK SAFE ZONE`, 2.6, 'center');
+  addText(entities, 'DIMENSIONS', cx, (flapY0 + flapY1) / 2 - 4, `MAGNETIC FLAP (${formatDim(flapW, unit, 1)})`, 3.0, 'center');
+
+  // Dimensions
+  addDim(entities, boardX0, wrapY0, boardX1, wrapY0, -10, `CASE BOARD W: ${formatDim(coverL, unit, 1)} ${unit}`);
+  addDim(entities, wrapX0, wrapY0, wrapX0 + totalWrapW, wrapY0, -20, `CASE WRAP W: ${formatDim(totalWrapW, unit, 1)} ${unit}`);
+  addDim(entities, wrapX0 + totalWrapW, wrapY0, wrapX0 + totalWrapW, wrapY0 + totalWrapH, 14, `CASE WRAP H: ${formatDim(totalWrapH, unit, 1)} ${unit}`);
+
+  const { cutLengthMm, creaseLengthMm } = measureLengths(entities);
+
+  return {
+    entities,
+    bounds: {
+      minX: wrapX0 - params.bleed,
+      minY: wrapY0 - params.bleed,
+      maxX: wrapX0 + totalWrapW + params.bleed,
+      maxY: wrapY0 + totalWrapH + params.bleed,
+    },
+    summary: {
+      id: 'CASE-01',
+      code: 'CASE-01',
+      name: 'Magnetic Book Case & Spine',
+      innerDimensions: { l: trayOuterL, w: trayOuterW, h: trayOuterH },
+      outerDimensions: { l: coverL, w: coverW, h: spineW },
+      flatBlankWidth: coverL,
+      flatBlankHeight: totalCaseBoardH,
+      wrapSheetWidth: totalWrapW,
+      wrapSheetHeight: totalWrapH,
+      creaseOffset: hingeGutter,
+      vGrooveKerf: 0,
+      cutLengthMm,
+      creaseLengthMm,
+      areaSqM: (totalWrapW * totalWrapH) / 1_000_000,
+      notes: `4-board layout with ${formatDim(hingeGutter, unit, 2)}${unit} hinge gutters (2T + 0.6mm) & Ø10mm magnet recesses`,
+    },
+  };
+}
+
+/**
+ * Generates a 4-panel Rigid Outer Sleeve for Drawer Box with automatic thickness & clearance compensation.
+ */
+function buildDrawerSleeve(
+  originX: number,
+  originY: number,
+  trayOuterL: number,
+  trayOuterW: number,
+  trayOuterH: number,
+  params: BoxParams
+): {
+  entities: CadEntity[];
+  summary: ComponentSummary;
+  bounds: { minX: number; minY: number; maxX: number; maxY: number };
+} {
+  const entities: CadEntity[] = [];
+  const T = params.boardThickness;
+  const unit = params.unit;
+  const wT = params.wrapThickness;
+  const clear = params.fitClearance;
+  const isVGroove = params.creaseMethod === 'v-groove';
+
+  const vGrooveDepth = Math.max(0.2, T - params.vGrooveWeb);
+  const halfAngleRad = ((params.vGrooveAngle / 2) * Math.PI) / 180;
+  const vGrooveKerf = isVGroove ? 2 * vGrooveDepth * Math.tan(halfAngleRad) : 0;
+  const bendAllowance = (Math.PI / 2) * params.kFactor * T;
+
+  // Drawer slides along W axis (front/back open), sleeve wraps around L & H
+  const sleeveInnerL = trayOuterL + 2 * wT + 2 * clear;
+  const sleeveInnerH = trayOuterH + 2 * wT + 2 * clear;
+  const sleeveLength = trayOuterW + 2 * wT + 1.0;
+
+  const panelTopOuter = sleeveInnerL + 2 * T;
+  const panelSideOuter = sleeveInnerH + 2 * T;
+
+  // Panel widths along X: Top -> Right Side -> Bottom -> Left Side
+  const pW1 = isVGroove ? panelTopOuter : sleeveInnerL + bendAllowance;
+  const pW2 = isVGroove ? panelSideOuter : sleeveInnerH + bendAllowance;
+  const gap = isVGroove ? 0 : T; // double-crease gap between adjacent folds
+  const glueLap = isVGroove ? 0 : 14;
+
+  const x0 = originX;
+  const x1 = x0 + pW1;
+  const x2 = x1 + gap + pW2;
+  const x3 = x2 + gap + pW1;
+  const x4 = x3 + gap + pW2;
+  const x5 = x4 + glueLap;
+
+  const y0 = originY;
+  const y1 = y0 + sleeveLength;
+
+  // Outer cut outline
+  if (glueLap > 0) {
+    addPolyline(
+      entities,
+      'CUT',
+      [
+        [x0, y0],
+        [x4, y0],
+        [x5, y0 + 5],
+        [x5, y1 - 5],
+        [x4, y1],
+        [x0, y1],
+      ],
+      true
+    );
+  } else {
+    addRect(entities, 'CUT', x0, y0, x4 - x0, sleeveLength);
+  }
+
+  // Optional thumb notch on sleeve top panel at front edge (y1)
+  const notchR = Math.min(params.thumbNotchRadius, panelTopOuter * 0.22);
+  if (notchR > 1) {
+    const nCx = (x0 + x1) / 2;
+    entities.push({
+      kind: 'arc',
+      layer: 'CUT',
+      cx: nCx,
+      cy: y1,
+      r: notchR,
+      startAngle: Math.PI,
+      endAngle: 2 * Math.PI,
+    });
+  }
+
+  // Crease / V-Groove fold lines at x1, x2, x3, x4
+  const foldXs = isVGroove
+    ? [x1, x1 + pW2, x1 + pW2 + pW1]
+    : [x1, x1 + gap, x2, x2 + gap, x3, x3 + gap, x4];
+
+  for (const fx of foldXs) {
+    addLine(entities, 'CREASE', fx, y0, fx, y1);
+    if (isVGroove) {
+      addLine(entities, 'V_GROOVE', fx - vGrooveKerf / 2, y0, fx - vGrooveKerf / 2, y1);
+      addLine(entities, 'V_GROOVE', fx + vGrooveKerf / 2, y0, fx + vGrooveKerf / 2, y1);
+    }
+  }
+
+  // Labels
+  addText(entities, 'DIMENSIONS', (x0 + x1) / 2, (y0 + y1) / 2, 'SLEEVE TOP', 3.4, 'center');
+  addText(entities, 'DIMENSIONS', (x1 + gap + x2) / 2, (y0 + y1) / 2, 'SIDE', 2.8, 'center', 90);
+  addText(entities, 'DIMENSIONS', (x2 + gap + x3) / 2, (y0 + y1) / 2, 'SLEEVE BASE', 3.4, 'center');
+  addText(entities, 'DIMENSIONS', (x3 + gap + x4) / 2, (y0 + y1) / 2, 'SIDE', 2.8, 'center', 90);
+
+  // Dimensions
+  addDim(entities, x0, y0, x5, y0, -12, `SLEEVE BLANK W: ${formatDim(x5 - x0, unit, 1)} ${unit}`);
+  addDim(entities, x5, y0, x5, y1, 12, `SLEEVE L: ${formatDim(sleeveLength, unit, 1)} ${unit}`);
+
+  const { cutLengthMm, creaseLengthMm } = measureLengths(entities);
+
+  return {
+    entities,
+    bounds: { minX: x0, minY: y0, maxX: x5, maxY: y1 },
+    summary: {
+      id: 'SLEEVE-01',
+      code: 'SLEEVE-01',
+      name: 'Outer Rigid Drawer Sleeve',
+      innerDimensions: { l: sleeveInnerL, w: sleeveLength, h: sleeveInnerH },
+      outerDimensions: { l: panelTopOuter, w: sleeveLength, h: panelSideOuter },
+      flatBlankWidth: x5 - x0,
+      flatBlankHeight: sleeveLength,
+      creaseOffset: isVGroove ? vGrooveKerf / 2 : T,
+      vGrooveKerf,
+      cutLengthMm,
+      creaseLengthMm,
+      areaSqM: ((x5 - x0) * sleeveLength) / 1_000_000,
+      notes: `4-panel continuous sleeve · clearance ${formatDim(clear, unit, 2)}${unit}/side + wrap allowance`,
+    },
+  };
+}
+
+function measureLengths(entities: CadEntity[]): { cutLengthMm: number; creaseLengthMm: number } {
+  let cutLengthMm = 0;
+  let creaseLengthMm = 0;
+  for (const e of entities) {
+    if (e.kind === 'line') {
+      const len = Math.hypot(e.x2 - e.x1, e.y2 - e.y1);
+      if (e.layer === 'CUT' || e.layer === 'WRAP_CUT') cutLengthMm += len;
+      if (e.layer === 'CREASE' || e.layer === 'V_GROOVE') creaseLengthMm += len;
+    } else if (e.kind === 'arc') {
+      const sweep = Math.abs(e.endAngle - e.startAngle);
+      const len = e.r * sweep;
+      if (e.layer === 'CUT' || e.layer === 'WRAP_CUT') cutLengthMm += len;
+    } else if (e.kind === 'circle') {
+      const len = 2 * Math.PI * e.r;
+      if (e.layer === 'CUT' || e.layer === 'WRAP_CUT') cutLengthMm += len;
+    }
+  }
+  return { cutLengthMm, creaseLengthMm };
+}
+
+function computeEntityBounds(entities: CadEntity[]) {
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+
+  const expand = (x: number, y: number) => {
+    if (x < minX) minX = x;
+    if (y < minY) minY = y;
+    if (x > maxX) maxX = x;
+    if (y > maxY) maxY = y;
+  };
+
+  for (const e of entities) {
+    if (e.kind === 'line') {
+      expand(e.x1, e.y1);
+      expand(e.x2, e.y2);
+    } else if (e.kind === 'arc' || e.kind === 'circle') {
+      expand(e.cx - e.r, e.cy - e.r);
+      expand(e.cx + e.r, e.cy + e.r);
+    } else if (e.kind === 'dimension') {
+      expand(e.x1, e.y1);
+      expand(e.x2, e.y2);
+      const dx = e.x2 - e.x1;
+      const dy = e.y2 - e.y1;
+      const len = Math.hypot(dx, dy) || 1;
+      const nx = -dy / len;
+      const ny = dx / len;
+      expand(e.x1 + nx * e.offset, e.y1 + ny * e.offset);
+      expand(e.x2 + nx * e.offset, e.y2 + ny * e.offset);
+    } else if (e.kind === 'text') {
+      expand(e.x, e.y);
+    }
+  }
+
+  if (!Number.isFinite(minX)) {
+    return { minX: 0, minY: 0, maxX: 100, maxY: 100, width: 100, height: 100 };
+  }
+
+  return {
+    minX,
+    minY,
+    maxX,
+    maxY,
+    width: maxX - minX,
+    height: maxY - minY,
+  };
+}
+
+/**
+ * Adds a production ISO/ANSI Engineering Title Block & Sheet Border around all geometry.
+ */
+function buildTitleBlock(
+  geomBounds: { minX: number; minY: number; maxX: number; maxY: number; width: number; height: number },
+  params: BoxParams,
+  components: ComponentSummary[]
+): { entities: CadEntity[]; sheetBounds: { minX: number; minY: number; maxX: number; maxY: number; width: number; height: number } } {
+  const entities: CadEntity[] = [];
+  const unit = params.unit;
+  const padLeft = 30;
+  const padRight = 30;
+  const padTop = 30;
+  const padBottom = 65; // room for title block strip
+
+  const sx0 = geomBounds.minX - padLeft;
+  const sy0 = geomBounds.minY - padTop;
+  const sx1 = Math.max(geomBounds.maxX + padRight, sx0 + 360);
+  const sy1 = geomBounds.maxY + padBottom;
+
+  // Outer Technical Drawing Sheet Border
+  addRect(entities, 'TITLE_BLOCK', sx0, sy0, sx1 - sx0, sy1 - sy0);
+  addRect(entities, 'TITLE_BLOCK', sx0 + 3, sy0 + 3, sx1 - sx0 - 6, sy1 - sy0 - 6);
+
+  // Title Block Grid (Bottom Right)
+  const tbH = 38;
+  const tbW = Math.min(sx1 - sx0 - 6, 260);
+  const tx0 = sx1 - 3 - tbW;
+  const ty0 = sy1 - 3 - tbH;
+  const tx1 = sx1 - 3;
+  const ty1 = sy1 - 3;
+
+  addRect(entities, 'TITLE_BLOCK', tx0, ty0, tbW, tbH);
+  addLine(entities, 'TITLE_BLOCK', tx0, ty0 + 13, tx1, ty0 + 13);
+  addLine(entities, 'TITLE_BLOCK', tx0, ty0 + 25, tx1, ty0 + 25);
+  addLine(entities, 'TITLE_BLOCK', tx0 + tbW * 0.56, ty0, tx0 + tbW * 0.56, ty1);
+  addLine(entities, 'TITLE_BLOCK', tx0 + tbW * 0.78, ty0 + 13, tx0 + tbW * 0.78, ty1);
+
+  addText(entities, 'TITLE_BLOCK', tx0 + 4, ty0 + 5.5, params.partName.toUpperCase(), 4.0, 'left');
+  addText(entities, 'TITLE_BLOCK', tx0 + 4, ty0 + 10.5, `DWG NO: ${params.partNumber}`, 3.0, 'left');
+  addText(entities, 'TITLE_BLOCK', tx0 + tbW * 0.56 + 4, ty0 + 5.5, `STYLE: ${params.style.toUpperCase()}`, 3.0, 'left');
+  addText(entities, 'TITLE_BLOCK', tx0 + tbW * 0.56 + 4, ty0 + 10.5, `UNITS: ${unit.toUpperCase()} (SCALE 1:1)`, 3.0, 'left');
+
+  addText(entities, 'TITLE_BLOCK', tx0 + 4, ty0 + 18.5, `MATL: ${params.materialLabel}`, 2.6, 'left');
+  addText(
+    entities,
+    'TITLE_BLOCK',
+    tx0 + 4,
+    ty0 + 22.5,
+    `THICKNESS T=${formatDim(params.boardThickness, unit, 2)}${unit} · ${params.creaseMethod === 'v-groove' ? `V-GROOVE ${params.vGrooveAngle}°` : `DOUBLE CREASE K=${params.kFactor}`}`,
+    2.5,
+    'left'
+  );
+
+  addText(entities, 'TITLE_BLOCK', tx0 + tbW * 0.56 + 4, ty0 + 18.5, `CLEARANCE`, 2.4, 'left');
+  addText(entities, 'TITLE_BLOCK', tx0 + tbW * 0.56 + 4, ty0 + 22.5, `${formatDim(params.fitClearance, unit, 2)} ${unit}/SIDE`, 2.7, 'left');
+  addText(entities, 'TITLE_BLOCK', tx0 + tbW * 0.78 + 4, ty0 + 18.5, `WRAP T`, 2.4, 'left');
+  addText(entities, 'TITLE_BLOCK', tx0 + tbW * 0.78 + 4, ty0 + 22.5, `${formatDim(params.wrapThickness, unit, 2)} ${unit}`, 2.7, 'left');
+
+  addText(
+    entities,
+    'TITLE_BLOCK',
+    tx0 + 4,
+    ty0 + 31.5,
+    `COMPONENTS: ${components.map((c) => c.code).join(', ')}`,
+    2.6,
+    'left'
+  );
+  addText(
+    entities,
+    'TITLE_BLOCK',
+    tx0 + tbW * 0.56 + 4,
+    ty0 + 31.5,
+    `CAD LAYERS`,
+    2.4,
+    'left'
+  );
+  addText(
+    entities,
+    'TITLE_BLOCK',
+    tx0 + tbW * 0.78 + 4,
+    ty0 + 31.5,
+    `REV A · PROD`,
+    2.5,
+    'left'
+  );
+
+  // Layer Legend strip at bottom left of sheet
+  const lx0 = sx0 + 8;
+  const ly0 = sy1 - 24;
+  addText(entities, 'TITLE_BLOCK', lx0, ly0, 'PRODUCTION LAYER SCHEDULE:', 2.8, 'left');
+  addText(
+    entities,
+    'TITLE_BLOCK',
+    lx0,
+    ly0 + 5.5,
+    'CUT (RED) · CREASE (BLUE) · V_GROOVE (CYAN) · WRAP_CUT (AMBER) · ADVERT_ZONE (GREEN) · BLEED (MAGENTA)',
+    2.4,
+    'left'
+  );
+
+  return {
+    entities,
+    sheetBounds: {
+      minX: sx0,
+      minY: sy0,
+      maxX: sx1,
+      maxY: sy1,
+      width: sx1 - sx0,
+      height: sy1 - sy0,
+    },
+  };
+}
+
+export function generateRigidBoxDieline(params: BoxParams, scope: PartScope = 'all'): GeneratedDieline {
+  const entities: CadEntity[] = [];
+  const components: ComponentSummary[] = [];
+  const T = params.boardThickness;
+  const wT = params.wrapThickness;
+  const clear = params.fitClearance;
+  const partGap = 48;
+
+  const isVGroove = params.creaseMethod === 'v-groove';
+  const vGrooveDepth = Math.max(0.2, T - params.vGrooveWeb);
+  const vGrooveKerf = isVGroove
+    ? 2 * vGrooveDepth * Math.tan(((params.vGrooveAngle / 2) * Math.PI) / 180)
+    : 0;
+  const bendAllowance = (Math.PI / 2) * params.kFactor * T;
+  const lidInnerOffset = T + wT + clear;
+
+  let cursorX = 0;
+
+  if (params.style === 'telescoping') {
+    // 1. Base Tray
+    if (scope === 'all' || scope === 'primary') {
+      const base = buildRigidTray({
+        originX: cursorX,
+        originY: 0,
+        innerL: params.length,
+        innerW: params.width,
+        innerH: params.height,
+        params,
+        partCode: 'BASE-01',
+        partTitle: 'Base Rigid Tray',
+      });
+      entities.push(...base.entities);
+      components.push(base.summary);
+      cursorX = base.bounds.maxX + partGap;
+    }
+
+    // 2. Telescoping Lid (automatically compensated for Base Board T + Wrap T + Fit Clearance)
+    if (scope === 'all' || scope === 'secondary') {
+      const lidInnerL = params.length + 2 * lidInnerOffset;
+      const lidInnerW = params.width + 2 * lidInnerOffset;
+      const lid = buildRigidTray({
+        originX: cursorX,
+        originY: 0,
+        innerL: lidInnerL,
+        innerW: lidInnerW,
+        innerH: params.lidHeight,
+        params,
+        partCode: 'LID-01',
+        partTitle: 'Telescoping Lid',
+      });
+      entities.push(...lid.entities);
+      components.push(lid.summary);
+    }
+  } else if (params.style === 'shoulder') {
+    // Neck / Shoulder Rigid Box:
+    // L x W = usable interior cavity inside the inner Neck.
+    // Neck outer = (L + 2T) x (W + 2T).
+    // Base & Lid share identical outer dimensions so they meet flush along the shoulder reveal!
+    const neckWrapClear = wT + clear * 0.5;
+    const baseInnerL = params.length + 2 * T + 2 * neckWrapClear;
+    const baseInnerW = params.width + 2 * T + 2 * neckWrapClear;
+    const baseInnerH = params.height;
+    const lidInnerH = params.lidHeight;
+    const neckH = Math.max(15, baseInnerH + params.shoulderReveal + lidInnerH - 2.5);
+
+    if (scope === 'all' || scope === 'primary') {
+      const base = buildRigidTray({
+        originX: cursorX,
+        originY: 0,
+        innerL: baseInnerL,
+        innerW: baseInnerW,
+        innerH: baseInnerH,
+        params,
+        partCode: 'BASE-01',
+        partTitle: 'Shoulder Base Tray',
+      });
+      entities.push(...base.entities);
+      components.push(base.summary);
+      cursorX = base.bounds.maxX + partGap;
+    }
+
+    if (scope === 'all' || scope === 'secondary') {
+      const lid = buildRigidTray({
+        originX: cursorX,
+        originY: 0,
+        innerL: baseInnerL,
+        innerW: baseInnerW,
+        innerH: lidInnerH,
+        params,
+        partCode: 'LID-01',
+        partTitle: 'Flush Shoulder Lid',
+      });
+      entities.push(...lid.entities);
+      components.push(lid.summary);
+      cursorX = lid.bounds.maxX + partGap;
+    }
+
+    if (scope === 'all' || scope === 'tertiary') {
+      const neck = buildRigidTray({
+        originX: cursorX,
+        originY: 0,
+        innerL: params.length,
+        innerW: params.width,
+        innerH: neckH,
+        params,
+        partCode: 'NECK-01',
+        partTitle: 'Inner Shoulder Collar',
+      });
+      entities.push(...neck.entities);
+      components.push(neck.summary);
+    }
+  } else if (params.style === 'magnetic') {
+    const trayOuterL = params.length + 2 * T;
+    const trayOuterW = params.width + 2 * T;
+    const trayOuterH = params.height + T;
+
+    if (scope === 'all' || scope === 'primary') {
+      const tray = buildRigidTray({
+        originX: cursorX,
+        originY: 0,
+        innerL: params.length,
+        innerW: params.width,
+        innerH: params.height,
+        params,
+        partCode: 'TRAY-01',
+        partTitle: 'Magnetic Inner Tray',
+        magnetPockets: true,
+      });
+      entities.push(...tray.entities);
+      components.push(tray.summary);
+      cursorX = tray.bounds.maxX + partGap;
+    }
+
+    if (scope === 'all' || scope === 'secondary') {
+      const bookCase = buildMagneticOuterCase(cursorX, 0, trayOuterL, trayOuterW, trayOuterH, params);
+      entities.push(...bookCase.entities);
+      components.push(bookCase.summary);
+    }
+  } else if (params.style === 'drawer') {
+    const trayOuterL = params.length + 2 * T;
+    const trayOuterW = params.width + 2 * T;
+    const trayOuterH = params.height + T;
+
+    if (scope === 'all' || scope === 'primary') {
+      const drawer = buildRigidTray({
+        originX: cursorX,
+        originY: 0,
+        innerL: params.length,
+        innerW: params.width,
+        innerH: params.height,
+        params,
+        partCode: 'DRAWER-01',
+        partTitle: 'Inner Drawer Tray',
+        thumbNotch: true,
+      });
+      entities.push(...drawer.entities);
+      components.push(drawer.summary);
+      cursorX = drawer.bounds.maxX + partGap;
+    }
+
+    if (scope === 'all' || scope === 'secondary') {
+      const sleeve = buildDrawerSleeve(cursorX, 0, trayOuterL, trayOuterW, trayOuterH, params);
+      entities.push(...sleeve.entities);
+      components.push(sleeve.summary);
+    }
+  }
+
+  const geomBounds = computeEntityBounds(entities);
+  const { entities: titleEntities, sheetBounds } = buildTitleBlock(geomBounds, params, components);
+  entities.push(...titleEntities);
+
+  return {
+    entities,
+    bounds: geomBounds,
+    sheetBounds,
+    components,
+    compensationSummary: {
+      method: params.creaseMethod,
+      boardThickness: T,
+      vGrooveDepth,
+      vGrooveKerf,
+      bendAllowance,
+      doubleCreaseGap: T,
+      hingeGutter: 2 * T + 0.6,
+      lidInnerOffset,
+    },
+  };
+}
