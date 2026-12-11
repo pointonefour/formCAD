@@ -1,4 +1,4 @@
-import { BoxParams } from '../types/dieline';
+import { BoxParams, WrapTargetId } from '../types/dieline';
 
 export interface Vec3 {
   x: number;
@@ -64,6 +64,18 @@ export function transformNormal(m: Mat4, n: Vec3): Vec3 {
   return { x: x / len, y: y / len, z: z / len };
 }
 
+export type UvQuad = [
+  [number, number],
+  [number, number],
+  [number, number],
+  [number, number],
+];
+
+export interface FaceUvSpec {
+  target: WrapTargetId;
+  corners: UvQuad;
+}
+
 export interface SlabSpec {
   x0: number;
   x1: number;
@@ -76,6 +88,8 @@ export interface SlabSpec {
   edgeColor: string;
   partGroup: 'base' | 'lid' | 'neck' | 'flap' | 'case' | 'sleeve';
   objectName: string;
+  /** Optional per-face UV mapping (keyed by face index 0..5) into a WrapTargetId canvas */
+  uvFaces?: Partial<Record<0 | 1 | 2 | 3 | 4 | 5, FaceUvSpec>>;
 }
 
 export interface HingeLineSpec {
@@ -116,6 +130,10 @@ export function buildFoldingTray(opts: {
   partGroup: SlabSpec['partGroup'];
   objectPrefix: string;
   invertZ?: boolean;
+  wrapTarget?: WrapTargetId;
+  wrapThickness?: number;
+  wrapTurnIn?: number;
+  isFlippedLid?: boolean;
 }): { slabs: SlabSpec[]; hinges: HingeLineSpec[] } {
   const {
     rootTransform,
@@ -135,6 +153,10 @@ export function buildFoldingTray(opts: {
     partGroup,
     objectPrefix,
     invertZ = false,
+    wrapTarget,
+    wrapThickness = 0.15,
+    wrapTurnIn = 16,
+    isFlippedLid = false,
   } = opts;
 
   const slabs: SlabSpec[] = [];
@@ -171,6 +193,16 @@ export function buildFoldingTray(opts: {
   const trayName = `${objectPrefix}_Tray`;
   const flapName = `${objectPrefix}_GlueFlaps`;
 
+  const wrapWing = wallH + T + wrapTurnIn + wrapThickness;
+  const wrapSheetW = outerL + 2 * wrapWing;
+  const wrapSheetH = outerW + 2 * wrapWing;
+  const toTrayUv = (xMm: number, yMm: number): [number, number] => [
+    (xMm + wrapSheetW / 2) / wrapSheetW,
+    (yMm + wrapSheetH / 2) / wrapSheetH,
+  ];
+  const makeUv = (corners: UvQuad): Partial<Record<0, FaceUvSpec>> | undefined =>
+    wrapTarget ? { 0: { target: wrapTarget, corners } } : undefined;
+
   // 1. Floor Panel
   const floorInset = isVGroove ? T * tWall : 0;
   slabs.push({
@@ -185,6 +217,21 @@ export function buildFoldingTray(opts: {
     edgeColor,
     partGroup,
     objectName: trayName,
+    uvFaces: makeUv(
+      isFlippedLid
+        ? [
+            toTrayUv(-outerL / 2, outerW / 2),
+            toTrayUv(outerL / 2, outerW / 2),
+            toTrayUv(outerL / 2, -outerW / 2),
+            toTrayUv(-outerL / 2, -outerW / 2),
+          ]
+        : [
+            toTrayUv(-outerL / 2, -outerW / 2),
+            toTrayUv(outerL / 2, -outerW / 2),
+            toTrayUv(outerL / 2, outerW / 2),
+            toTrayUv(-outerL / 2, outerW / 2),
+          ]
+    ),
   });
 
   // 2. North Wall (-Z)
@@ -205,6 +252,21 @@ export function buildFoldingTray(opts: {
     edgeColor,
     partGroup,
     objectName: trayName,
+    uvFaces: makeUv(
+      isFlippedLid
+        ? [
+            toTrayUv(-outerL / 2, outerW / 2 + wallH),
+            toTrayUv(outerL / 2, outerW / 2 + wallH),
+            toTrayUv(outerL / 2, outerW / 2),
+            toTrayUv(-outerL / 2, outerW / 2),
+          ]
+        : [
+            toTrayUv(-outerL / 2, -outerW / 2 - wallH),
+            toTrayUv(outerL / 2, -outerW / 2 - wallH),
+            toTrayUv(outerL / 2, -outerW / 2),
+            toTrayUv(-outerL / 2, -outerW / 2),
+          ]
+    ),
   });
   hinges.push({
     a: { x: nsWallX0, y: yMax, z: northHingeZ },
@@ -231,6 +293,21 @@ export function buildFoldingTray(opts: {
     edgeColor,
     partGroup,
     objectName: trayName,
+    uvFaces: makeUv(
+      isFlippedLid
+        ? [
+            toTrayUv(-outerL / 2, -outerW / 2),
+            toTrayUv(outerL / 2, -outerW / 2),
+            toTrayUv(outerL / 2, -outerW / 2 - wallH),
+            toTrayUv(-outerL / 2, -outerW / 2 - wallH),
+          ]
+        : [
+            toTrayUv(-outerL / 2, outerW / 2),
+            toTrayUv(outerL / 2, outerW / 2),
+            toTrayUv(outerL / 2, outerW / 2 + wallH),
+            toTrayUv(-outerL / 2, outerW / 2 + wallH),
+          ]
+    ),
   });
   hinges.push({
     a: { x: nsWallX0, y: yMax, z: southHingeZ },
@@ -257,6 +334,21 @@ export function buildFoldingTray(opts: {
     edgeColor,
     partGroup,
     objectName: trayName,
+    uvFaces: makeUv(
+      isFlippedLid
+        ? [
+            toTrayUv(-outerL / 2 - wallH, outerW / 2),
+            toTrayUv(-outerL / 2, outerW / 2),
+            toTrayUv(-outerL / 2, -outerW / 2),
+            toTrayUv(-outerL / 2 - wallH, -outerW / 2),
+          ]
+        : [
+            toTrayUv(-outerL / 2 - wallH, -outerW / 2),
+            toTrayUv(-outerL / 2, -outerW / 2),
+            toTrayUv(-outerL / 2, outerW / 2),
+            toTrayUv(-outerL / 2 - wallH, outerW / 2),
+          ]
+    ),
   });
   hinges.push({
     a: { x: westHingeX, y: yMax, z: weWallZ0 },
@@ -283,6 +375,21 @@ export function buildFoldingTray(opts: {
     edgeColor,
     partGroup,
     objectName: trayName,
+    uvFaces: makeUv(
+      isFlippedLid
+        ? [
+            toTrayUv(outerL / 2, outerW / 2),
+            toTrayUv(outerL / 2 + wallH, outerW / 2),
+            toTrayUv(outerL / 2 + wallH, -outerW / 2),
+            toTrayUv(outerL / 2, -outerW / 2),
+          ]
+        : [
+            toTrayUv(outerL / 2, -outerW / 2),
+            toTrayUv(outerL / 2 + wallH, -outerW / 2),
+            toTrayUv(outerL / 2 + wallH, outerW / 2),
+            toTrayUv(outerL / 2, outerW / 2),
+          ]
+    ),
   });
   hinges.push({
     a: { x: eastHingeX, y: yMax, z: weWallZ0 },
@@ -525,6 +632,10 @@ export function buildBox3DScene(
       edgeColor: '#334155',
       partGroup: 'base',
       objectPrefix: 'BASE_01',
+      wrapTarget: 'base',
+      wrapThickness: wT,
+      wrapTurnIn: params.wrapTurnIn,
+      isFlippedLid: false,
     });
     allSlabs.push(...baseTray.slabs);
     allHinges.push(...baseTray.hinges);
@@ -547,6 +658,10 @@ export function buildBox3DScene(
       edgeColor: '#1D4ED8',
       partGroup: 'lid',
       objectPrefix: 'LID_01',
+      wrapTarget: 'lid',
+      wrapThickness: wT,
+      wrapTurnIn: params.wrapTurnIn,
+      isFlippedLid: true,
     });
     allSlabs.push(...lidTray.slabs);
     allHinges.push(...lidTray.hinges);
@@ -588,6 +703,10 @@ export function buildBox3DScene(
       edgeColor: '#334155',
       partGroup: 'base',
       objectPrefix: 'BASE_01',
+      wrapTarget: 'base',
+      wrapThickness: wT,
+      wrapTurnIn: params.wrapTurnIn,
+      isFlippedLid: false,
     });
     allSlabs.push(...baseTray.slabs);
     allHinges.push(...baseTray.hinges);
@@ -610,6 +729,10 @@ export function buildBox3DScene(
       edgeColor: '#B45309',
       partGroup: 'neck',
       objectPrefix: 'NECK_01',
+      wrapTarget: 'neck',
+      wrapThickness: wT,
+      wrapTurnIn: params.wrapTurnIn,
+      isFlippedLid: false,
     });
     allSlabs.push(...neckTray.slabs);
     allHinges.push(...neckTray.hinges);
@@ -636,6 +759,10 @@ export function buildBox3DScene(
       edgeColor: '#1D4ED8',
       partGroup: 'lid',
       objectPrefix: 'LID_01',
+      wrapTarget: 'lid',
+      wrapThickness: wT,
+      wrapTurnIn: params.wrapTurnIn,
+      isFlippedLid: true,
     });
     allSlabs.push(...lidTray.slabs);
     allHinges.push(...lidTray.hinges);
@@ -680,9 +807,34 @@ export function buildBox3DScene(
       edgeColor: '#334155',
       partGroup: 'base',
       objectPrefix: 'TRAY_01',
+      wrapTarget: 'base',
+      wrapThickness: wT,
+      wrapTurnIn: params.wrapTurnIn,
+      isFlippedLid: false,
     });
     allSlabs.push(...innerTray.slabs);
     allHinges.push(...innerTray.hinges);
+
+    const turnIn = params.wrapTurnIn;
+    const totalCaseBoardH =
+      coverW + hingeGutter + spineW + hingeGutter + coverW + hingeGutter + flapW;
+    const caseSheetW = coverL + 2 * turnIn;
+    const caseSheetH = totalCaseBoardH + 2 * turnIn;
+    const cWy0 = -caseSheetH / 2;
+    const cBx0 = -coverL / 2;
+    const cBx1 = coverL / 2;
+    const backY0 = cWy0 + turnIn;
+    const backY1 = backY0 + coverW;
+    const spineY0 = backY1 + hingeGutter;
+    const spineY1 = spineY0 + spineW;
+    const frontY0 = spineY1 + hingeGutter;
+    const frontY1 = frontY0 + coverW;
+    const flapY0 = frontY1 + hingeGutter;
+    const flapY1 = flapY0 + flapW;
+    const toCaseUv = (xMm: number, yMm: number): [number, number] => [
+      (xMm + caseSheetW / 2) / caseSheetW,
+      (yMm + caseSheetH / 2) / caseSheetH,
+    ];
 
     const caseX = -traySpreadX * 0.35;
     const caseRoot = matTranslate(caseX, 0, 0);
@@ -699,6 +851,17 @@ export function buildBox3DScene(
       edgeColor: '#334155',
       partGroup: 'case',
       objectName: 'CASE_01_BookCover',
+      uvFaces: {
+        0: {
+          target: 'case',
+          corners: [
+            toCaseUv(cBx0, backY0),
+            toCaseUv(cBx1, backY0),
+            toCaseUv(cBx1, backY1),
+            toCaseUv(cBx0, backY1),
+          ],
+        },
+      },
     });
 
     const spineAngle = easeInOut(simProgress / 65) * (Math.PI / 2);
@@ -719,6 +882,17 @@ export function buildBox3DScene(
       edgeColor: '#1E293B',
       partGroup: 'case',
       objectName: 'CASE_01_BookCover',
+      uvFaces: {
+        0: {
+          target: 'case',
+          corners: [
+            toCaseUv(cBx0, spineY1),
+            toCaseUv(cBx1, spineY1),
+            toCaseUv(cBx1, spineY0),
+            toCaseUv(cBx0, spineY0),
+          ],
+        },
+      },
     });
 
     const frontAngle = easeInOut((simProgress - 35) / 55) * (Math.PI / 2);
@@ -739,6 +913,17 @@ export function buildBox3DScene(
       edgeColor: '#1D4ED8',
       partGroup: 'case',
       objectName: 'CASE_01_FrontLid',
+      uvFaces: {
+        0: {
+          target: 'case',
+          corners: [
+            toCaseUv(cBx0, frontY1),
+            toCaseUv(cBx1, frontY1),
+            toCaseUv(cBx1, frontY0),
+            toCaseUv(cBx0, frontY0),
+          ],
+        },
+      },
     });
 
     const flapAngle = pAssemble * (Math.PI / 2);
@@ -759,6 +944,17 @@ export function buildBox3DScene(
       edgeColor: '#1D4ED8',
       partGroup: 'flap',
       objectName: 'CASE_01_MagneticFlap',
+      uvFaces: {
+        0: {
+          target: 'case',
+          corners: [
+            toCaseUv(cBx0, flapY1),
+            toCaseUv(cBx1, flapY1),
+            toCaseUv(cBx1, flapY0),
+            toCaseUv(cBx0, flapY0),
+          ],
+        },
+      },
     });
 
     return {
@@ -803,9 +999,31 @@ export function buildBox3DScene(
     edgeColor: '#334155',
     partGroup: 'base',
     objectPrefix: 'DRAWER_01',
+    wrapTarget: 'base',
+    wrapThickness: wT,
+    wrapTurnIn: params.wrapTurnIn,
+    isFlippedLid: false,
   });
   allSlabs.push(...drawerTray.slabs);
   allHinges.push(...drawerTray.hinges);
+
+  const sTopW = sleeveInnerL + 2 * T;
+  const sSideW = sleeveInnerH + 2 * T;
+  const sCoreW = sTopW + sSideW + sTopW + sSideW;
+  const sTurnIn = params.wrapTurnIn;
+  const sSheetW = sCoreW + 2 * sTurnIn;
+  const sSheetH = sleeveLength + 2 * sTurnIn;
+  const sx0 = -sCoreW / 2;
+  const sx1 = sx0 + sTopW;
+  const sx2 = sx1 + sSideW;
+  const sx3 = sx2 + sTopW;
+  const sx4 = sx3 + sSideW;
+  const sy0 = -sleeveLength / 2;
+  const sy1 = sleeveLength / 2;
+  const toSleeveUv = (xMm: number, yMm: number): [number, number] => [
+    (xMm + sSheetW / 2) / sSheetW,
+    (yMm + sSheetH / 2) / sSheetH,
+  ];
 
   const sleeveFold = easeInOut(simProgress / 65) * (Math.PI / 2);
   const sleeveFlapFold = easeInOut((simProgress - 50) / 25) * (Math.PI / 2);
@@ -824,6 +1042,17 @@ export function buildBox3DScene(
     edgeColor: '#1D4ED8',
     partGroup: 'sleeve',
     objectName: 'SLEEVE_01_Outer',
+    uvFaces: {
+      0: {
+        target: 'sleeve',
+        corners: [
+          toSleeveUv(sx2, sy0),
+          toSleeveUv(sx3, sy0),
+          toSleeveUv(sx3, sy1),
+          toSleeveUv(sx2, sy1),
+        ],
+      },
+    },
   });
 
   const rMat = matMul(sleeveRoot, matMul(matTranslate(panelTopW + gap, 0, 0), matRotZ(sleeveFold)));
@@ -839,6 +1068,17 @@ export function buildBox3DScene(
     edgeColor: '#1D4ED8',
     partGroup: 'sleeve',
     objectName: 'SLEEVE_01_Outer',
+    uvFaces: {
+      0: {
+        target: 'sleeve',
+        corners: [
+          toSleeveUv(sx2, sy0),
+          toSleeveUv(sx1, sy0),
+          toSleeveUv(sx1, sy1),
+          toSleeveUv(sx2, sy1),
+        ],
+      },
+    },
   });
 
   const tMat = matMul(rMat, matMul(matTranslate(panelSideW + gap, 0, 0), matRotZ(sleeveFold)));
@@ -854,6 +1094,17 @@ export function buildBox3DScene(
     edgeColor: '#1D4ED8',
     partGroup: 'sleeve',
     objectName: 'SLEEVE_01_Outer',
+    uvFaces: {
+      0: {
+        target: 'sleeve',
+        corners: [
+          toSleeveUv(sx1, sy0),
+          toSleeveUv(sx0, sy0),
+          toSleeveUv(sx0, sy1),
+          toSleeveUv(sx1, sy1),
+        ],
+      },
+    },
   });
 
   const lMat = matMul(sleeveRoot, matMul(matTranslate(-gap, 0, 0), matRotZ(-sleeveFold)));
@@ -869,6 +1120,17 @@ export function buildBox3DScene(
     edgeColor: '#1D4ED8',
     partGroup: 'sleeve',
     objectName: 'SLEEVE_01_Outer',
+    uvFaces: {
+      0: {
+        target: 'sleeve',
+        corners: [
+          toSleeveUv(sx4, sy0),
+          toSleeveUv(sx3, sy0),
+          toSleeveUv(sx3, sy1),
+          toSleeveUv(sx4, sy1),
+        ],
+      },
+    },
   });
 
   const gfTuckShift = T * (sleeveFlapFold / (Math.PI / 2));

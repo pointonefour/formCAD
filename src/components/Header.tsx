@@ -1,6 +1,6 @@
 import { Download } from 'lucide-react';
 
-export type WorkspaceView = 'dieline' | 'assembly3d' | 'spec' | 'presets';
+export type WorkspaceView = 'dieline' | 'wrap' | 'assembly3d' | 'spec' | 'presets';
 
 interface HeaderProps {
   activeView: WorkspaceView;
@@ -10,6 +10,7 @@ interface HeaderProps {
 
 const NAV_ITEMS: Array<{ id: WorkspaceView; label: string }> = [
   { id: 'dieline', label: 'Dieline Studio' },
+  { id: 'wrap', label: 'Wrap Studio' },
   { id: 'assembly3d', label: '3D Assembly' },
   { id: 'spec', label: 'Cut Sheet & BOM' },
   { id: 'presets', label: 'Saved Specs' },

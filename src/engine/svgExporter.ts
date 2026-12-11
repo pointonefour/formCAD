@@ -1,10 +1,15 @@
 import {
   CadDimension,
-  CadEntity,
   GeneratedDieline,
   LayerName,
+  WrapDesignMap,
 } from '../types/dieline';
 import { ExportOptions } from './dxfExporter';
+
+export interface SvgExportOptions extends ExportOptions {
+  includeWrapArtwork?: boolean;
+  wrapDesigns?: WrapDesignMap;
+}
 
 const SVG_LAYER_STYLE: Record<
   LayerName,
@@ -68,11 +73,20 @@ function renderDimensionSvg(dim: CadDimension): string {
   ].join('\n    ');
 }
 
-export function exportToSvg(dieline: GeneratedDieline, options: ExportOptions): {
+export function exportToSvg(
+  dieline: GeneratedDieline,
+  options: SvgExportOptions
+): {
   content: string;
   entityCount: number;
 } {
-  const { includedLayers, unit, includeTitleBlock } = options;
+  const {
+    includedLayers,
+    unit,
+    includeTitleBlock,
+    includeWrapArtwork = true,
+    wrapDesigns,
+  } = options;
   const activeBounds = includeTitleBlock ? dieline.sheetBounds : dieline.bounds;
   const pad = includeTitleBlock ? 0 : 8;
 
@@ -102,9 +116,15 @@ export function exportToSvg(dieline: GeneratedDieline, options: ExportOptions): 
     if (!includedLayers.has(e.layer)) continue;
 
     if (e.kind === 'line') {
-      grouped[e.layer].push(
-        `<line x1="${fmt(e.x1)}" y1="${fmt(e.y1)}" x2="${fmt(e.x2)}" y2="${fmt(e.y2)}" />`
-      );
+      if (e.isWrapCrease && e.layer === 'CREASE') {
+        grouped.CREASE.push(
+          `<line x1="${fmt(e.x1)}" y1="${fmt(e.y1)}" x2="${fmt(e.x2)}" y2="${fmt(e.y2)}" stroke-opacity="0.22" stroke-width="0.14" stroke-dasharray="2.5 2.5" />`
+        );
+      } else {
+        grouped[e.layer].push(
+          `<line x1="${fmt(e.x1)}" y1="${fmt(e.y1)}" x2="${fmt(e.x2)}" y2="${fmt(e.y2)}" />`
+        );
+      }
       entityCount++;
     } else if (e.kind === 'circle') {
       grouped[e.layer].push(
@@ -142,6 +162,72 @@ export function exportToSvg(dieline: GeneratedDieline, options: ExportOptions): 
     }
   }
 
+  // Optional Wrap Artwork Layer clipped inside each wrap sheet
+  const clipDefs: string[] = [];
+  const artworkGroups: string[] = [];
+
+  if (
+    includeWrapArtwork &&
+    wrapDesigns &&
+    includedLayers.has('WRAP_CUT') &&
+    dieline.wrapPlacements.length > 0
+  ) {
+    dieline.wrapPlacements.forEach((placement, idx) => {
+      const design = wrapDesigns[placement.targetId];
+      if (!design || placement.outline.length < 3) return;
+      const clipId = `wrap-art-clip-${idx}`;
+      const ptsStr = placement.outline.map(([px, py]) => `${fmt(px)},${fmt(py)}`).join(' ');
+      clipDefs.push(`    <clipPath id="${clipId}"><polygon points="${ptsStr}" /></clipPath>`);
+
+      const inner: string[] = [
+        `    <rect x="${fmt(placement.centerX - placement.width / 2 - 2)}" y="${fmt(
+          placement.centerY - placement.height / 2 - 2
+        )}" width="${fmt(placement.width + 4)}" height="${fmt(
+          placement.height + 4
+        )}" fill="${escapeXml(design.paperColor || '#F8FAFC')}" />`,
+      ];
+
+      for (const el of design.elements) {
+        const absX = placement.centerX + el.x;
+        const absY = placement.centerY + el.y;
+        const tf = `translate(${fmt(absX)} ${fmt(absY)}) rotate(${fmt(el.rotation || 0)})`;
+        const op = el.opacity ?? 1;
+
+        if (el.kind === 'rect') {
+          inner.push(
+            `    <rect x="${fmt(-el.width / 2)}" y="${fmt(-el.height / 2)}" width="${fmt(
+              el.width
+            )}" height="${fmt(el.height)}" rx="${fmt(el.borderRadius ?? 0)}" fill="${escapeXml(
+              el.color
+            )}" fill-opacity="${fmt(op)}" transform="${tf}" />`
+          );
+        } else if (el.kind === 'image' && el.imageDataUrl) {
+          inner.push(
+            `    <image href="${escapeXml(el.imageDataUrl)}" x="${fmt(-el.width / 2)}" y="${fmt(
+              -el.height / 2
+            )}" width="${fmt(el.width)}" height="${fmt(
+              el.height
+            )}" opacity="${fmt(op)}" preserveAspectRatio="none" transform="${tf}" />`
+          );
+        } else if (el.kind === 'text' && el.text) {
+          inner.push(
+            `    <text x="0" y="0" font-family="${escapeXml(
+              el.fontFamily ?? 'Plus Jakarta Sans, sans-serif'
+            )}" font-size="${fmt(el.fontSize ?? 10)}" font-weight="${
+              el.fontWeight ?? '700'
+            }" letter-spacing="${fmt(el.letterSpacing ?? 0)}" fill="${escapeXml(
+              el.color
+            )}" fill-opacity="${fmt(op)}" text-anchor="middle" dominant-baseline="central" transform="${tf}">${escapeXml(
+              el.text
+            )}</text>`
+          );
+        }
+      }
+
+      artworkGroups.push(`  <g id="WRAP_ARTWORK_${placement.targetId}" clip-path="url(#${clipId})">\n${inner.join('\n')}\n  </g>`);
+    });
+  }
+
   const layerOrder: LayerName[] = [
     'TITLE_BLOCK',
     'BLEED',
@@ -166,6 +252,8 @@ export function exportToSvg(dieline: GeneratedDieline, options: ExportOptions): 
     `<?xml version="1.0" encoding="UTF-8"?>`,
     `<svg xmlns="http://www.w3.org/2000/svg" width="${physW}" height="${physH}" viewBox="${fmt(vx)} ${fmt(vy)} ${fmt(vw)} ${fmt(vh)}">`,
     `  <title>${escapeXml(dieline.components.map((c) => c.code).join(' + '))} Rigid Box Dieline (1:1 Scale)</title>`,
+    ...(clipDefs.length > 0 ? [`  <defs>`, ...clipDefs, `  </defs>`] : []),
+    ...artworkGroups,
     groupsXml,
     `</svg>`,
   ].join('\n');

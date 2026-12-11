@@ -59,6 +59,8 @@ export interface CadLine {
   y1: number;
   x2: number;
   y2: number;
+  /** True for fold/crease registration lines on the overwrap sheet (rendered at minimal visibility) */
+  isWrapCrease?: boolean;
 }
 
 export interface CadArc {
@@ -122,6 +124,15 @@ export interface ComponentSummary {
   notes: string;
 }
 
+export interface WrapPlacement {
+  targetId: WrapTargetId;
+  centerX: number;
+  centerY: number;
+  width: number;
+  height: number;
+  outline: Array<[number, number]>;
+}
+
 export interface GeneratedDieline {
   entities: CadEntity[];
   bounds: {
@@ -141,6 +152,7 @@ export interface GeneratedDieline {
     height: number;
   };
   components: ComponentSummary[];
+  wrapPlacements: WrapPlacement[];
   compensationSummary: {
     method: CreaseMethod;
     boardThickness: number;
@@ -160,3 +172,42 @@ export interface SavedPreset {
   params: BoxParams;
   createdAt: string;
 }
+
+export type WrapTargetId = 'lid' | 'base' | 'neck' | 'case' | 'sleeve';
+
+export type WrapElementKind = 'text' | 'image' | 'rect';
+
+export interface WrapElement {
+  id: string;
+  kind: WrapElementKind;
+  /** Center X in mm relative to the wrap sheet center (0, 0) */
+  x: number;
+  /** Center Y in mm relative to the wrap sheet center (0, 0) */
+  y: number;
+  /** Width in mm (for rect & image, or wrap box for text) */
+  width: number;
+  /** Height in mm (for rect & image) */
+  height: number;
+  /** Rotation in degrees clockwise */
+  rotation: number;
+  opacity: number;
+  color: string;
+  text?: string;
+  fontSize?: number; // mm
+  fontFamily?: string;
+  fontWeight?: '400' | '600' | '700';
+  letterSpacing?: number; // mm
+  imageDataUrl?: string;
+  imageAspect?: number;
+  borderRadius?: number; // mm
+  label?: string;
+}
+
+export interface WrapSurfaceDesign {
+  paperColor: string;
+  paperFinish: 'matte' | 'satin' | 'kraft' | 'linen';
+  elements: WrapElement[];
+}
+
+export type WrapDesignMap = Record<WrapTargetId, WrapSurfaceDesign>;
+

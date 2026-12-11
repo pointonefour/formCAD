@@ -7,8 +7,9 @@ import {
   Layers,
   Eye,
   Download,
+  Palette,
 } from 'lucide-react';
-import { BoxParams } from '../types/dieline';
+import { BoxParams, WrapDesignMap, WrapTargetId } from '../types/dieline';
 import { formatDim } from '../engine/presets';
 import {
   buildBox3DScene,
@@ -18,12 +19,19 @@ import {
   transformPoint,
   Vec3,
 } from '../engine/box3dGeometry';
+import {
+  getAvailableWrapTargets,
+  getWrapTemplateLayout,
+  renderWrapTextureToCanvas,
+} from '../engine/wrapUvEngine';
 
 interface Assembly3DViewProps {
   params: BoxParams;
   simProgress: number;
   onChangeSimProgress: React.Dispatch<React.SetStateAction<number>>;
   onExport3D: () => void;
+  wrapDesigns: WrapDesignMap;
+  onOpenWrapStudio: () => void;
 }
 
 function hexToRgb(hex: string): [number, number, number] {
@@ -50,13 +58,17 @@ function shadeHexFloat(hex: string, factor: number): [number, number, number] {
   ];
 }
 
-const FACE_ORDER: Array<{ idx: [number, number, number, number]; isEdge: boolean }> = [
-  { idx: [0, 1, 2, 3], isEdge: false }, // Bottom (-Y)
-  { idx: [4, 7, 6, 5], isEdge: false }, // Top (+Y)
-  { idx: [0, 4, 5, 1], isEdge: true },  // Back (-Z)
-  { idx: [3, 2, 6, 7], isEdge: true },  // Front (+Z)
-  { idx: [0, 3, 7, 4], isEdge: true },  // Left (-X)
-  { idx: [1, 5, 6, 2], isEdge: true },  // Right (+X)
+const FACE_ORDER: Array<{
+  faceIdx: 0 | 1 | 2 | 3 | 4 | 5;
+  idx: [number, number, number, number];
+  isEdge: boolean;
+}> = [
+  { faceIdx: 0, idx: [0, 1, 2, 3], isEdge: false }, // Bottom (-Y)
+  { faceIdx: 1, idx: [4, 7, 6, 5], isEdge: false }, // Top (+Y)
+  { faceIdx: 2, idx: [0, 4, 5, 1], isEdge: true },  // Back (-Z)
+  { faceIdx: 3, idx: [3, 2, 6, 7], isEdge: true },  // Front (+Z)
+  { faceIdx: 4, idx: [0, 3, 7, 4], isEdge: true },  // Left (-X)
+  { faceIdx: 5, idx: [1, 5, 6, 2], isEdge: true },  // Right (+X)
 ];
 
 const SLAB_EDGE_PAIRS: Array<[number, number]> = [
@@ -68,19 +80,30 @@ const SLAB_EDGE_PAIRS: Array<[number, number]> = [
 const GL_VERT_SRC = `
   attribute vec3 a_pos;
   attribute vec4 a_color;
+  attribute vec2 a_uv;
   uniform mat4 u_proj;
   varying vec4 v_color;
+  varying vec2 v_uv;
   void main() {
     gl_Position = u_proj * vec4(a_pos, 1.0);
     v_color = a_color;
+    v_uv = a_uv;
   }
 `;
 
 const GL_FRAG_SRC = `
   precision mediump float;
   varying vec4 v_color;
+  varying vec2 v_uv;
+  uniform float u_useTex;
+  uniform sampler2D u_tex;
   void main() {
-    gl_FragColor = v_color;
+    if (u_useTex > 0.5) {
+      vec4 tex = texture2D(u_tex, v_uv);
+      gl_FragColor = vec4(tex.rgb * v_color.rgb, tex.a * v_color.a);
+    } else {
+      gl_FragColor = v_color;
+    }
   }
 `;
 
@@ -89,9 +112,13 @@ interface GlResources {
   program: WebGLProgram;
   triBuffer: WebGLBuffer;
   lineBuffer: WebGLBuffer;
+  textures: Map<WrapTargetId, WebGLTexture>;
   posLoc: number;
   colorLoc: number;
+  uvLoc: number;
   projLoc: WebGLUniformLocation | null;
+  useTexLoc: WebGLUniformLocation | null;
+  texLoc: WebGLUniformLocation | null;
 }
 
 function initWebGl(canvas: HTMLCanvasElement): GlResources | null {
@@ -138,9 +165,13 @@ function initWebGl(canvas: HTMLCanvasElement): GlResources | null {
     program,
     triBuffer,
     lineBuffer,
+    textures: new Map(),
     posLoc: gl.getAttribLocation(program, 'a_pos'),
     colorLoc: gl.getAttribLocation(program, 'a_color'),
+    uvLoc: gl.getAttribLocation(program, 'a_uv'),
     projLoc: gl.getUniformLocation(program, 'u_proj'),
+    useTexLoc: gl.getUniformLocation(program, 'u_useTex'),
+    texLoc: gl.getUniformLocation(program, 'u_tex'),
   };
 }
 
@@ -149,6 +180,8 @@ export function Assembly3DView({
   simProgress,
   onChangeSimProgress,
   onExport3D,
+  wrapDesigns,
+  onOpenWrapStudio,
 }: Assembly3DViewProps) {
   const [yaw, setYaw] = useState(38);
   const [pitch, setPitch] = useState(28);
@@ -156,12 +189,16 @@ export function Assembly3DView({
   const [isPlaying, setIsPlaying] = useState(false);
   const [wireframe, setWireframe] = useState(false);
   const [showFlapsHighlight, setShowFlapsHighlight] = useState(true);
+  const [showWrapArtwork, setShowWrapArtwork] = useState(true);
+  const [textureRevision, setTextureRevision] = useState(0);
   const [viewportSize, setViewportSize] = useState({ width: 960, height: 600 });
   const [webglReady, setWebglReady] = useState(true);
   const dragRef = useRef<{ x: number; y: number; yaw: number; pitch: number } | null>(null);
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const glResRef = useRef<GlResources | null>(null);
+  const imageCacheRef = useRef<Map<string, HTMLImageElement>>(new Map());
+  const texCanvasRef = useRef<HTMLCanvasElement | null>(null);
 
   useEffect(() => {
     const el = viewportRef.current;
@@ -181,20 +218,124 @@ export function Assembly3DView({
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
+
+    const handleLost = (e: Event) => {
+      e.preventDefault();
+      setWebglReady(false);
+    };
+    const handleRestored = () => {
+      const next = initWebGl(canvas);
+      if (next) {
+        glResRef.current = next;
+        setWebglReady(true);
+        setTextureRevision((r) => r + 1);
+      }
+    };
+
+    canvas.addEventListener('webglcontextlost', handleLost);
+    canvas.addEventListener('webglcontextrestored', handleRestored);
+
     const res = initWebGl(canvas);
     if (!res) {
       setWebglReady(false);
-      return;
+      return () => {
+        canvas.removeEventListener('webglcontextlost', handleLost);
+        canvas.removeEventListener('webglcontextrestored', handleRestored);
+      };
     }
     glResRef.current = res;
     return () => {
-      const { gl, program, triBuffer, lineBuffer } = res;
+      canvas.removeEventListener('webglcontextlost', handleLost);
+      canvas.removeEventListener('webglcontextrestored', handleRestored);
+      const { gl, program, triBuffer, lineBuffer, textures } = res;
+      textures.forEach((tex) => gl.deleteTexture(tex));
+      textures.clear();
       gl.deleteBuffer(triBuffer);
       gl.deleteBuffer(lineBuffer);
       gl.deleteProgram(program);
       glResRef.current = null;
     };
   }, []);
+
+  // Load any uploaded wrap images & update WebGL textures whenever wrapDesigns or params change
+  useEffect(() => {
+    const res = glResRef.current;
+    if (!res || !webglReady || !showWrapArtwork) return;
+
+    let cancelled = false;
+    const targets = getAvailableWrapTargets(params.style);
+
+    const ensureImagesAndUpload = async () => {
+      const pendingUrls: string[] = [];
+      for (const t of targets) {
+        const d = wrapDesigns[t.id];
+        if (!d) continue;
+        for (const el of d.elements) {
+          if (el.kind === 'image' && el.imageDataUrl) {
+            if (!imageCacheRef.current.has(el.imageDataUrl)) {
+              pendingUrls.push(el.imageDataUrl);
+            }
+          }
+        }
+      }
+
+      if (pendingUrls.length > 0) {
+        await Promise.all(
+          pendingUrls.map(
+            (url) =>
+              new Promise<void>((resolve) => {
+                const img = new window.Image();
+                img.onload = () => {
+                  imageCacheRef.current.set(url, img);
+                  resolve();
+                };
+                img.onerror = () => resolve();
+                img.src = url;
+              })
+          )
+        );
+      }
+
+      if (cancelled || !glResRef.current) return;
+      const { gl, textures } = glResRef.current;
+      if (!texCanvasRef.current) {
+        texCanvasRef.current = document.createElement('canvas');
+      }
+      const offscreen = texCanvasRef.current;
+
+      for (const t of targets) {
+        const design = wrapDesigns[t.id];
+        if (!design) continue;
+        const layout = getWrapTemplateLayout(params, t.id);
+        renderWrapTextureToCanvas(offscreen, layout, design, imageCacheRef.current, 1024);
+
+        let tex = textures.get(t.id);
+        if (!tex) {
+          const created = gl.createTexture();
+          if (!created) continue;
+          tex = created;
+          textures.set(t.id, tex);
+        }
+
+        gl.bindTexture(gl.TEXTURE_2D, tex);
+        gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, 0);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, offscreen);
+      }
+
+      if (!cancelled) {
+        setTextureRevision((r) => r + 1);
+      }
+    };
+
+    void ensureImagesAndUpload();
+    return () => {
+      cancelled = true;
+    };
+  }, [wrapDesigns, params, webglReady, showWrapArtwork]);
 
   // Smooth folding animation loop
   useEffect(() => {
@@ -206,7 +347,7 @@ export function Assembly3DView({
       const dt = (now - last) / 1000;
       last = now;
       onChangeSimProgress((prev) => {
-        const next = prev + dt * 22; // ~4.5 seconds full flat-to-assembled cycle
+        const next = prev + dt * 22;
         if (next >= 100) {
           setIsPlaying(false);
           return 100;
@@ -229,7 +370,7 @@ export function Assembly3DView({
     [params, simProgress, showFlapsHighlight]
   );
 
-  // Camera, WebGL geometry buffers, and SVG hinge/fallback data
+  // Camera, WebGL geometry buffers (split into untextured + per-target textured batches), and SVG hinge/fallback data
   const { renderedFaces, renderedHinges, glGeometry } = useMemo(() => {
     const camYaw = (yaw * Math.PI) / 180;
     const camPitch = (pitch * Math.PI) / 180;
@@ -239,7 +380,6 @@ export function Assembly3DView({
     const scale = ((Math.min(vw, vh) * 0.6) / sceneScaleRef) * zoom;
     const camDist = sceneScaleRef * 4.2;
 
-    // Light direction in camera space (normalized)
     const lRawLen = Math.hypot(0.42, 0.72, 0.55);
     const lx = 0.42 / lRawLen;
     const ly = 0.72 / lRawLen;
@@ -252,13 +392,34 @@ export function Assembly3DView({
       stroke: string;
     }> = [];
 
-    // 7 floats per vertex: x, y, z, r, g, b, a
-    const triVerts = new Float32Array(slabs.length * 36 * 7);
-    const lineVerts = new Float32Array(slabs.length * 24 * 7);
-    let triOffset = 0;
+    // 9 floats per vertex: x, y, z, r, g, b, a, u, v
+    const untexturedArr: number[] = [];
+    const texturedBuckets = new Map<WrapTargetId, number[]>();
+    const lineVerts = new Float32Array(slabs.length * 24 * 9);
     let lineOffset = 0;
 
-    const pushVert = (arr: Float32Array, off: number, p: Vec3, r: number, g: number, b: number, a: number) => {
+    const pushVert9 = (
+      arr: number[],
+      p: Vec3,
+      r: number,
+      g: number,
+      b: number,
+      a: number,
+      u: number,
+      v: number
+    ) => {
+      arr.push(p.x, p.y, p.z, r, g, b, a, u, v);
+    };
+
+    const pushLineVert = (
+      arr: Float32Array,
+      off: number,
+      p: Vec3,
+      r: number,
+      g: number,
+      b: number,
+      a: number
+    ) => {
       arr[off] = p.x;
       arr[off + 1] = p.y;
       arr[off + 2] = p.z;
@@ -266,7 +427,9 @@ export function Assembly3DView({
       arr[off + 4] = g;
       arr[off + 5] = b;
       arr[off + 6] = a;
-      return off + 7;
+      arr[off + 7] = 0;
+      arr[off + 8] = 0;
+      return off + 9;
     };
 
     for (const slab of slabs) {
@@ -286,8 +449,8 @@ export function Assembly3DView({
       const [er, eg, eb] = shadeHexFloat(slab.edgeColor, 1);
 
       for (const [ia, ib] of SLAB_EDGE_PAIRS) {
-        lineOffset = pushVert(lineVerts, lineOffset, camVerts[ia], er, eg, eb, 1);
-        lineOffset = pushVert(lineVerts, lineOffset, camVerts[ib], er, eg, eb, 1);
+        lineOffset = pushLineVert(lineVerts, lineOffset, camVerts[ia], er, eg, eb, 1);
+        lineOffset = pushLineVert(lineVerts, lineOffset, camVerts[ib], er, eg, eb, 1);
       }
 
       for (const f of FACE_ORDER) {
@@ -296,7 +459,6 @@ export function Assembly3DView({
         const p2 = camVerts[f.idx[2]];
         const p3 = camVerts[f.idx[3]];
 
-        // Outward face normal in camera space
         const ux = p1.x - p0.x;
         const uy = p1.y - p0.y;
         const uz = p1.z - p0.z;
@@ -310,20 +472,36 @@ export function Assembly3DView({
 
         const nLen = Math.hypot(nx, ny, nz) || 1;
         const ndotl = Math.max(0, (nx * lx + ny * ly + nz * lz) / nLen);
-        const shade = (f.isEdge ? 0.72 : 0.8) + ndotl * 0.24;
-        const [fr, fg, fb] = shadeHexFloat(slab.color, shade);
+        const shade = (f.isEdge ? 0.72 : 0.82) + ndotl * 0.22;
 
-        // Emit 2 CCW triangles for WebGL Z-buffered rendering
-        triOffset = pushVert(triVerts, triOffset, p0, fr, fg, fb, 1);
-        triOffset = pushVert(triVerts, triOffset, p1, fr, fg, fb, 1);
-        triOffset = pushVert(triVerts, triOffset, p2, fr, fg, fb, 1);
+        const uvSpec = showWrapArtwork ? slab.uvFaces?.[f.faceIdx] : undefined;
+        if (uvSpec) {
+          let bucket = texturedBuckets.get(uvSpec.target);
+          if (!bucket) {
+            bucket = [];
+            texturedBuckets.set(uvSpec.target, bucket);
+          }
+          const [uv0, uv1, uv2, uv3] = uvSpec.corners;
+          const s = Math.min(1.06, shade);
+          pushVert9(bucket, p0, s, s, s, 1, uv0[0], uv0[1]);
+          pushVert9(bucket, p1, s, s, s, 1, uv1[0], uv1[1]);
+          pushVert9(bucket, p2, s, s, s, 1, uv2[0], uv2[1]);
 
-        triOffset = pushVert(triVerts, triOffset, p0, fr, fg, fb, 1);
-        triOffset = pushVert(triVerts, triOffset, p2, fr, fg, fb, 1);
-        triOffset = pushVert(triVerts, triOffset, p3, fr, fg, fb, 1);
+          pushVert9(bucket, p0, s, s, s, 1, uv0[0], uv0[1]);
+          pushVert9(bucket, p2, s, s, s, 1, uv2[0], uv2[1]);
+          pushVert9(bucket, p3, s, s, s, 1, uv3[0], uv3[1]);
+        } else {
+          const [fr, fg, fb] = shadeHexFloat(slab.color, shade);
+          pushVert9(untexturedArr, p0, fr, fg, fb, 1, 0, 0);
+          pushVert9(untexturedArr, p1, fr, fg, fb, 1, 0, 0);
+          pushVert9(untexturedArr, p2, fr, fg, fb, 1, 0, 0);
+
+          pushVert9(untexturedArr, p0, fr, fg, fb, 1, 0, 0);
+          pushVert9(untexturedArr, p2, fr, fg, fb, 1, 0, 0);
+          pushVert9(untexturedArr, p3, fr, fg, fb, 1, 0, 0);
+        }
 
         if (!webglReady) {
-          // Perspective backface cull relative to camera position (0, 0, camDist)
           const fcx = (p0.x + p2.x) * 0.5;
           const fcy = (p0.y + p2.y) * 0.5;
           const fcz = (p0.z + p2.z) * 0.5;
@@ -341,11 +519,14 @@ export function Assembly3DView({
 
           const avgZ = (proj[0].z + proj[1].z + proj[2].z + proj[3].z) / 4;
           const maxZ = Math.max(proj[0].z, proj[1].z, proj[2].z, proj[3].z);
+          const fallbackCol = uvSpec
+            ? wrapDesigns[uvSpec.target]?.paperColor || slab.color
+            : slab.color;
 
           faces.push({
             points: proj.map((pt) => `${pt.sx.toFixed(1)},${pt.sy.toFixed(1)}`).join(' '),
             depth: avgZ * 0.75 + maxZ * 0.25,
-            fill: wireframe ? 'none' : shadeHex(slab.color, shade),
+            fill: wireframe ? 'none' : shadeHex(fallbackCol, shade),
             stroke: slab.edgeColor,
           });
         }
@@ -371,20 +552,57 @@ export function Assembly3DView({
       };
     });
 
+    const texturedBatches: Array<{ target: WrapTargetId; verts: Float32Array }> = [];
+    texturedBuckets.forEach((arr, target) => {
+      if (arr.length > 0) {
+        texturedBatches.push({ target, verts: new Float32Array(arr) });
+      }
+    });
+
     return {
       renderedFaces: faces,
       renderedHinges: hingeLines,
-      glGeometry: { triVerts, lineVerts, scale, camDist },
+      glGeometry: {
+        untexturedVerts: new Float32Array(untexturedArr),
+        texturedBatches,
+        lineVerts,
+        scale,
+        camDist,
+      },
     };
-  }, [slabs, hinges, yaw, pitch, zoom, sceneScaleRef, wireframe, viewportSize, webglReady]);
+  }, [
+    slabs,
+    hinges,
+    yaw,
+    pitch,
+    zoom,
+    sceneScaleRef,
+    wireframe,
+    viewportSize,
+    webglReady,
+    showWrapArtwork,
+    wrapDesigns,
+  ]);
 
-  // Draw hardware Z-buffered WebGL scene whenever camera or geometry updates
+  // Draw hardware Z-buffered WebGL scene whenever camera, geometry, or wrap textures update
   useEffect(() => {
     const res = glResRef.current;
     const canvas = canvasRef.current;
     if (!res || !canvas || !webglReady) return;
 
-    const { gl, program, triBuffer, lineBuffer, posLoc, colorLoc, projLoc } = res;
+    const {
+      gl,
+      program,
+      triBuffer,
+      lineBuffer,
+      textures,
+      posLoc,
+      colorLoc,
+      uvLoc,
+      projLoc,
+      useTexLoc,
+      texLoc,
+    } = res;
     const { width: vw, height: vh } = viewportSize;
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const targetW = Math.max(1, Math.round(vw * dpr));
@@ -398,7 +616,7 @@ export function Assembly3DView({
     gl.clearColor(0, 0, 0, 0);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
 
-    const { triVerts, lineVerts, scale, camDist } = glGeometry;
+    const { untexturedVerts, texturedBatches, lineVerts, scale, camDist } = glGeometry;
     const sx = (scale * camDist) / (vw * 0.5);
     const sy = (scale * camDist) / (vh * 0.5);
     const near = Math.max(10, camDist * 0.1);
@@ -406,7 +624,6 @@ export function Assembly3DView({
     const A = (far + near) / (far - near);
     const B = (-2 * near * far) / (far - near);
 
-    // Column-major perspective matrix matching SVG screen coordinates
     const projMat = new Float32Array([
       sx, 0, 0, 0,
       0, sy, 0, 0,
@@ -417,7 +634,17 @@ export function Assembly3DView({
     gl.useProgram(program);
     gl.uniformMatrix4fv(projLoc, false, projMat);
 
-    const stride = 7 * 4;
+    const stride = 9 * 4;
+    const bindAttribPointers = () => {
+      gl.enableVertexAttribArray(posLoc);
+      gl.vertexAttribPointer(posLoc, 3, gl.FLOAT, false, stride, 0);
+      gl.enableVertexAttribArray(colorLoc);
+      gl.vertexAttribPointer(colorLoc, 4, gl.FLOAT, false, stride, 3 * 4);
+      if (uvLoc >= 0) {
+        gl.enableVertexAttribArray(uvLoc);
+        gl.vertexAttribPointer(uvLoc, 2, gl.FLOAT, false, stride, 7 * 4);
+      }
+    };
 
     if (!wireframe) {
       gl.enable(gl.DEPTH_TEST);
@@ -428,13 +655,31 @@ export function Assembly3DView({
       gl.enable(gl.POLYGON_OFFSET_FILL);
       gl.polygonOffset(1.5, 2.0);
 
-      gl.bindBuffer(gl.ARRAY_BUFFER, triBuffer);
-      gl.bufferData(gl.ARRAY_BUFFER, triVerts, gl.DYNAMIC_DRAW);
-      gl.enableVertexAttribArray(posLoc);
-      gl.vertexAttribPointer(posLoc, 3, gl.FLOAT, false, stride, 0);
-      gl.enableVertexAttribArray(colorLoc);
-      gl.vertexAttribPointer(colorLoc, 4, gl.FLOAT, false, stride, 3 * 4);
-      gl.drawArrays(gl.TRIANGLES, 0, triVerts.length / 7);
+      // 1. Untextured board faces
+      if (untexturedVerts.length > 0) {
+        gl.uniform1f(useTexLoc, 0.0);
+        gl.bindBuffer(gl.ARRAY_BUFFER, triBuffer);
+        gl.bufferData(gl.ARRAY_BUFFER, untexturedVerts, gl.DYNAMIC_DRAW);
+        bindAttribPointers();
+        gl.drawArrays(gl.TRIANGLES, 0, untexturedVerts.length / 9);
+      }
+
+      // 2. Wrap-artwork UV-mapped exterior faces
+      for (const batch of texturedBatches) {
+        const tex = textures.get(batch.target);
+        if (tex) {
+          gl.activeTexture(gl.TEXTURE0);
+          gl.bindTexture(gl.TEXTURE_2D, tex);
+          gl.uniform1i(texLoc, 0);
+          gl.uniform1f(useTexLoc, 1.0);
+        } else {
+          gl.uniform1f(useTexLoc, 0.0);
+        }
+        gl.bindBuffer(gl.ARRAY_BUFFER, triBuffer);
+        gl.bufferData(gl.ARRAY_BUFFER, batch.verts, gl.DYNAMIC_DRAW);
+        bindAttribPointers();
+        gl.drawArrays(gl.TRIANGLES, 0, batch.verts.length / 9);
+      }
 
       gl.disable(gl.POLYGON_OFFSET_FILL);
       gl.disable(gl.CULL_FACE);
@@ -443,15 +688,13 @@ export function Assembly3DView({
       gl.disable(gl.CULL_FACE);
     }
 
-    // Crisp CAD edge outlines (occluded by Z-buffer in Solid Board mode, transparent in Wireframe mode)
+    // Crisp CAD edge outlines
+    gl.uniform1f(useTexLoc, 0.0);
     gl.bindBuffer(gl.ARRAY_BUFFER, lineBuffer);
     gl.bufferData(gl.ARRAY_BUFFER, lineVerts, gl.DYNAMIC_DRAW);
-    gl.enableVertexAttribArray(posLoc);
-    gl.vertexAttribPointer(posLoc, 3, gl.FLOAT, false, stride, 0);
-    gl.enableVertexAttribArray(colorLoc);
-    gl.vertexAttribPointer(colorLoc, 4, gl.FLOAT, false, stride, 3 * 4);
-    gl.drawArrays(gl.LINES, 0, lineVerts.length / 7);
-  }, [glGeometry, viewportSize, wireframe, webglReady]);
+    bindAttribPointers();
+    gl.drawArrays(gl.LINES, 0, lineVerts.length / 9);
+  }, [glGeometry, viewportSize, wireframe, webglReady, textureRevision]);
 
   const handleMouseDown = (e: React.MouseEvent) => {
     dragRef.current = { x: e.clientX, y: e.clientY, yaw, pitch };
@@ -529,6 +772,27 @@ export function Assembly3DView({
               </button>
             ))}
           </div>
+
+          <button
+            type="button"
+            onClick={() => setShowWrapArtwork((v) => !v)}
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded border cursor-pointer transition-colors whitespace-nowrap ${
+              showWrapArtwork
+                ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
+            }`}
+          >
+            <Palette className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>Wrap Artwork</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onOpenWrapStudio}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded transition-colors cursor-pointer whitespace-nowrap"
+          >
+            <span>Edit Wrap</span>
+          </button>
 
           <button
             type="button"

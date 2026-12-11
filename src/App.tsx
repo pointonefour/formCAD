@@ -6,9 +6,21 @@ import { Header, WorkspaceView } from './components/Header';
 import { ParameterSidebar } from './components/ParameterSidebar';
 import { PresetsView } from './components/PresetsView';
 import { SpecSheetView } from './components/SpecSheetView';
+import { WrapDesignView } from './components/WrapDesignView';
 import { BUILTIN_PRESETS, DEFAULT_BOX_PARAMS } from './engine/presets';
 import { generateRigidBoxDieline } from './engine/rigidBoxGenerator';
-import { BoxParams, LayerName, PartScope, SavedPreset } from './types/dieline';
+import {
+  createDefaultWrapDesigns,
+  getDefaultWrapTargetForStyle,
+} from './engine/wrapUvEngine';
+import {
+  BoxParams,
+  LayerName,
+  PartScope,
+  SavedPreset,
+  WrapDesignMap,
+  WrapTargetId,
+} from './types/dieline';
 
 const STORAGE_KEY = 'formacad_saved_presets_v1';
 
@@ -29,8 +41,14 @@ export default function App() {
   const [activeView, setActiveView] = useState<WorkspaceView>('dieline');
   const [visibleLayers, setVisibleLayers] = useState<Set<LayerName>>(INITIAL_LAYERS);
   const [exportOpen, setExportOpen] = useState(false);
-  const [exportFormat, setExportFormat] = useState<ExportFormat>('dxf');
+  const [exportFormat, setExportFormat] = useState<ExportFormat>('pdf');
   const [simProgress, setSimProgress] = useState(100);
+  const [wrapDesigns, setWrapDesigns] = useState<WrapDesignMap>(() =>
+    createDefaultWrapDesigns()
+  );
+  const [wrapTarget, setWrapTarget] = useState<WrapTargetId>(() =>
+    getDefaultWrapTargetForStyle(DEFAULT_BOX_PARAMS.style)
+  );
 
   const [customPresets, setCustomPresets] = useState<SavedPreset[]>(() => {
     try {
@@ -78,6 +96,7 @@ export default function App() {
   const handleLoadPreset = (nextParams: BoxParams) => {
     setParams({ ...DEFAULT_BOX_PARAMS, ...nextParams });
     setScope('all');
+    setWrapTarget(getDefaultWrapTargetForStyle(nextParams.style));
     setActiveView('dieline');
   };
 
@@ -87,7 +106,7 @@ export default function App() {
         activeView={activeView}
         onChangeView={setActiveView}
         onOpenExport={() => {
-          setExportFormat(activeView === 'assembly3d' ? 'glb' : 'dxf');
+          setExportFormat(activeView === 'assembly3d' ? 'glb' : 'pdf');
           setExportOpen(true);
         }}
       />
@@ -109,6 +128,22 @@ export default function App() {
             params={params}
             visibleLayers={visibleLayers}
             onToggleLayer={handleToggleLayer}
+            wrapDesigns={wrapDesigns}
+          />
+        )}
+
+        {activeView === 'wrap' && (
+          <WrapDesignView
+            params={params}
+            wrapDesigns={wrapDesigns}
+            activeTarget={wrapTarget}
+            onChangeTarget={setWrapTarget}
+            onChangeWrapDesigns={setWrapDesigns}
+            onOpen3DPreview={() => setActiveView('assembly3d')}
+            onExportWrapPdf={() => {
+              setExportFormat('pdf');
+              setExportOpen(true);
+            }}
           />
         )}
 
@@ -121,6 +156,8 @@ export default function App() {
               setExportFormat('glb');
               setExportOpen(true);
             }}
+            wrapDesigns={wrapDesigns}
+            onOpenWrapStudio={() => setActiveView('wrap')}
           />
         )}
 
@@ -145,6 +182,7 @@ export default function App() {
         params={params}
         initialFormat={exportFormat}
         currentSimProgress={simProgress}
+        wrapDesigns={wrapDesigns}
       />
     </div>
   );

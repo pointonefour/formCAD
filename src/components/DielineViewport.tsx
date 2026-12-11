@@ -5,14 +5,17 @@ import {
   CadDimension,
   GeneratedDieline,
   LayerName,
+  WrapDesignMap,
 } from '../types/dieline';
 import { formatDim } from '../engine/presets';
+import { createDefaultWrapDesigns, hasCustomWrapDesign } from '../engine/wrapUvEngine';
 
 interface DielineViewportProps {
   dieline: GeneratedDieline;
   params: BoxParams;
   visibleLayers: Set<LayerName>;
   onToggleLayer: (layer: LayerName) => void;
+  wrapDesigns?: WrapDesignMap;
 }
 
 const LAYER_META: Array<{ id: LayerName; label: string; colorClass: string; strokeLight: string; strokeDark: string }> = [
@@ -31,12 +34,14 @@ export function DielineViewport({
   params,
   visibleLayers,
   onToggleLayer,
+  wrapDesigns,
 }: DielineViewportProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [darkCanvas, setDarkCanvas] = useState(false);
   const [showGrid, setShowGrid] = useState(true);
   const [showCrossSection, setShowCrossSection] = useState(true);
   const [cursorCoords, setCursorCoords] = useState<{ x: number; y: number } | null>(null);
+  const defaultWrapDesigns = useMemo(() => createDefaultWrapDesigns(), []);
 
   const activeBounds = visibleLayers.has('TITLE_BLOCK') ? dieline.sheetBounds : dieline.bounds;
 
@@ -398,6 +403,13 @@ export function DielineViewport({
                 strokeWidth={baseStroke * 0.65}
               />
             </pattern>
+            {visibleLayers.has('WRAP_CUT') &&
+              wrapDesigns &&
+              dieline.wrapPlacements.map((p, idx) => (
+                <clipPath key={`clip-${p.targetId}-${idx}`} id={`cad-wrap-clip-${idx}`}>
+                  <polygon points={p.outline.map(([px, py]) => `${px},${py}`).join(' ')} />
+                </clipPath>
+              ))}
           </defs>
 
           {/* Technical Paper Sheet backing */}
@@ -422,13 +434,101 @@ export function DielineViewport({
             />
           )}
 
+          {/* Wrap Print Artwork Preview inside wrap contours */}
+          {visibleLayers.has('WRAP_CUT') &&
+            wrapDesigns &&
+            dieline.wrapPlacements.map((p, idx) => {
+              const design = wrapDesigns[p.targetId];
+              if (
+                !design ||
+                !hasCustomWrapDesign(design, defaultWrapDesigns[p.targetId].paperColor)
+              ) {
+                return null;
+              }
+              return (
+                <g
+                  key={`wrap-art-${p.targetId}-${idx}`}
+                  clipPath={`url(#cad-wrap-clip-${idx})`}
+                  pointerEvents="none"
+                >
+                  <rect
+                    x={p.centerX - p.width / 2 - 2}
+                    y={p.centerY - p.height / 2 - 2}
+                    width={p.width + 4}
+                    height={p.height + 4}
+                    fill={design.paperColor || '#F8FAFC'}
+                  />
+                  {design.elements.map((el) => {
+                    const tf = `translate(${p.centerX + el.x} ${p.centerY + el.y}) rotate(${
+                      el.rotation || 0
+                    })`;
+                    if (el.kind === 'rect') {
+                      return (
+                        <rect
+                          key={el.id}
+                          x={-el.width / 2}
+                          y={-el.height / 2}
+                          width={el.width}
+                          height={el.height}
+                          rx={el.borderRadius ?? 0}
+                          fill={el.color}
+                          fillOpacity={el.opacity ?? 1}
+                          transform={tf}
+                        />
+                      );
+                    }
+                    if (el.kind === 'image' && el.imageDataUrl) {
+                      return (
+                        <image
+                          key={el.id}
+                          href={el.imageDataUrl}
+                          x={-el.width / 2}
+                          y={-el.height / 2}
+                          width={el.width}
+                          height={el.height}
+                          opacity={el.opacity ?? 1}
+                          preserveAspectRatio="none"
+                          transform={tf}
+                        />
+                      );
+                    }
+                    if (el.kind === 'text' && el.text) {
+                      return (
+                        <text
+                          key={el.id}
+                          x={0}
+                          y={0}
+                          fill={el.color}
+                          fillOpacity={el.opacity ?? 1}
+                          fontSize={el.fontSize ?? 10}
+                          fontFamily={el.fontFamily ?? 'Plus Jakarta Sans, sans-serif'}
+                          fontWeight={el.fontWeight ?? '700'}
+                          letterSpacing={el.letterSpacing ?? 0}
+                          textAnchor="middle"
+                          dominantBaseline="central"
+                          transform={tf}
+                        >
+                          {el.text}
+                        </text>
+                      );
+                    }
+                    return null;
+                  })}
+                </g>
+              );
+            })}
+
           {/* Render CAD Entities */}
           {dieline.entities.map((e, idx) => {
             if (!visibleLayers.has(e.layer)) return null;
             const col = strokeColorFor(e.layer);
-            const dash = dashFor(e.layer);
-            const sw =
-              e.layer === 'CUT' || e.layer === 'WRAP_CUT'
+            const isWrapLine = e.kind === 'line' && Boolean(e.isWrapCrease);
+            const dash = isWrapLine
+              ? `${baseStroke * 3} ${baseStroke * 2.5}`
+              : dashFor(e.layer);
+            const sw = isWrapLine
+              ? baseStroke * 0.5
+              : e.layer === 'CUT' || e.layer === 'WRAP_CUT'
                 ? baseStroke * 1.15
                 : e.layer === 'TITLE_BLOCK'
                   ? baseStroke * 0.9
@@ -443,6 +543,7 @@ export function DielineViewport({
                   x2={e.x2}
                   y2={e.y2}
                   stroke={col}
+                  strokeOpacity={isWrapLine ? 0.22 : 1}
                   strokeWidth={sw}
                   strokeDasharray={dash}
                   strokeLinecap="round"

@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Download, X, Copy, Check } from 'lucide-react';
-import { BoxParams, GeneratedDieline, LayerName } from '../types/dieline';
+import { BoxParams, GeneratedDieline, LayerName, WrapDesignMap } from '../types/dieline';
 import { exportToDxf } from '../engine/dxfExporter';
 import { exportToSvg } from '../engine/svgExporter';
+import { exportToPdf, PdfDecodedImage } from '../engine/pdfExporter';
 import { exportToGlb, exportToObj, Model3DScale } from '../engine/model3dExporter';
 
-export type ExportFormat = 'dxf' | 'svg' | 'glb' | 'obj';
+export type ExportFormat = 'pdf' | 'dxf' | 'svg' | 'glb' | 'obj';
 type DrawingMode = 'technical' | 'cutting';
 type FoldPreset = '100' | 'current' | '72' | '48' | '0';
 
@@ -16,6 +17,7 @@ interface ExportModalProps {
   params: BoxParams;
   initialFormat?: ExportFormat;
   currentSimProgress?: number;
+  wrapDesigns?: WrapDesignMap;
 }
 
 const ALL_LAYERS: Array<{ id: LayerName; label: string; desc: string }> = [
@@ -34,11 +36,16 @@ export function ExportModal({
   onClose,
   dieline,
   params,
-  initialFormat = 'dxf',
+  initialFormat = 'pdf',
   currentSimProgress = 100,
+  wrapDesigns,
 }: ExportModalProps) {
   const [format, setFormat] = useState<ExportFormat>(initialFormat);
   const [drawingMode, setDrawingMode] = useState<DrawingMode>('technical');
+  const [pdfLabelScale, setPdfLabelScale] = useState<number>(1.65);
+  const [pdfLabelOpacity, setPdfLabelOpacity] = useState<number>(0.5);
+  const [includeWrapArtwork, setIncludeWrapArtwork] = useState<boolean>(true);
+  const [decodedImages, setDecodedImages] = useState<Map<string, PdfDecodedImage>>(() => new Map());
   const [foldPreset, setFoldPreset] = useState<FoldPreset>('100');
   const [scaleMode, setScaleMode] = useState<Model3DScale>('meters');
   const [selectedLayers, setSelectedLayers] = useState<Set<LayerName>>(
@@ -62,6 +69,80 @@ export function ExportModal({
     }
   }, [isOpen, initialFormat]);
 
+  // Decode uploaded wrap logo images into raw RGB/Alpha buffers for 1:1 PDF Image XObjects
+  useEffect(() => {
+    if (!isOpen || !wrapDesigns) return;
+    const urls = new Set<string>();
+    for (const surface of Object.values(wrapDesigns)) {
+      for (const el of surface.elements) {
+        if (el.kind === 'image' && el.imageDataUrl) {
+          urls.add(el.imageDataUrl);
+        }
+      }
+    }
+    if (urls.size === 0) return;
+
+    let cancelled = false;
+    Promise.all(
+      Array.from(urls).map(
+        (url) =>
+          new Promise<[string, PdfDecodedImage] | null>((resolve) => {
+            const img = new window.Image();
+            img.onload = () => {
+              const maxSide = 900;
+              const scale = Math.min(1, maxSide / Math.max(1, img.naturalWidth, img.naturalHeight));
+              const w = Math.max(1, Math.round(img.naturalWidth * scale));
+              const h = Math.max(1, Math.round(img.naturalHeight * scale));
+              const canvas = document.createElement('canvas');
+              canvas.width = w;
+              canvas.height = h;
+              const ctx = canvas.getContext('2d');
+              if (!ctx) {
+                resolve(null);
+                return;
+              }
+              ctx.clearRect(0, 0, w, h);
+              ctx.drawImage(img, 0, 0, w, h);
+              const px = ctx.getImageData(0, 0, w, h).data;
+              const rgbBytes = new Uint8Array(w * h * 3);
+              const alphaBytes = new Uint8Array(w * h);
+              let hasAlpha = false;
+              for (let i = 0, j = 0; i < w * h; i++, j += 4) {
+                rgbBytes[i * 3] = px[j];
+                rgbBytes[i * 3 + 1] = px[j + 1];
+                rgbBytes[i * 3 + 2] = px[j + 2];
+                const a = px[j + 3];
+                alphaBytes[i] = a;
+                if (a < 255) hasAlpha = true;
+              }
+              resolve([
+                url,
+                {
+                  width: w,
+                  height: h,
+                  rgbBytes,
+                  alphaBytes: hasAlpha ? alphaBytes : undefined,
+                },
+              ]);
+            };
+            img.onerror = () => resolve(null);
+            img.src = url;
+          })
+      )
+    ).then((entries) => {
+      if (cancelled) return;
+      const next = new Map<string, PdfDecodedImage>();
+      for (const entry of entries) {
+        if (entry) next.set(entry[0], entry[1]);
+      }
+      setDecodedImages(next);
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, wrapDesigns]);
+
   const is3D = format === 'glb' || format === 'obj';
 
   const targetFold = useMemo(() => {
@@ -82,14 +163,54 @@ export function ExportModal({
   }, [drawingMode, selectedLayers]);
 
   const vectorResult = useMemo(() => {
-    if (is3D) return null;
+    if (is3D || format === 'pdf') return null;
     const opts = {
       includedLayers: effectiveLayers,
       unit: params.unit,
       includeTitleBlock: drawingMode === 'technical' && effectiveLayers.has('TITLE_BLOCK'),
     };
-    return format === 'dxf' ? exportToDxf(dieline, opts) : exportToSvg(dieline, opts);
-  }, [dieline, effectiveLayers, format, drawingMode, params.unit, is3D]);
+    return format === 'dxf'
+      ? exportToDxf(dieline, opts)
+      : exportToSvg(dieline, {
+          ...opts,
+          includeWrapArtwork,
+          wrapDesigns,
+        });
+  }, [
+    dieline,
+    effectiveLayers,
+    format,
+    drawingMode,
+    params.unit,
+    is3D,
+    includeWrapArtwork,
+    wrapDesigns,
+  ]);
+
+  const pdfResult = useMemo(() => {
+    if (format !== 'pdf') return null;
+    return exportToPdf(dieline, {
+      includedLayers: effectiveLayers,
+      unit: params.unit,
+      includeTitleBlock: drawingMode === 'technical' && effectiveLayers.has('TITLE_BLOCK'),
+      labelScale: pdfLabelScale,
+      labelOpacity: pdfLabelOpacity,
+      includeWrapArtwork,
+      wrapDesigns,
+      decodedImages,
+    });
+  }, [
+    dieline,
+    effectiveLayers,
+    format,
+    drawingMode,
+    params.unit,
+    pdfLabelScale,
+    pdfLabelOpacity,
+    includeWrapArtwork,
+    wrapDesigns,
+    decodedImages,
+  ]);
 
   const glbResult = useMemo(() => {
     if (format !== 'glb') return null;
@@ -122,28 +243,38 @@ export function ExportModal({
   }.${format}`;
 
   const previewText =
-    format === 'glb'
-      ? glbResult?.previewText ?? ''
-      : format === 'obj'
-      ? objResult?.content ?? ''
-      : vectorResult?.content ?? '';
+    format === 'pdf'
+      ? pdfResult?.previewText ?? ''
+      : format === 'glb'
+        ? glbResult?.previewText ?? ''
+        : format === 'obj'
+          ? objResult?.content ?? ''
+          : vectorResult?.content ?? '';
 
   const byteSize =
-    format === 'glb'
-      ? glbResult?.byteLength ?? 0
-      : new Blob([previewText]).size;
+    format === 'pdf'
+      ? pdfResult?.byteLength ?? 0
+      : format === 'glb'
+        ? glbResult?.byteLength ?? 0
+        : new Blob([previewText]).size;
   const kbSize = (byteSize / 1024).toFixed(1);
 
   const inspectionMeta =
-    format === 'glb' && glbResult
-      ? `${glbResult.objectCount} objects · ${glbResult.triangleCount} tris · ${kbSize} KB`
-      : format === 'obj' && objResult
-      ? `${objResult.objectCount} objects · ${objResult.triangleCount} tris · ${kbSize} KB`
-      : `${vectorResult?.entityCount ?? 0} entities · ${kbSize} KB`;
+    format === 'pdf' && pdfResult
+      ? `${pdfResult.pageWidthMm.toFixed(1)}×${pdfResult.pageHeightMm.toFixed(1)} mm · ${pdfResult.entityCount} vectors · ${kbSize} KB`
+      : format === 'glb' && glbResult
+        ? `${glbResult.objectCount} objects · ${glbResult.triangleCount} tris · ${kbSize} KB`
+        : format === 'obj' && objResult
+          ? `${objResult.objectCount} objects · ${objResult.triangleCount} tris · ${kbSize} KB`
+          : `${vectorResult?.entityCount ?? 0} entities · ${kbSize} KB`;
 
   const handleDownload = () => {
     let blob: Blob;
-    if (format === 'glb' && glbResult) {
+    if (format === 'pdf' && pdfResult) {
+      blob = new Blob([pdfResult.buffer.slice().buffer], {
+        type: 'application/pdf',
+      });
+    } else if (format === 'glb' && glbResult) {
       blob = new Blob([glbResult.buffer.slice().buffer], {
         type: 'model/gltf-binary',
       });
@@ -198,9 +329,13 @@ export function ExportModal({
                 ? `Folded 3D assembly (${Math.round(targetFold)}% folded) · ${
                     scaleMode === 'meters' ? '1:1 Real Meters for Blender' : '1 unit = 1 mm'
                   }`
-                : `1:1 physical scale (${
-                    params.unit === 'mm' ? 'Millimeters' : 'Inches'
-                  }) · Layered vector output`}
+                : format === 'pdf'
+                  ? `1:1 true-scale vector PDF (${pdfResult?.pageWidthMm.toFixed(1) ?? 0} × ${
+                      pdfResult?.pageHeightMm.toFixed(1) ?? 0
+                    } mm) · Layered vector colors`
+                  : `1:1 physical scale (${
+                      params.unit === 'mm' ? 'Millimeters' : 'Inches'
+                    }) · Layered vector output`}
             </p>
           </div>
           <button
@@ -217,41 +352,63 @@ export function ExportModal({
         <div className="p-5 overflow-y-auto grid grid-cols-1 md:grid-cols-2 gap-5">
           <div className="space-y-4">
             {/* File Format */}
-            <div>
-              <span className="text-xs font-semibold text-slate-800 block mb-2">File Format</span>
-              <div className="grid grid-cols-2 gap-2">
+            <div className="space-y-2.5">
+              <span className="text-xs font-semibold text-slate-800 block">
+                2D CAD &amp; Print Formats
+              </span>
+              <div className="grid grid-cols-3 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setFormat('pdf')}
+                  className={`p-2.5 text-left rounded border transition-colors cursor-pointer ${
+                    format === 'pdf'
+                      ? 'bg-blue-50/70 border-blue-600 text-slate-900'
+                      : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                  }`}
+                >
+                  <div className="text-xs font-bold font-mono">PDF 1:1</div>
+                  <div className="text-[11px] text-slate-500 mt-0.5">
+                    Pure vector &amp; layers
+                  </div>
+                </button>
                 <button
                   type="button"
                   onClick={() => setFormat('dxf')}
-                  className={`p-3 text-left rounded border transition-colors cursor-pointer ${
+                  className={`p-2.5 text-left rounded border transition-colors cursor-pointer ${
                     format === 'dxf'
                       ? 'bg-blue-50/70 border-blue-600 text-slate-900'
                       : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
                   }`}
                 >
-                  <div className="text-xs font-bold font-mono">DXF (AutoCAD R12)</div>
+                  <div className="text-xs font-bold font-mono">DXF R12</div>
                   <div className="text-[11px] text-slate-500 mt-0.5">
-                    2D dieline for Kongsberg, Zund, AutoCAD &amp; Rhino
+                    Kongsberg, Zund, CAD
                   </div>
                 </button>
                 <button
                   type="button"
                   onClick={() => setFormat('svg')}
-                  className={`p-3 text-left rounded border transition-colors cursor-pointer ${
+                  className={`p-2.5 text-left rounded border transition-colors cursor-pointer ${
                     format === 'svg'
                       ? 'bg-blue-50/70 border-blue-600 text-slate-900'
                       : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
                   }`}
                 >
-                  <div className="text-xs font-bold font-mono">SVG (1:1 Vector)</div>
+                  <div className="text-xs font-bold font-mono">SVG 1:1</div>
                   <div className="text-[11px] text-slate-500 mt-0.5">
-                    2D dieline for Illustrator, Inkscape &amp; Laser
+                    Illustrator &amp; Laser
                   </div>
                 </button>
+              </div>
+
+              <span className="text-xs font-semibold text-slate-800 block pt-1">
+                3D Folded Model (Blender)
+              </span>
+              <div className="grid grid-cols-2 gap-2">
                 <button
                   type="button"
                   onClick={() => setFormat('glb')}
-                  className={`p-3 text-left rounded border transition-colors cursor-pointer ${
+                  className={`p-2.5 text-left rounded border transition-colors cursor-pointer ${
                     format === 'glb'
                       ? 'bg-blue-50/70 border-blue-600 text-slate-900'
                       : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
@@ -259,21 +416,21 @@ export function ExportModal({
                 >
                   <div className="text-xs font-bold font-mono">GLB (Blender 3D)</div>
                   <div className="text-[11px] text-slate-500 mt-0.5">
-                    Recommended · Grouped parts, PBR board &amp; scale
+                    Grouped parts &amp; PBR board
                   </div>
                 </button>
                 <button
                   type="button"
                   onClick={() => setFormat('obj')}
-                  className={`p-3 text-left rounded border transition-colors cursor-pointer ${
+                  className={`p-2.5 text-left rounded border transition-colors cursor-pointer ${
                     format === 'obj'
                       ? 'bg-blue-50/70 border-blue-600 text-slate-900'
                       : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
                   }`}
                 >
-                  <div className="text-xs font-bold font-mono">OBJ (Wavefront 3D)</div>
+                  <div className="text-xs font-bold font-mono">OBJ (Wavefront)</div>
                   <div className="text-[11px] text-slate-500 mt-0.5">
-                    Plain-text 3D mesh grouped by component
+                    Plain-text 3D mesh
                   </div>
                 </button>
               </div>
@@ -359,6 +516,67 @@ export function ExportModal({
               </>
             ) : (
               <>
+                {(format === 'pdf' || format === 'svg') && (
+                  <div className="p-3 rounded border border-slate-200 bg-slate-50/70 space-y-2.5">
+                    <label className="flex items-start gap-2.5 text-xs cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={includeWrapArtwork}
+                        onChange={(e) => setIncludeWrapArtwork(e.target.checked)}
+                        className="mt-0.5 rounded border-slate-300 text-blue-600 focus:ring-blue-600"
+                      />
+                      <div>
+                        <div className="font-semibold text-slate-900">
+                          Include Wrap Print Artwork
+                        </div>
+                        <div className="text-[11px] text-slate-500">
+                          Exports wrap stock color, color bands, vector text, &amp; logos clipped cleanly inside the wrap cut for vendor printing.
+                        </div>
+                      </div>
+                    </label>
+
+                    {format === 'pdf' && (
+                      <>
+                        <div className="flex items-center justify-between text-xs pt-1 border-t border-slate-200">
+                          <span className="font-semibold text-slate-800">Box Label Styling</span>
+                          <span className="font-mono text-[11px] text-blue-700 tabular-nums">
+                            {Math.round(pdfLabelScale * 100)}% size · {Math.round(pdfLabelOpacity * 100)}% opacity
+                          </span>
+                        </div>
+                        <div className="grid grid-cols-2 gap-3 text-[11px]">
+                          <label className="block">
+                            <span className="text-slate-600 block mb-1">Label Scale</span>
+                            <input
+                              type="range"
+                              min={1.0}
+                              max={2.4}
+                              step={0.05}
+                              value={pdfLabelScale}
+                              onChange={(e) => setPdfLabelScale(parseFloat(e.target.value))}
+                              className="w-full accent-blue-600 cursor-pointer"
+                            />
+                          </label>
+                          <label className="block">
+                            <span className="text-slate-600 block mb-1">Label Opacity</span>
+                            <input
+                              type="range"
+                              min={0.2}
+                              max={1.0}
+                              step={0.05}
+                              value={pdfLabelOpacity}
+                              onChange={(e) => setPdfLabelOpacity(parseFloat(e.target.value))}
+                              className="w-full accent-blue-600 cursor-pointer"
+                            />
+                          </label>
+                        </div>
+                        <p className="text-[11px] text-slate-500">
+                          All cut, crease, V-groove, wrap, bleed, and dimension colors are preserved as editable PDF vector paths &amp; OCG layers.
+                        </p>
+                      </>
+                    )}
+                  </div>
+                )}
+
                 {/* Output Purpose */}
                 <div>
                   <span className="text-xs font-semibold text-slate-800 block mb-2">Drawing Scope</span>
@@ -447,7 +665,13 @@ export function ExportModal({
               >
                 {copied ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
                 <span>
-                  {copied ? 'Copied' : format === 'glb' ? 'Copy Manifest' : 'Copy Raw'}
+                  {copied
+                    ? 'Copied'
+                    : format === 'glb'
+                      ? 'Copy Manifest'
+                      : format === 'pdf'
+                        ? 'Copy Stream'
+                        : 'Copy Raw'}
                 </span>
               </button>
             </div>
