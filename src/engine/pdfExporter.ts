@@ -426,12 +426,24 @@ export function exportToPdf(
   if (
     includeWrapArtwork &&
     wrapDesigns &&
-    includedLayers.has('WRAP_CUT') &&
     dieline.wrapPlacements.length > 0
   ) {
     const emitPlacementArtwork = (placement: WrapPlacement) => {
+      const shouldInclude =
+        placement.targetId === 'carton'
+          ? includedLayers.has('CUT') || includedLayers.has('WRAP_CUT')
+          : includedLayers.has('WRAP_CUT');
+      if (!shouldInclude) return;
       const design = wrapDesigns[placement.targetId];
       if (!design || placement.outline.length < 3) return;
+      if (
+        placement.targetId === 'carton' &&
+        design.elements.length === 0 &&
+        (design.paperColor || '#F8FAFC').toLowerCase() === '#f8fafc' &&
+        design.paperFinish === 'matte'
+      ) {
+        return;
+      }
 
       const cmds: string[] = [];
       cmds.push('q');

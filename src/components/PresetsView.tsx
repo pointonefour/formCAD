@@ -48,7 +48,7 @@ export function PresetsView({
         <div>
           <h1 className="text-2xl font-bold text-slate-900">Packaging Specification Library</h1>
           <p className="text-sm text-slate-600 mt-1">
-            Load industry-standard rigid box configurations or save your active dimensions and board tolerances locally.
+            Load industry-standard rigid box and folding carton templates or save your active dimensions locally.
           </p>
         </div>
 
@@ -133,7 +133,7 @@ export function PresetsView({
         {/* Standard Reference Templates */}
         <section>
           <h2 className="text-sm font-semibold text-slate-900 mb-3">
-            Reference Rigid Box Templates
+            Reference Box &amp; Carton Templates
           </h2>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
             {builtinPresets.map((preset) => (

@@ -18,6 +18,9 @@ interface ExportModalProps {
   initialFormat?: ExportFormat;
   currentSimProgress?: number;
   wrapDesigns?: WrapDesignMap;
+  compartmentDieline?: GeneratedDieline;
+  compartmentLabel?: string;
+  initialTarget?: 'box' | 'compartment';
 }
 
 const ALL_LAYERS: Array<{ id: LayerName; label: string; desc: string }> = [
@@ -39,8 +42,12 @@ export function ExportModal({
   initialFormat = 'pdf',
   currentSimProgress = 100,
   wrapDesigns,
+  compartmentDieline,
+  compartmentLabel = 'Compartment Insert',
+  initialTarget = 'box',
 }: ExportModalProps) {
   const [format, setFormat] = useState<ExportFormat>(initialFormat);
+  const [exportTarget, setExportTarget] = useState<'box' | 'compartment'>(initialTarget);
   const [drawingMode, setDrawingMode] = useState<DrawingMode>('technical');
   const [pdfLabelScale, setPdfLabelScale] = useState<number>(1.65);
   const [pdfLabelOpacity, setPdfLabelOpacity] = useState<number>(0.5);
@@ -67,7 +74,13 @@ export function ExportModal({
     if (isOpen && initialFormat) {
       setFormat(initialFormat);
     }
-  }, [isOpen, initialFormat]);
+    if (isOpen) {
+      setExportTarget(initialTarget);
+    }
+  }, [isOpen, initialFormat, initialTarget]);
+
+  const active2DDieline =
+    exportTarget === 'compartment' && compartmentDieline ? compartmentDieline : dieline;
 
   // Decode uploaded wrap logo images into raw RGB/Alpha buffers for 1:1 PDF Image XObjects
   useEffect(() => {
@@ -170,14 +183,15 @@ export function ExportModal({
       includeTitleBlock: drawingMode === 'technical' && effectiveLayers.has('TITLE_BLOCK'),
     };
     return format === 'dxf'
-      ? exportToDxf(dieline, opts)
-      : exportToSvg(dieline, {
+      ? exportToDxf(active2DDieline, opts)
+      : exportToSvg(active2DDieline, {
           ...opts,
-          includeWrapArtwork,
+          includeWrapArtwork: exportTarget === 'box' && includeWrapArtwork,
           wrapDesigns,
         });
   }, [
-    dieline,
+    active2DDieline,
+    exportTarget,
     effectiveLayers,
     format,
     drawingMode,
@@ -189,18 +203,19 @@ export function ExportModal({
 
   const pdfResult = useMemo(() => {
     if (format !== 'pdf') return null;
-    return exportToPdf(dieline, {
+    return exportToPdf(active2DDieline, {
       includedLayers: effectiveLayers,
       unit: params.unit,
       includeTitleBlock: drawingMode === 'technical' && effectiveLayers.has('TITLE_BLOCK'),
       labelScale: pdfLabelScale,
       labelOpacity: pdfLabelOpacity,
-      includeWrapArtwork,
+      includeWrapArtwork: exportTarget === 'box' && includeWrapArtwork,
       wrapDesigns,
       decodedImages,
     });
   }, [
-    dieline,
+    active2DDieline,
+    exportTarget,
     effectiveLayers,
     format,
     drawingMode,
@@ -238,7 +253,8 @@ export function ExportModal({
       .toLowerCase()
       .replace(/[^a-z0-9-_]+/g, '-')
       .replace(/^-|-$/g, '') || 'rigid-box-dieline';
-  const fileName = `${fileSlug}-${params.style}-${
+  const targetSuffix = exportTarget === 'compartment' ? 'compartment-insert' : params.style;
+  const fileName = `${fileSlug}-${targetSuffix}-${
     is3D ? `fold${Math.round(targetFold)}` : drawingMode
   }.${format}`;
 
@@ -351,6 +367,39 @@ export function ExportModal({
         {/* Body */}
         <div className="p-5 overflow-y-auto grid grid-cols-1 md:grid-cols-2 gap-5">
           <div className="space-y-4">
+            {/* Export Source Target (Box vs Compartment) */}
+            {compartmentDieline && !is3D && (
+              <div>
+                <span className="text-xs font-semibold text-slate-800 block mb-1.5">
+                  2D CAD Source Sheet
+                </span>
+                <div className="grid grid-cols-2 gap-1 p-1 bg-slate-100 rounded border border-slate-200">
+                  <button
+                    type="button"
+                    onClick={() => setExportTarget('box')}
+                    className={`py-1.5 px-2 text-xs font-medium rounded-sm cursor-pointer ${
+                      exportTarget === 'box'
+                        ? 'bg-white text-slate-900 shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    Outer Box &amp; Wrap
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setExportTarget('compartment')}
+                    className={`py-1.5 px-2 text-xs font-medium rounded-sm cursor-pointer ${
+                      exportTarget === 'compartment'
+                        ? 'bg-white text-slate-900 shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    {compartmentLabel}
+                  </button>
+                </div>
+              </div>
+            )}
+
             {/* File Format */}
             <div className="space-y-2.5">
               <span className="text-xs font-semibold text-slate-800 block">

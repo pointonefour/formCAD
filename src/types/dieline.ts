@@ -1,4 +1,4 @@
-export type BoxStyle = 'telescoping' | 'shoulder' | 'magnetic' | 'drawer';
+export type BoxStyle = 'telescoping' | 'shoulder' | 'magnetic' | 'drawer' | 'rte';
 
 export type CreaseMethod = 'v-groove' | 'double-crease';
 
@@ -28,6 +28,7 @@ export interface BoxParams {
   shoulderReveal: number;
   magneticFlap: number;
   thumbNotchRadius: number;
+  rteBottomSeal?: 'tuck' | 'glued';
   // Material & thickness compensation (mm)
   boardThickness: number;
   creaseMethod: CreaseMethod;
@@ -173,7 +174,7 @@ export interface SavedPreset {
   createdAt: string;
 }
 
-export type WrapTargetId = 'lid' | 'base' | 'neck' | 'case' | 'sleeve';
+export type WrapTargetId = 'lid' | 'base' | 'neck' | 'case' | 'sleeve' | 'carton';
 
 export type WrapElementKind = 'text' | 'image' | 'rect';
 
@@ -210,4 +211,140 @@ export interface WrapSurfaceDesign {
 }
 
 export type WrapDesignMap = Record<WrapTargetId, WrapSurfaceDesign>;
+
+export type CompartmentMode = 'paper' | 'foam';
+
+export type CompartmentTool =
+  | 'select'
+  | 'loop-cut'
+  | 'move'
+  | 'extrude-face'
+  | 'extrude-edge'
+  | 'cut-edge'
+  | 'circle-cut';
+
+export interface CompartmentVertex {
+  id: string;
+  x: number; // mm, centered at 0
+  y: number; // mm, 0 = box floor, +Y up
+  z: number; // mm, centered at 0
+}
+
+export interface CompartmentEdge {
+  id: string;
+  v0: string;
+  v1: string;
+  /** true = "Cut Here" slit or outer cut boundary; false = fold/crease hinge */
+  isCut: boolean;
+  faceIds: string[];
+}
+
+export interface CompartmentFace {
+  id: string;
+  /** Ordered vertex IDs (typically 4 for quad) */
+  vertexIds: string[];
+  isRootDeck?: boolean;
+  label?: string;
+}
+
+export interface CircleCutout {
+  id: string;
+  cx: number; // mm in XZ plane
+  cz: number; // mm in XZ plane
+  radius: number; // mm
+  label?: string;
+}
+
+export interface MeshPolygonCutout {
+  id: string;
+  sourceMeshId: string;
+  label: string;
+  toleranceMm: number;
+  mode: 'silhouette' | 'slice';
+  planeY?: number;
+  contours: Array<Array<[number, number]>>;
+}
+
+export interface CompartmentMeshState {
+  vertices: Record<string, CompartmentVertex>;
+  edges: Record<string, CompartmentEdge>;
+  faces: Record<string, CompartmentFace>;
+  cutouts: CircleCutout[];
+  meshCutouts: MeshPolygonCutout[];
+  deckHeight: number;
+  clearance: number;
+  isConfirmed: boolean;
+  nextId: number;
+}
+
+export interface ImportedMeshMeta {
+  id: string;
+  name: string;
+  /** Position in mm relative to box interior center & floor (y=0) */
+  position: [number, number, number];
+  /** Euler rotation in degrees [rx, ry, rz] */
+  rotationDeg: [number, number, number];
+  /** Uniform scale multiplier */
+  scale: number;
+  /** Raw bounding box size in mm before transform scale */
+  rawSizeMm: [number, number, number];
+}
+
+export type FoamCutout =
+  | {
+      id: string;
+      kind: 'rect';
+      cx: number;
+      cz: number;
+      width: number;
+      depth: number;
+      cornerRadius: number;
+      cutDepth: number;
+      label: string;
+    }
+  | {
+      id: string;
+      kind: 'circle';
+      cx: number;
+      cz: number;
+      radius: number;
+      cutDepth: number;
+      label: string;
+    }
+  | {
+      id: string;
+      kind: 'sdf';
+      sourceMeshId: string;
+      label: string;
+      toleranceMm: number;
+      cutDepth: number;
+      /** Closed 2D contour polygons in XZ (mm) extracted from SDF marching squares */
+      contours: Array<Array<[number, number]>>;
+    };
+
+export interface FoamDesignState {
+  foamHeight: number;
+  clearance: number;
+  sdfToleranceMm: number;
+  sdfResolution: number;
+  cutouts: FoamCutout[];
+}
+
+export interface CompartmentUnfoldResult {
+  dieline: GeneratedDieline;
+  uncutLoopEdgeIds: string[];
+  overlapCount: number;
+  islandCount: number;
+  unfoldedFacePolygons: Array<{
+    faceId: string;
+    points: Array<[number, number]>;
+    holes: Array<Array<[number, number]>>;
+  }>;
+}
+
+export interface CompartmentHistorySnapshot {
+  paperMesh: CompartmentMeshState;
+  foamState: FoamDesignState;
+  importedMeshes: ImportedMeshMeta[];
+}
 

@@ -6,6 +6,7 @@ import {
   WrapSurfaceDesign,
   WrapTargetId,
 } from '../types/dieline';
+import { computeRteMetrics } from './presets';
 
 export interface WrapUvPanel {
   id: string;
@@ -73,12 +74,20 @@ export function createDefaultWrapDesigns(): WrapDesignMap {
       paperFinish: 'matte',
       elements: [],
     },
+    carton: {
+      paperColor: '#F8FAFC',
+      paperFinish: 'matte',
+      elements: [],
+    },
   };
 }
 
 export function getAvailableWrapTargets(
   style: BoxStyle
 ): Array<{ id: WrapTargetId; label: string; partCode: string }> {
+  if (style === 'rte') {
+    return [{ id: 'carton', label: 'Carton Print Sheet', partCode: 'CARTON-01' }];
+  }
   if (style === 'telescoping') {
     return [
       { id: 'lid', label: 'Lid Outer Wrap', partCode: 'LID-01' },
@@ -321,6 +330,168 @@ export function getWrapTemplateLayout(
   const wT = params.wrapThickness;
   const clear = params.fitClearance;
   const turnIn = params.wrapTurnIn;
+
+  if (params.style === 'rte') {
+    const m = computeRteMetrics(params);
+    const botGlueTaper = Math.min(4, m.botGlueFlapH * 0.25);
+    return {
+      targetId: 'carton',
+      title: m.isBottomGlued
+        ? 'Carton Print Sheet (Top Tuck + Glued Bottom)'
+        : 'Reverse Tuck Carton (Direct Print)',
+      partCode: 'CARTON-01',
+      sheetWidth: m.totalW,
+      sheetHeight: m.totalH,
+      bleed: params.bleed,
+      turnIn: 0,
+      wrapOutline: [
+        [m.x0, m.y0 + m.glueTaper],
+        [m.x1, m.y0],
+        [m.x1, m.yTopDust],
+        [m.x2 - m.dustRelief - m.dustTaper, m.yTopDust],
+        [m.x2 - m.dustRelief, m.y0],
+        [m.x3 + m.dustRelief, m.y0],
+        [m.x3 + m.dustRelief + m.dustTaper, m.yTopDust],
+        [m.x4 - m.dustRelief, m.yTopDust],
+        [m.x4 - m.dustRelief, m.y0],
+        [m.x4, m.y0],
+        [m.x4, m.yTopCover],
+        [m.x4 + m.tongueInset, m.yTopCover],
+        [m.x4 + m.tongueInset, m.yTopTip],
+        [m.x5 - m.tongueInset, m.yTopTip],
+        [m.x5 - m.tongueInset, m.yTopCover],
+        [m.x5, m.yTopCover],
+        [m.x5, m.y1],
+        [m.x4 - m.dustRelief, m.y1],
+        [m.x4 - m.dustRelief, m.yBotDust],
+        [m.x3 + m.dustRelief + m.dustTaper, m.yBotDust],
+        [m.x3 + m.dustRelief, m.y1],
+        [m.x3, m.y1],
+        [m.x3, m.yBotCover],
+        [m.x3 - m.tongueInset, m.yBotCover],
+        [m.x3 - m.tongueInset - (m.isBottomGlued ? botGlueTaper : 0), m.yBotTip],
+        [m.x2 + m.tongueInset + (m.isBottomGlued ? botGlueTaper : 0), m.yBotTip],
+        [m.x2 + m.tongueInset, m.yBotCover],
+        [m.x2, m.yBotCover],
+        [m.x2, m.y1],
+        [m.x2 - m.dustRelief, m.y1],
+        [m.x2 - m.dustRelief - m.dustTaper, m.yBotDust],
+        [m.x1, m.yBotDust],
+        [m.x1, m.y1],
+        [m.x0, m.y1 - m.glueTaper],
+      ],
+      foldLines: [
+        [m.x1, m.y0, m.x1, m.y1],
+        [m.x2, m.y0, m.x2, m.y1],
+        [m.x3, m.y0, m.x3, m.y1],
+        [m.x4, m.y0, m.x4, m.y1],
+        [m.x1, m.y0, m.x2 - m.dustRelief, m.y0],
+        [m.x3 + m.dustRelief, m.y0, m.x4 - m.dustRelief, m.y0],
+        [m.x4, m.y0, m.x5, m.y0],
+        [m.x1, m.y1, m.x2 - m.dustRelief, m.y1],
+        [m.x2, m.y1, m.x3, m.y1],
+        [m.x3 + m.dustRelief, m.y1, m.x4 - m.dustRelief, m.y1],
+        [m.x4 + m.tongueInset + m.lockLen, m.yTopCover, m.x5 - m.tongueInset - m.lockLen, m.yTopCover],
+        m.isBottomGlued
+          ? [m.x2 + m.tongueInset, m.yBotCover, m.x3 - m.tongueInset, m.yBotCover]
+          : [m.x2 + m.tongueInset + m.lockLen, m.yBotCover, m.x3 - m.tongueInset - m.lockLen, m.yBotCover],
+      ],
+      panels: [
+        {
+          id: 'front',
+          label: 'Front Panel',
+          role: 'front',
+          x: m.x2,
+          y: m.y0,
+          w: m.pMain,
+          h: m.bodyH,
+          advertInset: 3,
+          uprightRotation: 0,
+        },
+        {
+          id: 'back',
+          label: 'Back Panel',
+          role: 'back',
+          x: m.x4,
+          y: m.y0,
+          w: m.pMain,
+          h: m.bodyH,
+          advertInset: 3,
+          uprightRotation: 0,
+        },
+        {
+          id: 'left',
+          label: 'Left Side',
+          role: 'left',
+          x: m.x1,
+          y: m.y0,
+          w: m.pSide,
+          h: m.bodyH,
+          advertInset: 2.5,
+          uprightRotation: 0,
+        },
+        {
+          id: 'right',
+          label: 'Right Side',
+          role: 'right',
+          x: m.x3,
+          y: m.y0,
+          w: m.pSide,
+          h: m.bodyH,
+          advertInset: 2.5,
+          uprightRotation: 0,
+        },
+        {
+          id: 'top',
+          label: 'Top Tuck Lid',
+          role: 'top',
+          x: m.x4,
+          y: m.yTopCover,
+          w: m.pMain,
+          h: m.tuckCoverH,
+          advertInset: 2.5,
+          uprightRotation: 180,
+        },
+        {
+          id: 'bottom',
+          label: m.isBottomGlued ? 'Bottom Seal Cover' : 'Bottom Tuck Lid',
+          role: 'bottom',
+          x: m.x2,
+          y: m.y1,
+          w: m.pMain,
+          h: m.tuckCoverH,
+          advertInset: 2.5,
+          uprightRotation: 0,
+        },
+        {
+          id: 'glue',
+          label: 'Side Glue Flap',
+          role: 'flap',
+          x: m.x0,
+          y: m.y0,
+          w: m.glueLap,
+          h: m.bodyH,
+          advertInset: 1.5,
+          uprightRotation: 0,
+        },
+        ...(m.isBottomGlued
+          ? [
+              {
+                id: 'bot-glue',
+                label: 'Bottom Glue Flap',
+                role: 'flap' as const,
+                x: m.x2 + m.tongueInset,
+                y: m.yBotCover,
+                w: m.pMain - 2 * m.tongueInset,
+                h: m.botGlueFlapH,
+                advertInset: 1.5,
+                uprightRotation: 0,
+              },
+            ]
+          : []),
+      ],
+    };
+  }
 
   if (params.style === 'telescoping') {
     if (targetId === 'lid') {
@@ -631,11 +802,15 @@ export function buildSampleWrapDesign(
   layout: WrapTemplateLayout
 ): WrapSurfaceDesign {
   const heroPanel =
-    layout.panels.find((p) => p.role === 'top') ??
+    (params.style === 'rte'
+      ? layout.panels.find((p) => p.role === 'front')
+      : layout.panels.find((p) => p.role === 'top')) ??
     layout.panels.find((p) => p.role === 'front') ??
     layout.panels[0];
 
-  const frontPanel = layout.panels.find((p) => p.role === 'front' && p.id !== heroPanel?.id);
+  const frontPanel = layout.panels.find(
+    (p) => (params.style === 'rte' ? p.role === 'top' : p.role === 'front') && p.id !== heroPanel?.id
+  );
   const spinePanel = layout.panels.find((p) => p.role === 'spine');
 
   const elements: WrapElement[] = [];

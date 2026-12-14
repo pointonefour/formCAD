@@ -38,7 +38,12 @@ export function SpecSheetView({ dieline, params }: SpecSheetViewProps) {
         <div className="flex flex-wrap items-end justify-between gap-4 pb-5 border-b border-slate-200">
           <div>
             <div className="text-xs font-mono text-slate-500">
-              {params.partNumber} · {params.style.toUpperCase()} RIGID CONSTRUCTION
+              {params.partNumber} ·{' '}
+              {params.style === 'rte'
+                ? params.rteBottomSeal === 'glued'
+                  ? 'TOP TUCK + GLUED BOTTOM FOLDING CARTON'
+                  : 'REVERSE TUCK END (RTE) FOLDING CARTON'
+                : `${params.style.toUpperCase()} RIGID CONSTRUCTION`}
             </div>
             <h1 className="text-2xl font-bold text-slate-900 mt-1">{params.partName}</h1>
             <p className="text-sm text-slate-600 mt-1">{params.materialLabel}</p>
@@ -73,42 +78,82 @@ export function SpecSheetView({ dieline, params }: SpecSheetViewProps) {
             </div>
             <div className="bg-white p-4">
               <div className="text-xs text-slate-500">
-                {comp.method === 'v-groove' ? 'V-Groove Kerf Width' : 'Double-Crease Gap'}
+                {params.style === 'rte'
+                  ? 'Crease-to-Crease Pitch'
+                  : comp.method === 'v-groove'
+                    ? 'V-Groove Kerf Width'
+                    : 'Double-Crease Gap'}
               </div>
               <div className="text-xl font-mono font-semibold text-blue-600 tabular-nums mt-1">
-                {formatDim(comp.method === 'v-groove' ? comp.vGrooveKerf : comp.doubleCreaseGap, unit, 2)}{' '}
+                {formatDim(
+                  params.style === 'rte'
+                    ? comp.boardThickness
+                    : comp.method === 'v-groove'
+                      ? comp.vGrooveKerf
+                      : comp.doubleCreaseGap,
+                  unit,
+                  2
+                )}{' '}
                 <span className="text-xs font-normal text-slate-400">{unit}</span>
               </div>
               <div className="text-[11px] text-slate-500 mt-1 font-mono">
-                {comp.method === 'v-groove' ? '2·(T−web)·tan(θ/2)' : 'Δ = 1.0 × T'}
+                {params.style === 'rte'
+                  ? 'Panel = Inner + 1T · Body = H + 2T'
+                  : comp.method === 'v-groove'
+                    ? '2·(T−web)·tan(θ/2)'
+                    : 'Δ = 1.0 × T'}
               </div>
             </div>
             <div className="bg-white p-4">
               <div className="text-xs text-slate-500">
-                {comp.method === 'v-groove' ? 'Milled Cut Depth' : '90° Bend Allowance'}
+                {params.style === 'rte'
+                  ? '90° Carton Bend Allowance'
+                  : comp.method === 'v-groove'
+                    ? 'Milled Cut Depth'
+                    : '90° Bend Allowance'}
               </div>
               <div className="text-xl font-mono font-semibold text-slate-900 tabular-nums mt-1">
-                {formatDim(comp.method === 'v-groove' ? comp.vGrooveDepth : comp.bendAllowance, unit, 2)}{' '}
+                {formatDim(
+                  params.style !== 'rte' && comp.method === 'v-groove'
+                    ? comp.vGrooveDepth
+                    : comp.bendAllowance,
+                  unit,
+                  2
+                )}{' '}
                 <span className="text-xs font-normal text-slate-400">{unit}</span>
               </div>
               <div className="text-[11px] text-slate-500 mt-1 font-mono">
-                {comp.method === 'v-groove'
+                {params.style !== 'rte' && comp.method === 'v-groove'
                   ? `Web ${formatDim(params.vGrooveWeb, unit, 2)}${unit} retained`
                   : `(π/2) × K(${params.kFactor}) × T`}
               </div>
             </div>
             <div className="bg-white p-4">
-              <div className="text-xs text-slate-500">Telescoping / Hinge Offset</div>
+              <div className="text-xs text-slate-500">
+                {params.style === 'rte'
+                  ? 'Tongue Side Relief'
+                  : 'Telescoping / Hinge Offset'}
+              </div>
               <div className="text-xl font-mono font-semibold text-slate-900 tabular-nums mt-1">
-                {formatDim(params.style === 'magnetic' ? comp.hingeGutter : comp.lidInnerOffset, unit, 2)}{' '}
+                {formatDim(
+                  params.style === 'rte'
+                    ? Math.max(1.0, comp.boardThickness * 2.5)
+                    : params.style === 'magnetic'
+                      ? comp.hingeGutter
+                      : comp.lidInnerOffset,
+                  unit,
+                  2
+                )}{' '}
                 <span className="text-xs font-normal text-slate-400">{unit}</span>
               </div>
               <div className="text-[11px] text-slate-500 mt-1 font-mono">
-                {params.style === 'magnetic'
-                  ? 'Gutter = 2T + 0.6mm'
-                  : params.style === 'telescoping'
-                    ? 'T + Wrap + Clear (+2T flap axis)'
-                    : 'T + Wrap + Clear (+2T flaps)'}
+                {params.style === 'rte'
+                  ? '2.5T tongue inset + lock slits'
+                  : params.style === 'magnetic'
+                    ? 'Gutter = 2T + 0.6mm'
+                    : params.style === 'telescoping'
+                      ? 'T + Wrap + Clear (+2T flap axis)'
+                      : 'T + Wrap + Clear (+2T flaps)'}
               </div>
             </div>
           </div>
@@ -165,7 +210,7 @@ export function SpecSheetView({ dieline, params }: SpecSheetViewProps) {
         {/* Mill Sheet Nesting & Yield Estimate */}
         <section>
           <h2 className="text-sm font-semibold text-slate-900 mb-3">
-            03. Greyboard Mill Sheet Yield Estimate (Primary Blank)
+            03. {params.style === 'rte' ? 'Carton Sheet' : 'Greyboard Mill Sheet'} Yield Estimate (Primary Blank)
           </h2>
           {dieline.components[0] && (
             <div className="bg-white border border-slate-200 rounded-md overflow-x-auto">

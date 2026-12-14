@@ -130,7 +130,11 @@ export function WrapDesignView({
     [params, activeTarget]
   );
 
-  const design: WrapSurfaceDesign = wrapDesigns[activeTarget];
+  const design: WrapSurfaceDesign = wrapDesigns[activeTarget] ?? {
+    paperColor: '#F8FAFC',
+    paperFinish: 'matte',
+    elements: [],
+  };
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [showGuides, setShowGuides] = useState(true);

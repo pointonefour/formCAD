@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import * as THREE from 'three';
 import {
   Play,
   Pause,
@@ -8,8 +9,16 @@ import {
   Eye,
   Download,
   Palette,
+  PackageOpen,
 } from 'lucide-react';
-import { BoxParams, WrapDesignMap, WrapTargetId } from '../types/dieline';
+import {
+  BoxParams,
+  CompartmentMeshState,
+  CompartmentMode,
+  FoamDesignState,
+  WrapDesignMap,
+  WrapTargetId,
+} from '../types/dieline';
 import { formatDim } from '../engine/presets';
 import {
   buildBox3DScene,
@@ -19,6 +28,12 @@ import {
   transformPoint,
   Vec3,
 } from '../engine/box3dGeometry';
+import {
+  getCavityInteriorBounds,
+  getFaceCutoutsInLocal2D,
+  getSmallestEnclosingLoopIndex2D,
+} from '../engine/compartmentMeshEngine';
+import { buildCircleContour, buildRoundedRectContour } from '../engine/foamBooleanEngine';
 import {
   getAvailableWrapTargets,
   getWrapTemplateLayout,
@@ -32,6 +47,9 @@ interface Assembly3DViewProps {
   onExport3D: () => void;
   wrapDesigns: WrapDesignMap;
   onOpenWrapStudio: () => void;
+  compartmentMode?: CompartmentMode;
+  paperMesh?: CompartmentMeshState;
+  foamState?: FoamDesignState;
 }
 
 function hexToRgb(hex: string): [number, number, number] {
@@ -182,6 +200,9 @@ export function Assembly3DView({
   onExport3D,
   wrapDesigns,
   onOpenWrapStudio,
+  compartmentMode = 'paper',
+  paperMesh,
+  foamState,
 }: Assembly3DViewProps) {
   const [yaw, setYaw] = useState(38);
   const [pitch, setPitch] = useState(28);
@@ -190,6 +211,8 @@ export function Assembly3DView({
   const [wireframe, setWireframe] = useState(false);
   const [showFlapsHighlight, setShowFlapsHighlight] = useState(true);
   const [showWrapArtwork, setShowWrapArtwork] = useState(true);
+  const [showCompartment, setShowCompartment] = useState(true);
+  const [hideLidForPeek, setHideLidForPeek] = useState(false);
   const [textureRevision, setTextureRevision] = useState(0);
   const [viewportSize, setViewportSize] = useState({ width: 960, height: 600 });
   const [webglReady, setWebglReady] = useState(true);
@@ -203,16 +226,30 @@ export function Assembly3DView({
   useEffect(() => {
     const el = viewportRef.current;
     if (!el) return;
+    let raf = 0;
     const update = () => {
       const rect = el.getBoundingClientRect();
       if (rect.width > 10 && rect.height > 10) {
-        setViewportSize({ width: rect.width, height: rect.height });
+        setViewportSize((prev) =>
+          Math.abs(prev.width - rect.width) < 1 && Math.abs(prev.height - rect.height) < 1
+            ? prev
+            : { width: rect.width, height: rect.height }
+        );
       }
     };
     update();
-    const ro = new ResizeObserver(update);
+    const ro = new ResizeObserver(() => {
+      if (raf) cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(() => {
+        raf = 0;
+        update();
+      });
+    });
     ro.observe(el);
-    return () => ro.disconnect();
+    return () => {
+      if (raf) cancelAnimationFrame(raf);
+      ro.disconnect();
+    };
   }, []);
 
   useEffect(() => {
@@ -365,10 +402,29 @@ export function Assembly3DView({
   const clear = params.fitClearance;
   const isVGroove = params.creaseMethod === 'v-groove';
 
-  const { slabs, hinges, sceneScaleRef, wallFoldRad, flapFoldRad } = useMemo(
+  const {
+    slabs: rawSlabs,
+    hinges,
+    sceneScaleRef,
+    wallFoldRad,
+    flapFoldRad,
+    cavityRootTransform,
+    compartmentSeatProgress,
+  } = useMemo(
     () => buildBox3DScene(params, simProgress, showFlapsHighlight),
     [params, simProgress, showFlapsHighlight]
   );
+
+  const slabs = useMemo(() => {
+    if (!hideLidForPeek) return rawSlabs;
+    return rawSlabs.filter(
+      (s) =>
+        s.partGroup !== 'lid' &&
+        s.partGroup !== 'sleeve' &&
+        s.objectName !== 'CASE_01_FrontLid' &&
+        s.objectName !== 'CASE_01_MagneticFlap'
+    );
+  }, [rawSlabs, hideLidForPeek]);
 
   // Camera, WebGL geometry buffers (split into untextured + per-target textured batches), and SVG hinge/fallback data
   const { renderedFaces, renderedHinges, glGeometry } = useMemo(() => {
@@ -395,7 +451,8 @@ export function Assembly3DView({
     // 9 floats per vertex: x, y, z, r, g, b, a, u, v
     const untexturedArr: number[] = [];
     const texturedBuckets = new Map<WrapTargetId, number[]>();
-    const lineVerts = new Float32Array(slabs.length * 24 * 9);
+    const slabLineVerts = new Float32Array(slabs.length * 24 * 9);
+    const compLineArr: number[] = [];
     let lineOffset = 0;
 
     const pushVert9 = (
@@ -432,6 +489,76 @@ export function Assembly3DView({
       return off + 9;
     };
 
+    const pushCompLineSeg = (a: Vec3, b: Vec3, r: number, g: number, bCol: number) => {
+      compLineArr.push(a.x, a.y, a.z, r, g, bCol, 1, 0, 0);
+      compLineArr.push(b.x, b.y, b.z, r, g, bCol, 1, 0, 0);
+    };
+
+    const pushShadedTriangle = (
+      p0: Vec3,
+      p1: Vec3,
+      p2: Vec3,
+      baseHex: string,
+      strokeHex: string,
+      doubleSided: boolean
+    ) => {
+      const ux = p1.x - p0.x;
+      const uy = p1.y - p0.y;
+      const uz = p1.z - p0.z;
+      const vx = p2.x - p0.x;
+      const vy = p2.y - p0.y;
+      const vz = p2.z - p0.z;
+
+      const nx = uy * vz - uz * vy;
+      const ny = uz * vx - ux * vz;
+      const nz = ux * vy - uy * vx;
+      const nLen = Math.hypot(nx, ny, nz);
+      if (nLen < 1e-6) return;
+
+      const ndotl = Math.max(0, (nx * lx + ny * ly + nz * lz) / nLen);
+      const shade = 0.78 + ndotl * 0.24;
+      const [fr, fg, fb] = shadeHexFloat(baseHex, shade);
+
+      pushVert9(untexturedArr, p0, fr, fg, fb, 1, 0, 0);
+      pushVert9(untexturedArr, p1, fr, fg, fb, 1, 0, 0);
+      pushVert9(untexturedArr, p2, fr, fg, fb, 1, 0, 0);
+
+      if (doubleSided) {
+        const ndotlBack = Math.max(0, (-nx * lx - ny * ly - nz * lz) / nLen);
+        const shadeBack = 0.72 + ndotlBack * 0.22;
+        const [br, bg, bb] = shadeHexFloat(baseHex, shadeBack);
+        pushVert9(untexturedArr, p0, br, bg, bb, 1, 0, 0);
+        pushVert9(untexturedArr, p2, br, bg, bb, 1, 0, 0);
+        pushVert9(untexturedArr, p1, br, bg, bb, 1, 0, 0);
+      }
+
+      if (!webglReady) {
+        const fcx = (p0.x + p1.x + p2.x) / 3;
+        const fcy = (p0.y + p1.y + p2.y) / 3;
+        const fcz = (p0.z + p1.z + p2.z) / 3;
+        const viewDot = nx * -fcx + ny * -fcy + nz * (camDist - fcz);
+        if (wireframe || doubleSided || viewDot > 0) {
+          const effShade = viewDot >= 0 ? shade : 0.75;
+          const proj = [p0, p1, p2].map((p) => {
+            const persp = camDist / Math.max(camDist * 0.15, camDist - p.z);
+            return {
+              sx: vw * 0.5 + p.x * scale * persp,
+              sy: vh * 0.5 - p.y * scale * persp,
+              z: p.z,
+            };
+          });
+          const avgZ = (proj[0].z + proj[1].z + proj[2].z) / 3;
+          const maxZ = Math.max(proj[0].z, proj[1].z, proj[2].z);
+          faces.push({
+            points: proj.map((pt) => `${pt.sx.toFixed(1)},${pt.sy.toFixed(1)}`).join(' '),
+            depth: avgZ * 0.75 + maxZ * 0.25,
+            fill: wireframe ? 'none' : shadeHex(baseHex, effShade),
+            stroke: strokeHex,
+          });
+        }
+      }
+    };
+
     for (const slab of slabs) {
       const mv = matMul(viewMat, slab.m);
       const localCorners: Vec3[] = [
@@ -449,8 +576,8 @@ export function Assembly3DView({
       const [er, eg, eb] = shadeHexFloat(slab.edgeColor, 1);
 
       for (const [ia, ib] of SLAB_EDGE_PAIRS) {
-        lineOffset = pushLineVert(lineVerts, lineOffset, camVerts[ia], er, eg, eb, 1);
-        lineOffset = pushLineVert(lineVerts, lineOffset, camVerts[ib], er, eg, eb, 1);
+        lineOffset = pushLineVert(slabLineVerts, lineOffset, camVerts[ia], er, eg, eb, 1);
+        lineOffset = pushLineVert(slabLineVerts, lineOffset, camVerts[ib], er, eg, eb, 1);
       }
 
       for (const f of FACE_ORDER) {
@@ -533,6 +660,241 @@ export function Assembly3DView({
       }
     }
 
+    // Internal Compartment Geometry (Paper Compartment or Foam Cuboid) seated inside cavityRootTransform
+    if (showCompartment && compartmentSeatProgress > 0.02) {
+      const compMv = matMul(viewMat, cavityRootTransform);
+
+      if (compartmentMode === 'paper' && paperMesh) {
+        const paperColor = '#FAF7EF';
+        const paperStroke = '#94A3B8';
+
+        for (const face of Object.values(paperMesh.faces)) {
+          const { basis, clipped } = getFaceCutoutsInLocal2D(paperMesh, face);
+          if (clipped.outerLoops.length === 0) continue;
+
+          const validLoops = clipped.outerLoops.filter((loop) => loop.length >= 3);
+          const shapes: THREE.Shape[] = validLoops.map((loop) => {
+            const shape = new THREE.Shape();
+            shape.moveTo(loop[0].x, loop[0].y);
+            for (let i = 1; i < loop.length; i++) shape.lineTo(loop[i].x, loop[i].y);
+            shape.closePath();
+            return shape;
+          });
+
+          for (const hole of clipped.holes) {
+            const ownerIdx = getSmallestEnclosingLoopIndex2D(hole.center, validLoops);
+            if (ownerIdx >= 0) {
+              const path = new THREE.Path();
+              path.absarc(hole.center.x, hole.center.y, hole.r, 0, Math.PI * 2, true);
+              shapes[ownerIdx].holes.push(path);
+            }
+          }
+          for (const pHole of clipped.polyHoles) {
+            if (pHole.ring.length < 3) continue;
+            const ownerIdx = getSmallestEnclosingLoopIndex2D(pHole.ring[0], validLoops);
+            if (ownerIdx >= 0) {
+              const path = new THREE.Path();
+              path.moveTo(pHole.ring[0].x, pHole.ring[0].y);
+              for (let i = 1; i < pHole.ring.length; i++) {
+                path.lineTo(pHole.ring[i].x, pHole.ring[i].y);
+              }
+              path.closePath();
+              shapes[ownerIdx].holes.push(path);
+            }
+          }
+
+          if (shapes.length === 0) continue;
+          const geom = new THREE.ShapeGeometry(shapes, 18);
+          const posAttr = geom.getAttribute('position');
+          const idxAttr = geom.getIndex();
+
+          const local2DToCam = (lx2: number, ly2: number): Vec3 =>
+            transformPoint(compMv, {
+              x: basis.origin.x + basis.uAxis.x * lx2 + basis.vAxis.x * ly2,
+              y: basis.origin.y + basis.uAxis.y * lx2 + basis.vAxis.y * ly2,
+              z: basis.origin.z + basis.uAxis.z * lx2 + basis.vAxis.z * ly2,
+            });
+
+          const emitTri = (i0: number, i1: number, i2: number) => {
+            const p0 = local2DToCam(posAttr.getX(i0), posAttr.getY(i0));
+            const p1 = local2DToCam(posAttr.getX(i1), posAttr.getY(i1));
+            const p2 = local2DToCam(posAttr.getX(i2), posAttr.getY(i2));
+            pushShadedTriangle(p0, p1, p2, paperColor, paperStroke, true);
+          };
+
+          if (idxAttr) {
+            for (let i = 0; i < idxAttr.count; i += 3) {
+              emitTri(idxAttr.getX(i), idxAttr.getX(i + 1), idxAttr.getX(i + 2));
+            }
+          } else {
+            for (let i = 0; i < posAttr.count; i += 3) {
+              emitTri(i, i + 1, i + 2);
+            }
+          }
+          geom.dispose();
+
+          const [hCutR, hCutG, hCutB] = shadeHexFloat('#DC2626', 1);
+          for (const hole of clipped.holes) {
+            const segs = 24;
+            for (let s = 0; s < segs; s++) {
+              const a0 = (s / segs) * Math.PI * 2;
+              const a1 = ((s + 1) / segs) * Math.PI * 2;
+              const pa = local2DToCam(
+                hole.center.x + Math.cos(a0) * hole.r,
+                hole.center.y + Math.sin(a0) * hole.r
+              );
+              const pb = local2DToCam(
+                hole.center.x + Math.cos(a1) * hole.r,
+                hole.center.y + Math.sin(a1) * hole.r
+              );
+              pushCompLineSeg(pa, pb, hCutR, hCutG, hCutB);
+            }
+          }
+          for (const pHole of clipped.polyHoles) {
+            if (pHole.ring.length < 3) continue;
+            for (let i = 0; i < pHole.ring.length; i++) {
+              const va = pHole.ring[i];
+              const vb = pHole.ring[(i + 1) % pHole.ring.length];
+              pushCompLineSeg(local2DToCam(va.x, va.y), local2DToCam(vb.x, vb.y), hCutR, hCutG, hCutB);
+            }
+          }
+        }
+
+        // Paper CAD edges (Red = CUT, Blue = CREASE)
+        const [cutR, cutG, cutB] = shadeHexFloat('#DC2626', 1);
+        const [crsR, crsG, crsB] = shadeHexFloat('#2563EB', 1);
+        for (const edge of Object.values(paperMesh.edges)) {
+          const va = paperMesh.vertices[edge.v0];
+          const vb = paperMesh.vertices[edge.v1];
+          if (!va || !vb) continue;
+          const pa = transformPoint(compMv, { x: va.x, y: va.y + 0.08, z: va.z });
+          const pb = transformPoint(compMv, { x: vb.x, y: vb.y + 0.08, z: vb.z });
+          if (edge.isCut) pushCompLineSeg(pa, pb, cutR, cutG, cutB);
+          else pushCompLineSeg(pa, pb, crsR, crsG, crsB);
+        }
+      } else if (compartmentMode === 'foam' && foamState) {
+        const { innerL, innerW } = getCavityInteriorBounds(params);
+        const foamH = foamState.foamHeight;
+        const hx = innerL / 2;
+        const hz = innerW / 2;
+
+        const outerShape = new THREE.Shape();
+        outerShape.moveTo(-hx, -hz);
+        outerShape.lineTo(hx, -hz);
+        outerShape.lineTo(hx, hz);
+        outerShape.lineTo(-hx, hz);
+        outerShape.closePath();
+
+        const pocketContours: Array<{ contour: Array<[number, number]>; cutDepth: number }> = [];
+        for (const c of foamState.cutouts) {
+          if (c.kind === 'rect') {
+            const pts = buildRoundedRectContour(c.cx, c.cz, c.width, c.depth, c.cornerRadius);
+            const hole = new THREE.Path();
+            pts.forEach(([px, pz], idx) => {
+              if (idx === 0) hole.moveTo(px, -pz);
+              else hole.lineTo(px, -pz);
+            });
+            hole.closePath();
+            outerShape.holes.push(hole);
+            pocketContours.push({ contour: pts, cutDepth: c.cutDepth });
+          } else if (c.kind === 'circle') {
+            const pts = buildCircleContour(c.cx, c.cz, c.radius);
+            const hole = new THREE.Path();
+            hole.absarc(c.cx, -c.cz, c.radius, 0, Math.PI * 2, true);
+            outerShape.holes.push(hole);
+            pocketContours.push({ contour: pts, cutDepth: c.cutDepth });
+          } else {
+            for (const loop of c.contours) {
+              if (loop.length < 3) continue;
+              const hole = new THREE.Path();
+              loop.forEach(([px, pz], idx) => {
+                if (idx === 0) hole.moveTo(px, -pz);
+                else hole.lineTo(px, -pz);
+              });
+              hole.closePath();
+              outerShape.holes.push(hole);
+              pocketContours.push({ contour: loop, cutDepth: c.cutDepth });
+            }
+          }
+        }
+
+        const emitExtrudedGeom = (geom: THREE.BufferGeometry, fillHex: string, edgeHex: string) => {
+          const posAttr = geom.getAttribute('position');
+          const idxAttr = geom.getIndex();
+          const toCam = (i: number) =>
+            transformPoint(compMv, {
+              x: posAttr.getX(i),
+              y: posAttr.getY(i),
+              z: posAttr.getZ(i),
+            });
+          if (idxAttr) {
+            for (let i = 0; i < idxAttr.count; i += 3) {
+              pushShadedTriangle(
+                toCam(idxAttr.getX(i)),
+                toCam(idxAttr.getX(i + 1)),
+                toCam(idxAttr.getX(i + 2)),
+                fillHex,
+                edgeHex,
+                false
+              );
+            }
+          } else {
+            for (let i = 0; i < posAttr.count; i += 3) {
+              pushShadedTriangle(toCam(i), toCam(i + 1), toCam(i + 2), fillHex, edgeHex, false);
+            }
+          }
+        };
+
+        const wallGeom = new THREE.ExtrudeGeometry(outerShape, {
+          depth: foamH,
+          bevelEnabled: true,
+          bevelThickness: 0.35,
+          bevelSize: 0.3,
+          bevelSegments: 1,
+        });
+        wallGeom.rotateX(-Math.PI / 2);
+        emitExtrudedGeom(wallGeom, '#334155', '#475569');
+
+        const edgesGeom = new THREE.EdgesGeometry(wallGeom, 28);
+        const edgePos = edgesGeom.getAttribute('position');
+        const [fr, fg, fb] = shadeHexFloat('#64748B', 1);
+        for (let i = 0; i < edgePos.count; i += 2) {
+          const pa = transformPoint(compMv, {
+            x: edgePos.getX(i),
+            y: edgePos.getY(i),
+            z: edgePos.getZ(i),
+          });
+          const pb = transformPoint(compMv, {
+            x: edgePos.getX(i + 1),
+            y: edgePos.getY(i + 1),
+            z: edgePos.getZ(i + 1),
+          });
+          pushCompLineSeg(pa, pb, fr, fg, fb);
+        }
+        edgesGeom.dispose();
+        wallGeom.dispose();
+
+        for (const p of pocketContours) {
+          const floorH = foamH - p.cutDepth;
+          if (floorH <= 0.4) continue;
+          const floorShape = new THREE.Shape();
+          p.contour.forEach(([px, pz], idx) => {
+            if (idx === 0) floorShape.moveTo(px, -pz);
+            else floorShape.lineTo(px, -pz);
+          });
+          floorShape.closePath();
+
+          const floorGeom = new THREE.ExtrudeGeometry(floorShape, {
+            depth: floorH,
+            bevelEnabled: false,
+          });
+          floorGeom.rotateX(-Math.PI / 2);
+          emitExtrudedGeom(floorGeom, '#0F172A', '#334155');
+          floorGeom.dispose();
+        }
+      }
+    }
+
     if (!webglReady) {
       faces.sort((a, b) => a.depth - b.depth);
     }
@@ -559,6 +921,12 @@ export function Assembly3DView({
       }
     });
 
+    const lineVerts = new Float32Array(slabLineVerts.length + compLineArr.length);
+    lineVerts.set(slabLineVerts, 0);
+    if (compLineArr.length > 0) {
+      lineVerts.set(compLineArr, slabLineVerts.length);
+    }
+
     return {
       renderedFaces: faces,
       renderedHinges: hingeLines,
@@ -573,6 +941,13 @@ export function Assembly3DView({
   }, [
     slabs,
     hinges,
+    cavityRootTransform,
+    compartmentSeatProgress,
+    showCompartment,
+    compartmentMode,
+    paperMesh,
+    foamState,
+    params,
     yaw,
     pitch,
     zoom,
@@ -727,13 +1102,29 @@ export function Assembly3DView({
   };
 
   const phaseLabel =
-    simProgress < 48
-      ? 'Phase 1 · Folding Box Walls'
-      : simProgress < 72
-        ? 'Phase 2 · Tucking Corner Glue Flaps'
-        : simProgress < 100
-          ? 'Phase 3 · Component Assembly'
-          : 'Assembled Rigid Box';
+    params.style === 'rte'
+      ? simProgress < 42
+        ? 'Phase 1 · Folding Tube & Side Glue Flap'
+        : simProgress < 58
+          ? 'Phase 2 · Tucking Dust Flaps'
+          : simProgress < 76
+            ? params.rteBottomSeal === 'glued'
+              ? 'Phase 3 · Sealing Bottom Glue Flap'
+              : 'Phase 3 · Closing Bottom Tuck Lid'
+            : simProgress < 100
+              ? 'Phase 4 · Closing Top Tuck Lid'
+              : params.rteBottomSeal === 'glued'
+                ? 'Assembled Glued-Bottom Carton'
+                : 'Assembled RTE Carton'
+      : simProgress < 24
+        ? 'Phase 1 · Folding Flap-Carrying Walls'
+        : simProgress < 46
+          ? 'Phase 2 · Tucking Corner Glue Flaps'
+          : simProgress < 68
+            ? 'Phase 3 · Closing Outer Walls'
+            : simProgress < 100
+              ? 'Phase 4 · Component Assembly'
+              : 'Assembled Rigid Box';
 
   return (
     <div className="flex-1 flex flex-col bg-slate-50 h-[calc(100vh-3.5rem)] overflow-hidden">
@@ -754,8 +1145,9 @@ export function Assembly3DView({
           <div className="hidden xl:flex items-center gap-1 p-0.5 bg-slate-100 rounded border border-slate-200">
             {[
               { label: 'Iso', y: 38, p: 28 },
-              { label: 'Top', y: 0, p: 82 },
-              { label: 'Front', y: 0, p: 12 },
+              { label: 'Top', y: 0, p: 88 },
+              { label: 'Front', y: 0, p: 0 },
+              { label: 'Side', y: 90, p: 0 },
               { label: 'Corner', y: 45, p: 36 },
             ].map((cam) => (
               <button
@@ -772,6 +1164,32 @@ export function Assembly3DView({
               </button>
             ))}
           </div>
+
+          <button
+            type="button"
+            onClick={() => setShowCompartment((v) => !v)}
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded border cursor-pointer transition-colors whitespace-nowrap ${
+              showCompartment
+                ? 'bg-indigo-50 border-indigo-200 text-indigo-800'
+                : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
+            }`}
+          >
+            <Layers className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>Compartment</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setHideLidForPeek((v) => !v)}
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded border cursor-pointer transition-colors whitespace-nowrap ${
+              hideLidForPeek
+                ? 'bg-sky-50 border-sky-300 text-sky-900'
+                : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
+            }`}
+          >
+            <PackageOpen className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>Open Lid</span>
+          </button>
 
           <button
             type="button"
@@ -916,13 +1334,21 @@ export function Assembly3DView({
             </span>
             <span className="text-slate-500">Score Method:</span>
             <span className="text-slate-900 font-medium text-right">
-              {isVGroove ? `${params.vGrooveAngle}° V-Groove` : `2× Crease (K=${params.kFactor})`}
+              {params.style === 'rte'
+                ? 'Steel-Rule Die Crease'
+                : isVGroove
+                  ? `${params.vGrooveAngle}° V-Groove`
+                  : `2× Crease (K=${params.kFactor})`}
             </span>
-            <span className="text-slate-500">Wall Fold Angle:</span>
+            <span className="text-slate-500">
+              {params.style === 'rte' ? 'Body Fold Angle:' : 'Wall Fold Angle:'}
+            </span>
             <span className="text-blue-700 font-semibold text-right">
               {((wallFoldRad * 180) / Math.PI).toFixed(1)}°
             </span>
-            <span className="text-slate-500">Glue Flap Angle:</span>
+            <span className="text-slate-500">
+              {params.style === 'rte' ? 'Dust Flap Angle:' : 'Glue Flap Angle:'}
+            </span>
             <span className="text-amber-700 font-semibold text-right">
               {((flapFoldRad * 180) / Math.PI).toFixed(1)}°
             </span>
@@ -972,12 +1398,23 @@ export function Assembly3DView({
 
         {/* Phase Jump Presets */}
         <div className="flex items-center gap-1 p-1 bg-slate-100 rounded border border-slate-200 shrink-0">
-          {[
-            { label: '0% Flat Sheet', val: 0 },
-            { label: '48% Walls 90°', val: 48 },
-            { label: '72% Flaps Tucked', val: 72 },
-            { label: '100% Assembled', val: 100 },
-          ].map((step) => {
+          {(params.style === 'rte'
+            ? [
+                { label: '0% Flat Sheet', val: 0 },
+                { label: '42% Tube Glued', val: 42 },
+                {
+                  label: params.rteBottomSeal === 'glued' ? '76% Bottom Sealed' : '76% Bottom Closed',
+                  val: 76,
+                },
+                { label: '100% Assembled', val: 100 },
+              ]
+            : [
+                { label: '0% Flat Sheet', val: 0 },
+                { label: '46% Flaps Tucked', val: 46 },
+                { label: '68% Trays Formed', val: 68 },
+                { label: '100% Assembled', val: 100 },
+              ]
+          ).map((step) => {
             const active = Math.abs(simProgress - step.val) < 3;
             return (
               <button

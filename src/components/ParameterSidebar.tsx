@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { BoxParams, BoxStyle, CreaseMethod, PartScope, Unit } from '../types/dieline';
-import { BOARD_GRADES, formatDim, fromUnit, toUnit } from '../engine/presets';
+import { BOARD_GRADES, CARTON_GRADES, formatDim, fromUnit, toUnit } from '../engine/presets';
 
 interface ParameterSidebarProps {
   params: BoxParams;
@@ -17,11 +17,12 @@ interface ParameterSidebarProps {
   };
 }
 
-const BOX_STYLES: Array<{ id: BoxStyle; label: string; subtitle: string }> = [
+const BOX_STYLES: Array<{ id: BoxStyle; label: string; subtitle: string; fullWidth?: boolean }> = [
   { id: 'telescoping', label: 'Telescoping', subtitle: '2-piece lid & base' },
   { id: 'shoulder', label: 'Neck / Shoulder', subtitle: 'Flush collar reveal' },
   { id: 'magnetic', label: 'Magnetic Book', subtitle: 'Hinged spine flap' },
   { id: 'drawer', label: 'Drawer Sleeve', subtitle: 'Slide tray & sleeve' },
+  { id: 'rte', label: 'Reverse Tuck (RTE)', subtitle: 'Folding carton · 0.35–0.65mm board', fullWidth: true },
 ];
 
 interface NumericFieldProps {
@@ -122,31 +123,36 @@ export function ParameterSidebar({
     onChangeParams({ ...params, [key]: val });
   };
 
+  const isCarton = params.style === 'rte';
+  const activeGrades = isCarton ? CARTON_GRADES : BOARD_GRADES;
+
   const scopeOptions: Array<{ id: PartScope; label: string }> =
-    params.style === 'telescoping'
-      ? [
-          { id: 'all', label: 'All Parts' },
-          { id: 'primary', label: 'Base Tray' },
-          { id: 'secondary', label: 'Lid' },
-        ]
-      : params.style === 'shoulder'
+    params.style === 'rte'
+      ? [{ id: 'all', label: 'Full Carton Sheet' }]
+      : params.style === 'telescoping'
         ? [
             { id: 'all', label: 'All Parts' },
-            { id: 'primary', label: 'Base' },
+            { id: 'primary', label: 'Base Tray' },
             { id: 'secondary', label: 'Lid' },
-            { id: 'tertiary', label: 'Neck' },
           ]
-        : params.style === 'magnetic'
+        : params.style === 'shoulder'
           ? [
               { id: 'all', label: 'All Parts' },
-              { id: 'primary', label: 'Inner Tray' },
-              { id: 'secondary', label: 'Book Case' },
+              { id: 'primary', label: 'Base' },
+              { id: 'secondary', label: 'Lid' },
+              { id: 'tertiary', label: 'Neck' },
             ]
-          : [
-              { id: 'all', label: 'All Parts' },
-              { id: 'primary', label: 'Drawer' },
-              { id: 'secondary', label: 'Sleeve' },
-            ];
+          : params.style === 'magnetic'
+            ? [
+                { id: 'all', label: 'All Parts' },
+                { id: 'primary', label: 'Inner Tray' },
+                { id: 'secondary', label: 'Book Case' },
+              ]
+            : [
+                { id: 'all', label: 'All Parts' },
+                { id: 'primary', label: 'Drawer' },
+                { id: 'secondary', label: 'Sleeve' },
+              ];
 
   return (
     <aside className="w-full lg:w-[348px] shrink-0 bg-white border-b lg:border-b-0 lg:border-r border-slate-200 flex flex-col lg:h-[calc(100vh-3.5rem)] overflow-y-auto">
@@ -183,9 +189,30 @@ export function ParameterSidebar({
                 type="button"
                 onClick={() => {
                   onChangeScope('all');
-                  update('style', st.id);
+                  if (st.id === 'rte' && params.style !== 'rte') {
+                    const nextT = params.boardThickness >= 0.9 ? 0.45 : params.boardThickness;
+                    onChangeParams({
+                      ...params,
+                      style: 'rte',
+                      boardThickness: nextT,
+                      creaseMethod: 'double-crease',
+                      includeWrap: false,
+                      materialLabel: '350gsm FBB Folding Carton (0.45mm) · Direct Print',
+                    });
+                  } else if (st.id !== 'rte' && params.style === 'rte') {
+                    const nextT = params.boardThickness < 0.8 ? 2.0 : params.boardThickness;
+                    onChangeParams({
+                      ...params,
+                      style: st.id,
+                      boardThickness: nextT,
+                      includeWrap: true,
+                      materialLabel: '1200gsm Greyboard (2.0mm) + 157gsm Coated Art Wrap',
+                    });
+                  } else {
+                    update('style', st.id);
+                  }
                 }}
-                className={`text-left px-3 py-2 rounded border transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
+                className={`${st.fullWidth ? 'col-span-2 ' : ''}text-left px-3 py-2 rounded border transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
                   active
                     ? 'bg-blue-50/70 border-blue-600 text-slate-900'
                     : 'bg-white border-slate-200 text-slate-700 hover:border-slate-300 hover:bg-slate-50'
@@ -340,6 +367,54 @@ export function ParameterSidebar({
             />
           </div>
         )}
+
+        {params.style === 'rte' && (
+          <div className="mt-3 pt-3 border-t border-slate-100 space-y-2.5">
+            <div className="grid grid-cols-2 gap-2.5">
+              <NumericField
+                label="Thumb Notch R"
+                valueMm={params.thumbNotchRadius}
+                unit={params.unit}
+                minMm={0}
+                maxMm={20}
+                stepMm={1}
+                onChangeMm={(v) => update('thumbNotchRadius', v)}
+              />
+              <div>
+                <span className="text-[11px] font-medium text-slate-600 block mb-1">
+                  Bottom Closure
+                </span>
+                <div className="grid grid-cols-2 gap-1 p-0.5 bg-slate-100 border border-slate-200 rounded">
+                  {[
+                    { id: 'tuck' as const, label: 'Tuck End' },
+                    { id: 'glued' as const, label: 'Glued Seal' },
+                  ].map((opt) => {
+                    const active = (params.rteBottomSeal ?? 'tuck') === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => update('rteBottomSeal', opt.id)}
+                        className={`py-1 text-[11px] font-medium rounded-sm transition-colors cursor-pointer ${
+                          active
+                            ? 'bg-white text-slate-900 shadow-xs'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+            {(params.rteBottomSeal ?? 'tuck') === 'glued' && (
+              <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded px-2.5 py-1.5 leading-snug">
+                Converts the bottom tuck flap into a tapered glue flap (no lock slits) so the carton opens only from the top tuck lid.
+              </p>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Section 4: Material Thickness & Automatic Crease Engine */}
@@ -355,11 +430,11 @@ export function ParameterSidebar({
 
         <label className="block mb-3">
           <span className="text-xs font-medium text-slate-600 block mb-1">
-            Rigid Greyboard Grade
+            {isCarton ? 'Folding Carton Paperboard Grade' : 'Rigid Greyboard Grade'}
           </span>
           <select
             value={
-              BOARD_GRADES.some((g) => Math.abs(g.thickness - params.boardThickness) < 0.01)
+              activeGrades.some((g) => Math.abs(g.thickness - params.boardThickness) < 0.01)
                 ? String(params.boardThickness)
                 : 'custom'
             }
@@ -367,17 +442,21 @@ export function ParameterSidebar({
               const v = e.target.value;
               if (v !== 'custom') {
                 const t = parseFloat(v);
-                const grade = BOARD_GRADES.find((g) => g.thickness === t);
+                const grade = activeGrades.find((g) => g.thickness === t);
                 onChangeParams({
                   ...params,
                   boardThickness: t,
-                  materialLabel: grade ? `${grade.label} + Coated Art Wrap` : params.materialLabel,
+                  materialLabel: grade
+                    ? isCarton
+                      ? `${grade.label} · Direct Print`
+                      : `${grade.label} + Coated Art Wrap`
+                    : params.materialLabel,
                 });
               }
             }}
             className="w-full h-9 px-2.5 text-xs font-medium text-slate-900 bg-slate-50 border border-slate-200 rounded focus:outline-none focus:border-blue-600"
           >
-            {BOARD_GRADES.map((g) => (
+            {activeGrades.map((g) => (
               <option key={g.thickness} value={String(g.thickness)}>
                 {g.label}
               </option>
@@ -388,98 +467,109 @@ export function ParameterSidebar({
 
         <div className="mb-3">
           <div className="flex items-center justify-between text-xs text-slate-600 mb-1">
-            <span>Board Thickness (T)</span>
+            <span>{isCarton ? 'Carton Caliper (T)' : 'Board Thickness (T)'}</span>
             <span className="font-mono tabular-nums text-slate-900 font-medium">
               {formatDim(params.boardThickness, params.unit, 2)} {params.unit}
             </span>
           </div>
           <input
             type="range"
-            min={0.8}
-            max={4.0}
-            step={0.1}
+            min={isCarton ? 0.25 : 0.8}
+            max={isCarton ? 0.9 : 4.0}
+            step={isCarton ? 0.05 : 0.1}
             value={params.boardThickness}
             onChange={(e) => update('boardThickness', parseFloat(e.target.value))}
             className="w-full accent-blue-600 cursor-pointer"
           />
         </div>
 
-        <div className="mb-3">
-          <span className="text-xs font-medium text-slate-600 block mb-1.5">
-            Crease / Milling Method
-          </span>
-          <div className="grid grid-cols-2 gap-1 p-1 bg-slate-100 rounded border border-slate-200">
-            {(
-              [
-                { id: 'v-groove', label: '90° V-Groove' },
-                { id: 'double-crease', label: 'Double-Crease' },
-              ] as Array<{ id: CreaseMethod; label: string }>
-            ).map((m) => (
-              <button
-                key={m.id}
-                type="button"
-                onClick={() => update('creaseMethod', m.id)}
-                className={`py-1.5 px-2 text-xs font-medium rounded-sm transition-colors whitespace-nowrap cursor-pointer ${
-                  params.creaseMethod === m.id
-                    ? 'bg-white text-slate-900 shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                {m.label}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        {params.creaseMethod === 'v-groove' ? (
-          <div className="grid grid-cols-2 gap-2.5">
-            <label className="flex flex-col gap-1">
-              <span className="text-xs font-medium text-slate-600">Groove Angle</span>
-              <select
-                value={params.vGrooveAngle}
-                onChange={(e) => update('vGrooveAngle', parseFloat(e.target.value))}
-                className="h-9 px-2 text-xs font-mono text-slate-900 bg-slate-50 border border-slate-200 rounded focus:outline-none focus:border-blue-600"
-              >
-                <option value={90}>90° (Standard)</option>
-                <option value={100}>100° (Soft Wrap)</option>
-                <option value={120}>120° (Thick Foil)</option>
-              </select>
-            </label>
-            <NumericField
-              label="Outer Web"
-              valueMm={params.vGrooveWeb}
-              unit={params.unit}
-              minMm={0.15}
-              maxMm={Math.max(0.25, params.boardThickness - 0.3)}
-              stepMm={0.05}
-              decimals={params.unit === 'in' ? 3 : 2}
-              onChangeMm={(v) => update('vGrooveWeb', v)}
-            />
-          </div>
-        ) : (
-          <div className="grid grid-cols-2 gap-2.5">
-            <label className="flex flex-col gap-1">
-              <span className="text-xs font-medium text-slate-600">K-Factor</span>
-              <input
-                type="number"
-                min={0.25}
-                max={0.65}
-                step={0.05}
-                value={params.kFactor}
-                onChange={(e) => {
-                  const v = parseFloat(e.target.value);
-                  if (!Number.isNaN(v)) update('kFactor', Math.min(0.65, Math.max(0.25, v)));
-                }}
-                className="h-9 px-2.5 text-sm font-mono tabular-nums text-slate-900 bg-slate-50 border border-slate-200 rounded focus:outline-none focus:border-blue-600"
-              />
-            </label>
-            <div className="flex flex-col justify-center px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded">
-              <span className="text-[11px] text-slate-500">Score Gap Δ</span>
-              <span className="font-mono text-xs font-semibold text-slate-900 tabular-nums">
-                {formatDim(computedSummary.doubleCreaseGap, params.unit, 2)} {params.unit}
-              </span>
+        {isCarton ? (
+          <div className="mb-3 p-2.5 bg-slate-50 border border-slate-200 rounded text-xs">
+            <div className="font-medium text-slate-800">Steel-Rule Die Creasing</div>
+            <div className="text-[11px] text-slate-500 mt-0.5">
+              Direct single-sheet carton fold rules (V-groove not used on paperboard).
             </div>
           </div>
+        ) : (
+          <>
+            <div className="mb-3">
+              <span className="text-xs font-medium text-slate-600 block mb-1.5">
+                Crease / Milling Method
+              </span>
+              <div className="grid grid-cols-2 gap-1 p-1 bg-slate-100 rounded border border-slate-200">
+                {(
+                  [
+                    { id: 'v-groove', label: '90° V-Groove' },
+                    { id: 'double-crease', label: 'Double-Crease' },
+                  ] as Array<{ id: CreaseMethod; label: string }>
+                ).map((m) => (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => update('creaseMethod', m.id)}
+                    className={`py-1.5 px-2 text-xs font-medium rounded-sm transition-colors whitespace-nowrap cursor-pointer ${
+                      params.creaseMethod === m.id
+                        ? 'bg-white text-slate-900 shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    {m.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {params.creaseMethod === 'v-groove' ? (
+              <div className="grid grid-cols-2 gap-2.5">
+                <label className="flex flex-col gap-1">
+                  <span className="text-xs font-medium text-slate-600">Groove Angle</span>
+                  <select
+                    value={params.vGrooveAngle}
+                    onChange={(e) => update('vGrooveAngle', parseFloat(e.target.value))}
+                    className="h-9 px-2 text-xs font-mono text-slate-900 bg-slate-50 border border-slate-200 rounded focus:outline-none focus:border-blue-600"
+                  >
+                    <option value={90}>90° (Standard)</option>
+                    <option value={100}>100° (Soft Wrap)</option>
+                    <option value={120}>120° (Thick Foil)</option>
+                  </select>
+                </label>
+                <NumericField
+                  label="Outer Web"
+                  valueMm={params.vGrooveWeb}
+                  unit={params.unit}
+                  minMm={0.15}
+                  maxMm={Math.max(0.25, params.boardThickness - 0.3)}
+                  stepMm={0.05}
+                  decimals={params.unit === 'in' ? 3 : 2}
+                  onChangeMm={(v) => update('vGrooveWeb', v)}
+                />
+              </div>
+            ) : (
+              <div className="grid grid-cols-2 gap-2.5">
+                <label className="flex flex-col gap-1">
+                  <span className="text-xs font-medium text-slate-600">K-Factor</span>
+                  <input
+                    type="number"
+                    min={0.25}
+                    max={0.65}
+                    step={0.05}
+                    value={params.kFactor}
+                    onChange={(e) => {
+                      const v = parseFloat(e.target.value);
+                      if (!Number.isNaN(v)) update('kFactor', Math.min(0.65, Math.max(0.25, v)));
+                    }}
+                    className="h-9 px-2.5 text-sm font-mono tabular-nums text-slate-900 bg-slate-50 border border-slate-200 rounded focus:outline-none focus:border-blue-600"
+                  />
+                </label>
+                <div className="flex flex-col justify-center px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded">
+                  <span className="text-[11px] text-slate-500">Score Gap Δ</span>
+                  <span className="font-mono text-xs font-semibold text-slate-900 tabular-nums">
+                    {formatDim(computedSummary.doubleCreaseGap, params.unit, 2)} {params.unit}
+                  </span>
+                </div>
+              </div>
+            )}
+          </>
         )}
 
         {/* Glue Flap Extent Control */}
@@ -541,52 +631,74 @@ export function ParameterSidebar({
         </div>
       </div>
 
-      {/* Section 5: Overwrap & Tolerances */}
+      {/* Section 5: Overwrap & Tolerances (or Carton Print Bleed) */}
       <div className="p-4 border-b border-slate-200">
         <div className="flex items-center justify-between mb-3">
-          <h2 className="text-xs font-semibold text-slate-900">Overwrap &amp; Bleed</h2>
-          <label className="inline-flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={params.includeWrap}
-              onChange={(e) => update('includeWrap', e.target.checked)}
-              className="rounded border-slate-300 text-blue-600 focus:ring-blue-600"
-            />
-            <span>Include Wrap Sheet</span>
-          </label>
+          <h2 className="text-xs font-semibold text-slate-900">
+            {isCarton ? 'Carton Print & Bleed' : 'Overwrap & Bleed'}
+          </h2>
+          {!isCarton && (
+            <label className="inline-flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={params.includeWrap}
+                onChange={(e) => update('includeWrap', e.target.checked)}
+                className="rounded border-slate-300 text-blue-600 focus:ring-blue-600"
+              />
+              <span>Include Wrap Sheet</span>
+            </label>
+          )}
         </div>
 
-        <div className="grid grid-cols-3 gap-2">
-          <NumericField
-            label="Wrap T"
-            valueMm={params.wrapThickness}
-            unit={params.unit}
-            minMm={0.05}
-            maxMm={1.0}
-            stepMm={0.05}
-            decimals={params.unit === 'in' ? 3 : 2}
-            onChangeMm={(v) => update('wrapThickness', v)}
-          />
-          <NumericField
-            label="Turn-In"
-            valueMm={params.wrapTurnIn}
-            unit={params.unit}
-            minMm={8}
-            maxMm={35}
-            stepMm={1}
-            onChangeMm={(v) => update('wrapTurnIn', v)}
-          />
-          <NumericField
-            label="Bleed"
-            valueMm={params.bleed}
-            unit={params.unit}
-            minMm={0}
-            maxMm={10}
-            stepMm={0.5}
-            decimals={params.unit === 'in' ? 3 : 1}
-            onChangeMm={(v) => update('bleed', v)}
-          />
-        </div>
+        {isCarton ? (
+          <div className="grid grid-cols-2 gap-2.5 items-center">
+            <NumericField
+              label="Print Bleed"
+              valueMm={params.bleed}
+              unit={params.unit}
+              minMm={0}
+              maxMm={10}
+              stepMm={0.5}
+              decimals={params.unit === 'in' ? 3 : 1}
+              onChangeMm={(v) => update('bleed', v)}
+            />
+            <div className="text-[11px] text-slate-500 leading-snug">
+              Graphics print directly on the carton sheet in Wrap Studio.
+            </div>
+          </div>
+        ) : (
+          <div className="grid grid-cols-3 gap-2">
+            <NumericField
+              label="Wrap T"
+              valueMm={params.wrapThickness}
+              unit={params.unit}
+              minMm={0.05}
+              maxMm={1.0}
+              stepMm={0.05}
+              decimals={params.unit === 'in' ? 3 : 2}
+              onChangeMm={(v) => update('wrapThickness', v)}
+            />
+            <NumericField
+              label="Turn-In"
+              valueMm={params.wrapTurnIn}
+              unit={params.unit}
+              minMm={8}
+              maxMm={35}
+              stepMm={1}
+              onChangeMm={(v) => update('wrapTurnIn', v)}
+            />
+            <NumericField
+              label="Bleed"
+              valueMm={params.bleed}
+              unit={params.unit}
+              minMm={0}
+              maxMm={10}
+              stepMm={0.5}
+              decimals={params.unit === 'in' ? 3 : 1}
+              onChangeMm={(v) => update('bleed', v)}
+            />
+          </div>
+        )}
       </div>
 
       {/* Section 6: Drawing Metadata */}

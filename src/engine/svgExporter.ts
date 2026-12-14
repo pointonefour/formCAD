@@ -169,12 +169,24 @@ export function exportToSvg(
   if (
     includeWrapArtwork &&
     wrapDesigns &&
-    includedLayers.has('WRAP_CUT') &&
     dieline.wrapPlacements.length > 0
   ) {
     dieline.wrapPlacements.forEach((placement, idx) => {
+      const shouldInclude =
+        placement.targetId === 'carton'
+          ? includedLayers.has('CUT') || includedLayers.has('WRAP_CUT')
+          : includedLayers.has('WRAP_CUT');
+      if (!shouldInclude) return;
       const design = wrapDesigns[placement.targetId];
       if (!design || placement.outline.length < 3) return;
+      if (
+        placement.targetId === 'carton' &&
+        design.elements.length === 0 &&
+        (design.paperColor || '#F8FAFC').toLowerCase() === '#f8fafc' &&
+        design.paperFinish === 'matte'
+      ) {
+        return;
+      }
       const clipId = `wrap-art-clip-${idx}`;
       const ptsStr = placement.outline.map(([px, py]) => `${fmt(px)},${fmt(py)}`).join(' ');
       clipDefs.push(`    <clipPath id="${clipId}"><polygon points="${ptsStr}" /></clipPath>`);

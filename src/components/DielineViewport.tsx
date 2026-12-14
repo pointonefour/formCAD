@@ -403,13 +403,19 @@ export function DielineViewport({
                 strokeWidth={baseStroke * 0.65}
               />
             </pattern>
-            {visibleLayers.has('WRAP_CUT') &&
-              wrapDesigns &&
-              dieline.wrapPlacements.map((p, idx) => (
-                <clipPath key={`clip-${p.targetId}-${idx}`} id={`cad-wrap-clip-${idx}`}>
-                  <polygon points={p.outline.map(([px, py]) => `${px},${py}`).join(' ')} />
-                </clipPath>
-              ))}
+            {wrapDesigns &&
+              dieline.wrapPlacements.map((p, idx) => {
+                const showArtwork =
+                  p.targetId === 'carton'
+                    ? visibleLayers.has('CUT') || visibleLayers.has('WRAP_CUT')
+                    : visibleLayers.has('WRAP_CUT');
+                if (!showArtwork) return null;
+                return (
+                  <clipPath key={`clip-${p.targetId}-${idx}`} id={`cad-wrap-clip-${idx}`}>
+                    <polygon points={p.outline.map(([px, py]) => `${px},${py}`).join(' ')} />
+                  </clipPath>
+                );
+              })}
           </defs>
 
           {/* Technical Paper Sheet backing */}
@@ -434,15 +440,17 @@ export function DielineViewport({
             />
           )}
 
-          {/* Wrap Print Artwork Preview inside wrap contours */}
-          {visibleLayers.has('WRAP_CUT') &&
-            wrapDesigns &&
+          {/* Wrap / Carton Print Artwork Preview inside die-cut contours */}
+          {wrapDesigns &&
             dieline.wrapPlacements.map((p, idx) => {
+              const showArtwork =
+                p.targetId === 'carton'
+                  ? visibleLayers.has('CUT') || visibleLayers.has('WRAP_CUT')
+                  : visibleLayers.has('WRAP_CUT');
+              if (!showArtwork) return null;
               const design = wrapDesigns[p.targetId];
-              if (
-                !design ||
-                !hasCustomWrapDesign(design, defaultWrapDesigns[p.targetId].paperColor)
-              ) {
+              const defaultColor = defaultWrapDesigns[p.targetId]?.paperColor ?? '#F8FAFC';
+              if (!design || !hasCustomWrapDesign(design, defaultColor)) {
                 return null;
               }
               return (
