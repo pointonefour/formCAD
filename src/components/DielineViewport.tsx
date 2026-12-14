@@ -40,7 +40,8 @@ export function DielineViewport({
   const [darkCanvas, setDarkCanvas] = useState(false);
   const [showGrid, setShowGrid] = useState(true);
   const [showCrossSection, setShowCrossSection] = useState(true);
-  const [cursorCoords, setCursorCoords] = useState<{ x: number; y: number } | null>(null);
+  const cursorXRef = useRef<HTMLSpanElement>(null);
+  const cursorYRef = useRef<HTMLSpanElement>(null);
   const defaultWrapDesigns = useMemo(() => createDefaultWrapDesigns(), []);
 
   const activeBounds = visibleLayers.has('TITLE_BLOCK') ? dieline.sheetBounds : dieline.bounds;
@@ -143,10 +144,10 @@ export function DielineViewport({
     const rect = svg.getBoundingClientRect();
     const relX = (e.clientX - rect.left) / rect.width;
     const relY = (e.clientY - rect.top) / rect.height;
-    setCursorCoords({
-      x: viewBox.x + relX * viewBox.w - activeBounds.minX,
-      y: viewBox.y + relY * viewBox.h - activeBounds.minY,
-    });
+    const cx = viewBox.x + relX * viewBox.w - activeBounds.minX;
+    const cy = viewBox.y + relY * viewBox.h - activeBounds.minY;
+    if (cursorXRef.current) cursorXRef.current.textContent = formatDim(cx, params.unit, 1);
+    if (cursorYRef.current) cursorYRef.current.textContent = formatDim(cy, params.unit, 1);
 
     if (isPanning && panStartRef.current) {
       const start = panStartRef.current;
@@ -282,16 +283,10 @@ export function DielineViewport({
         <div className="flex items-center gap-2 shrink-0">
           <div className="hidden xl:flex items-center gap-2 px-2.5 py-1 bg-slate-50 border border-slate-200 rounded font-mono text-[11px] text-slate-600 tabular-nums">
             <span>
-              X:{' '}
-              {cursorCoords
-                ? formatDim(cursorCoords.x, params.unit, 1)
-                : '0.0'}
+              X: <span ref={cursorXRef}>0.0</span>
             </span>
             <span>
-              Y:{' '}
-              {cursorCoords
-                ? formatDim(cursorCoords.y, params.unit, 1)
-                : '0.0'}
+              Y: <span ref={cursorYRef}>0.0</span>
             </span>
             <span className="text-slate-400">{params.unit}</span>
           </div>

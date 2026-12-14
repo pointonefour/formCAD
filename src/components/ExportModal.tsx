@@ -176,7 +176,7 @@ export function ExportModal({
   }, [drawingMode, selectedLayers]);
 
   const vectorResult = useMemo(() => {
-    if (is3D || format === 'pdf') return null;
+    if (!isOpen || is3D || format === 'pdf') return null;
     const opts = {
       includedLayers: effectiveLayers,
       unit: params.unit,
@@ -190,6 +190,7 @@ export function ExportModal({
           wrapDesigns,
         });
   }, [
+    isOpen,
     active2DDieline,
     exportTarget,
     effectiveLayers,
@@ -202,7 +203,7 @@ export function ExportModal({
   ]);
 
   const pdfResult = useMemo(() => {
-    if (format !== 'pdf') return null;
+    if (!isOpen || format !== 'pdf') return null;
     return exportToPdf(active2DDieline, {
       includedLayers: effectiveLayers,
       unit: params.unit,
@@ -214,6 +215,7 @@ export function ExportModal({
       decodedImages,
     });
   }, [
+    isOpen,
     active2DDieline,
     exportTarget,
     effectiveLayers,
@@ -228,14 +230,14 @@ export function ExportModal({
   ]);
 
   const glbResult = useMemo(() => {
-    if (format !== 'glb') return null;
+    if (!isOpen || format !== 'glb') return null;
     return exportToGlb(params, targetFold, scaleMode);
-  }, [format, params, targetFold, scaleMode]);
+  }, [isOpen, format, params, targetFold, scaleMode]);
 
   const objResult = useMemo(() => {
-    if (format !== 'obj') return null;
+    if (!isOpen || format !== 'obj') return null;
     return exportToObj(params, targetFold, scaleMode);
-  }, [format, params, targetFold, scaleMode]);
+  }, [isOpen, format, params, targetFold, scaleMode]);
 
   if (!isOpen) return null;
 

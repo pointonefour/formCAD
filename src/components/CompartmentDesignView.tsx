@@ -47,6 +47,7 @@ import {
   cloneCompartmentState,
   computeFaceBasis3D,
   createInitialCompartmentMesh,
+  deleteEdgesBatch,
   deleteFacesBatch,
   extrudeEdgesBatch,
   extrudeFacesBatch,
@@ -177,6 +178,8 @@ export function CompartmentDesignView({
   const [foamSdfCutDepthMm, setFoamSdfCutDepthMm] = useState<number>(() =>
     Math.min(foamState.foamHeight, 16)
   );
+  const [lockRefMeshes, setLockRefMeshes] = useState<boolean>(false);
+  const [webglLost, setWebglLost] = useState<boolean>(false);
 
   const isConfirmed = Boolean(paperMesh.isConfirmed);
 
@@ -234,10 +237,28 @@ export function CompartmentDesignView({
   const loopAxisOverrideRef = useRef(loopAxisOverride);
   const cameraModeRef = useRef(cameraMode);
   const multiSelectModeRef = useRef(multiSelectMode);
+  const lockRefMeshesRef = useRef(lockRefMeshes);
+  const didTransformDragRef = useRef(false);
   const lastLoopPreviewRef = useRef<{ axis: 'x' | 'z'; coord: number; edgeId?: string } | null>(null);
   const lastHoverInfoRef = useRef<string>('');
   const lastHoverSigRef = useRef<string>('');
   const liveSliceUpdateRef = useRef<(() => void) | null>(null);
+  const removeImportedMeshRef = useRef<(id: string) => void>(() => {});
+  const localTriCacheRef = useRef<
+    WeakMap<
+      THREE.BufferGeometry,
+      {
+        version: number;
+        localTris: Float32Array;
+        minX: number;
+        minY: number;
+        minZ: number;
+        maxX: number;
+        maxY: number;
+        maxZ: number;
+      }
+    >
+  >(new WeakMap());
 
   const setHoverInfoSafe = (msg: string) => {
     if (lastHoverInfoRef.current !== msg) {
@@ -258,6 +279,7 @@ export function CompartmentDesignView({
   loopAxisOverrideRef.current = loopAxisOverride;
   cameraModeRef.current = cameraMode;
   multiSelectModeRef.current = multiSelectMode;
+  lockRefMeshesRef.current = lockRefMeshes;
 
   const importedMeshesRef = useRef(importedMeshes);
   importedMeshesRef.current = importedMeshes;
@@ -288,6 +310,16 @@ export function CompartmentDesignView({
     movePivot: THREE.Object3D;
     circlePivot: THREE.Object3D;
     loadedMeshes: Map<string, LoadedMeshRecord>;
+    paperMaterials: {
+      faceDefault: THREE.MeshStandardMaterial;
+      faceSelected: THREE.MeshStandardMaterial;
+      edgeCut: THREE.LineBasicMaterial;
+      edgeCrease: THREE.LineDashedMaterial;
+      edgeUncutLoop: THREE.LineBasicMaterial;
+      edgeSelected: THREE.LineBasicMaterial;
+      circleDefault: THREE.MeshBasicMaterial;
+      circleSelected: THREE.MeshBasicMaterial;
+    };
     requestRender: () => void;
     invalidateShadows: () => void;
     disposeGroup: (g: THREE.Group) => void;
@@ -333,6 +365,42 @@ export function CompartmentDesignView({
         if (k === 'y' || (k === 'z' && e.shiftKey)) {
           e.preventDefault();
           onRedoRef.current();
+          return;
+        }
+      }
+
+      if (!inInput && (e.key === 'Delete' || e.key === 'Backspace')) {
+        const curSel = selectionRef.current;
+        if (!curSel) return;
+        e.preventDefault();
+        if (curSel.kind === 'mesh') {
+          removeImportedMeshRef.current(curSel.id);
+          return;
+        }
+        if (modeRef.current !== 'paper' || paperMeshRef.current.isConfirmed) return;
+        if (curSel.kind === 'edge') {
+          const next = deleteEdgesBatch(paperMeshRef.current, curSel.ids);
+          if (next !== paperMeshRef.current) {
+            commitPaperMeshRef.current(next);
+            setSelection(null);
+            setContextMenu(null);
+          }
+          return;
+        }
+        if (curSel.kind === 'face') {
+          if (Object.keys(paperMeshRef.current.faces).length > 1) {
+            const next = deleteFacesBatch(paperMeshRef.current, curSel.ids);
+            if (next !== paperMeshRef.current) {
+              commitPaperMeshRef.current(next);
+              setSelection(null);
+              setContextMenu(null);
+            }
+          }
+          return;
+        }
+        if (curSel.kind === 'circle') {
+          commitPaperMeshRef.current(removeCircleCutout(paperMeshRef.current, curSel.id));
+          setSelection(null);
           return;
         }
       }
@@ -389,7 +457,7 @@ export function CompartmentDesignView({
     const rendererStr = dbg ? String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL)) : '';
     const isSoftwareGl = /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(rendererStr);
 
-    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 1.5));
     renderer.setSize(width, height);
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.05;
@@ -402,6 +470,18 @@ export function CompartmentDesignView({
     renderer.domElement.style.width = '100%';
     renderer.domElement.style.height = '100%';
     container.appendChild(renderer.domElement);
+
+    const handleContextLost = (ev: Event) => {
+      ev.preventDefault();
+      setWebglLost(true);
+    };
+    const handleContextRestored = () => {
+      setWebglLost(false);
+      if (!isSoftwareGl) renderer.shadowMap.needsUpdate = true;
+      requestRender();
+    };
+    renderer.domElement.addEventListener('webglcontextlost', handleContextLost);
+    renderer.domElement.addEventListener('webglcontextrestored', handleContextRestored);
 
     const pmrem = new THREE.PMREMGenerator(renderer);
     const roomEnv = new RoomEnvironment();
@@ -520,11 +600,49 @@ export function CompartmentDesignView({
           if ((obj as THREE.Mesh).geometry) {
             (obj as THREE.Mesh).geometry.dispose();
           }
+          if (obj.userData?.sharedMat) return;
           const mat = (obj as THREE.Mesh).material;
           if (Array.isArray(mat)) mat.forEach((m) => m.dispose());
           else if (mat) mat.dispose();
         });
       }
+    };
+
+    const paperMaterials = {
+      faceDefault: new THREE.MeshStandardMaterial({
+        color: 0xfaf7ef,
+        roughness: 0.72,
+        metalness: 0.02,
+        side: THREE.DoubleSide,
+        polygonOffset: true,
+        polygonOffsetFactor: 1,
+        polygonOffsetUnits: 1,
+      }),
+      faceSelected: new THREE.MeshStandardMaterial({
+        color: 0x93c5fd,
+        roughness: 0.68,
+        metalness: 0.02,
+        side: THREE.DoubleSide,
+        polygonOffset: true,
+        polygonOffsetFactor: 1,
+        polygonOffsetUnits: 1,
+      }),
+      edgeCut: new THREE.LineBasicMaterial({ color: 0xdc2626 }),
+      edgeCrease: new THREE.LineDashedMaterial({ color: 0x2563eb, dashSize: 3, gapSize: 2 }),
+      edgeUncutLoop: new THREE.LineBasicMaterial({ color: 0xf97316 }),
+      edgeSelected: new THREE.LineBasicMaterial({ color: 0x10b981 }),
+      circleDefault: new THREE.MeshBasicMaterial({
+        color: 0xef4444,
+        transparent: true,
+        opacity: 0.45,
+        side: THREE.DoubleSide,
+      }),
+      circleSelected: new THREE.MeshBasicMaterial({
+        color: 0x4f46e5,
+        transparent: true,
+        opacity: 0.9,
+        side: THREE.DoubleSide,
+      }),
     };
 
     sceneRefs.current = {
@@ -545,6 +663,7 @@ export function CompartmentDesignView({
       movePivot,
       circlePivot,
       loadedMeshes,
+      paperMaterials,
       requestRender,
       invalidateShadows,
       disposeGroup,
@@ -573,10 +692,48 @@ export function CompartmentDesignView({
       })),
     });
 
+    let pendingPaperState: CompartmentMeshState | null = null;
+    let paperCommitRaf = 0;
+    let sliceDragTimer: ReturnType<typeof setTimeout> | null = null;
+    let lastSliceDragTick = 0;
+    let lastShadowDragTick = 0;
+
+    const flushPendingPaperCommit = () => {
+      if (paperCommitRaf) {
+        cancelAnimationFrame(paperCommitRaf);
+        paperCommitRaf = 0;
+      }
+      if (pendingPaperState) {
+        const commitState = pendingPaperState;
+        pendingPaperState = null;
+        onChangePaperMeshRef.current(commitState);
+      }
+    };
+
+    const schedulePaperCommit = (next: CompartmentMeshState) => {
+      pendingPaperState = next;
+      if (paperCommitRaf) return;
+      paperCommitRaf = requestAnimationFrame(() => {
+        paperCommitRaf = 0;
+        if (pendingPaperState) {
+          const commitState = pendingPaperState;
+          pendingPaperState = null;
+          onChangePaperMeshRef.current(commitState);
+        }
+      });
+    };
+
     transform.addEventListener('dragging-changed', (ev) => {
       orbit.enabled = !ev.value;
       const dragging = Boolean(ev.value);
+      if (dragging) {
+        didTransformDragRef.current = true;
+      }
       const sel = selectionRef.current;
+
+      if (!dragging) {
+        flushPendingPaperCommit();
+      }
 
       if (dragging && sel && (sel.kind === 'face' || sel.kind === 'edge') && toolRef.current === 'move') {
         const vids = getSelectionVertexIds(paperMeshRef.current, sel);
@@ -589,6 +746,7 @@ export function CompartmentDesignView({
         const snap = moveStartSnapshotRef.current;
         moveStartSnapshotRef.current = null;
         onPushHistoryRef.current(snap.baseSnapshot);
+        invalidateShadows();
       }
 
       if (dragging && sel?.kind === 'circle') {
@@ -608,6 +766,10 @@ export function CompartmentDesignView({
           meshId: sel.id,
         };
       } else if (!dragging && sel?.kind === 'mesh') {
+        if (sliceDragTimer) {
+          clearTimeout(sliceDragTimer);
+          sliceDragTimer = null;
+        }
         const snap = meshStartSnapshotRef.current;
         meshStartSnapshotRef.current = null;
         if (snap) onPushHistoryRef.current(snap.baseSnapshot);
@@ -630,11 +792,12 @@ export function CompartmentDesignView({
           onChangeImportedMeshesRef.current(
             importedMeshesRef.current.map((m) => (m.id === nextMeta.id ? nextMeta : m))
           );
+          liveSliceUpdateRef.current?.();
+          invalidateShadows();
         }
       }
     });
 
-    let lastSliceDragTick = 0;
     transform.addEventListener('objectChange', () => {
       const sel = selectionRef.current;
       if (
@@ -653,14 +816,16 @@ export function CompartmentDesignView({
           { x: dx, y: dy, z: dz },
           cavityRef.current.cavityH
         );
-        onChangePaperMeshRef.current(next);
+        schedulePaperCommit(next);
+        requestRender();
       } else if (sel?.kind === 'circle' && circleStartSnapshotRef.current) {
         const snap = circleStartSnapshotRef.current;
         const next = updateCircleCutout(snap.baseSnapshot.paperMesh, snap.circleId, {
           cx: Number(circlePivot.position.x.toFixed(2)),
           cz: Number(circlePivot.position.z.toFixed(2)),
         });
-        onChangePaperMeshRef.current(next);
+        schedulePaperCommit(next);
+        requestRender();
       } else if (sel?.kind === 'mesh') {
         const rec = loadedMeshes.get(sel.id);
         if (rec) {
@@ -678,20 +843,31 @@ export function CompartmentDesignView({
             ],
           };
           const now = performance.now();
-          if (now - lastSliceDragTick >= 65) {
+          if (now - lastSliceDragTick >= 110) {
             lastSliceDragTick = now;
             liveSliceUpdateRef.current?.();
+          } else if (!sliceDragTimer) {
+            sliceDragTimer = setTimeout(() => {
+              sliceDragTimer = null;
+              lastSliceDragTick = performance.now();
+              liveSliceUpdateRef.current?.();
+            }, 120);
+          }
+          if (now - lastShadowDragTick >= 140) {
+            lastShadowDragTick = now;
+            invalidateShadows();
+          } else {
+            requestRender();
           }
         }
       }
-      invalidateShadows();
     });
 
     // Pointer picking & interactive 3D tool hover/click + Auto Complementary Loop Cut
     const raycaster = new THREE.Raycaster();
     raycaster.params.Line.threshold = 4.5;
     const pointer = new THREE.Vector2();
-    let downPos = { x: 0, y: 0, button: 0, onGizmo: false };
+    let downPos = { x: 0, y: 0, button: 0 };
     let lastHoverTick = 0;
 
     const updatePointer = (ev: PointerEvent | MouseEvent) => {
@@ -709,7 +885,7 @@ export function CompartmentDesignView({
         const oc = cam as THREE.OrthographicCamera;
         spanScale = Math.max(25, Math.abs(oc.top - oc.bottom) / Math.max(0.1, oc.zoom));
       }
-      raycaster.params.Line.threshold = Math.max(2.2, Math.min(10, spanScale * 0.025));
+      raycaster.params.Line.threshold = Math.max(2.0, Math.min(8.0, spanScale * 0.02));
     };
 
     const snapCoord = (val: number) => {
@@ -732,6 +908,76 @@ export function CompartmentDesignView({
       if (len2 < 1e-8) return Math.hypot(px - ax, pz - az);
       const t = Math.max(0, Math.min(1, ((px - ax) * vx + (pz - az) * vz) / len2));
       return Math.hypot(px - (ax + t * vx), pz - (az + t * vz));
+    };
+
+    const isEdgePreferred = (
+      edgeHits: THREE.Intersection[],
+      faceHits: THREE.Intersection[]
+    ) =>
+      edgeHits.length > 0 &&
+      (faceHits.length === 0 || edgeHits[0].distance <= faceHits[0].distance + 1.15);
+
+    const computeLoopCutFromRay = (): {
+      axis: 'x' | 'z';
+      coord: number;
+      edgeId?: string;
+      hitPt: THREE.Vector3;
+    } | null => {
+      const edgeHits = raycaster.intersectObjects(
+        paperGroup.children.filter((c) => c.userData.kind === 'edge'),
+        false
+      );
+      const faceHits = raycaster.intersectObjects(
+        paperGroup.children.filter((c) => c.userData.kind === 'face'),
+        false
+      );
+
+      let hitPt: THREE.Vector3 | null = null;
+      let targetEdgeId: string | undefined;
+
+      if (isEdgePreferred(edgeHits, faceHits)) {
+        hitPt = edgeHits[0].point;
+        targetEdgeId = edgeHits[0].object.userData.id as string;
+      } else if (faceHits.length > 0) {
+        hitPt = faceHits[0].point;
+        const fid = faceHits[0].object.userData.id as string;
+        const face = paperMeshRef.current.faces[fid];
+        if (face) {
+          let bestD = Infinity;
+          for (let i = 0; i < face.vertexIds.length; i++) {
+            const aId = face.vertexIds[i];
+            const bId = face.vertexIds[(i + 1) % face.vertexIds.length];
+            const va = paperMeshRef.current.vertices[aId];
+            const vb = paperMeshRef.current.vertices[bId];
+            if (!va || !vb) continue;
+            const d = distPointToSegXZ(hitPt.x, hitPt.z, va.x, va.z, vb.x, vb.z);
+            if (d < bestD) {
+              bestD = d;
+              targetEdgeId = `e_${aId < bId ? aId : bId}_${aId < bId ? bId : aId}`;
+            }
+          }
+        }
+      }
+
+      if (!hitPt) return null;
+
+      let axis: 'x' | 'z' = 'x';
+      const edgeObj = targetEdgeId ? paperMeshRef.current.edges[targetEdgeId] : undefined;
+
+      if (loopAxisOverrideRef.current !== 'auto') {
+        axis = loopAxisOverrideRef.current;
+      } else if (edgeObj) {
+        const va = paperMeshRef.current.vertices[edgeObj.v0];
+        const vb = paperMeshRef.current.vertices[edgeObj.v1];
+        if (va && vb) {
+          const edgeDx = Math.abs(vb.x - va.x);
+          const edgeDz = Math.abs(vb.z - va.z);
+          axis = edgeDx >= edgeDz ? 'x' : 'z';
+        }
+      }
+
+      const coord = snapCoord(axis === 'x' ? hitPt.x : hitPt.z);
+      return { axis, coord, edgeId: targetEdgeId, hitPt };
     };
 
     const toggleMultiIdSelection = (
@@ -776,60 +1022,12 @@ export function CompartmentDesignView({
 
         if (currentTool === 'loop-cut') {
           lastLoopPreviewRef.current = null;
-          const edgeHits = raycaster.intersectObjects(
-            paperGroup.children.filter((c) => c.userData.kind === 'edge'),
-            false
-          );
-          const faceHits = raycaster.intersectObjects(
-            paperGroup.children.filter((c) => c.userData.kind === 'face'),
-            false
-          );
+          const target = computeLoopCutFromRay();
 
-          let hitPt: THREE.Vector3 | null = null;
-          let targetEdgeId: string | undefined;
-
-          if (edgeHits.length > 0) {
-            hitPt = edgeHits[0].point;
-            targetEdgeId = edgeHits[0].object.userData.id as string;
-          } else if (faceHits.length > 0) {
-            hitPt = faceHits[0].point;
-            const fid = faceHits[0].object.userData.id as string;
-            const face = paperMeshRef.current.faces[fid];
-            if (face) {
-              let bestD = Infinity;
-              for (let i = 0; i < face.vertexIds.length; i++) {
-                const aId = face.vertexIds[i];
-                const bId = face.vertexIds[(i + 1) % face.vertexIds.length];
-                const va = paperMeshRef.current.vertices[aId];
-                const vb = paperMeshRef.current.vertices[bId];
-                if (!va || !vb) continue;
-                const d = distPointToSegXZ(hitPt.x, hitPt.z, va.x, va.z, vb.x, vb.z);
-                if (d < bestD) {
-                  bestD = d;
-                  targetEdgeId = `e_${aId < bId ? aId : bId}_${aId < bId ? bId : aId}`;
-                }
-              }
-            }
-          }
-
-          if (hitPt) {
+          if (target) {
             const { innerL, innerW } = cavityRef.current;
-            let axis: 'x' | 'z' = 'x';
+            const { axis, coord, edgeId: targetEdgeId, hitPt } = target;
             const edgeObj = targetEdgeId ? paperMeshRef.current.edges[targetEdgeId] : undefined;
-
-            if (loopAxisOverrideRef.current !== 'auto') {
-              axis = loopAxisOverrideRef.current;
-            } else if (edgeObj) {
-              const va = paperMeshRef.current.vertices[edgeObj.v0];
-              const vb = paperMeshRef.current.vertices[edgeObj.v1];
-              if (va && vb) {
-                const edgeDx = Math.abs(vb.x - va.x);
-                const edgeDz = Math.abs(vb.z - va.z);
-                axis = edgeDx >= edgeDz ? 'x' : 'z';
-              }
-            }
-
-            const coord = snapCoord(axis === 'x' ? hitPt.x : hitPt.z);
             lastLoopPreviewRef.current = { axis, coord, edgeId: targetEdgeId };
             const sig = `loop:${axis}:${coord.toFixed(2)}:${targetEdgeId ?? ''}`;
 
@@ -932,7 +1130,7 @@ export function CompartmentDesignView({
             )
           : [];
 
-        if (edgeHits.length > 0 && (faceHits.length === 0 || edgeHits[0].distance <= faceHits[0].distance + 2.0)) {
+        if (isEdgePreferred(edgeHits, faceHits)) {
           const eid = edgeHits[0].object.userData.id as string;
           const e = paperMeshRef.current.edges[eid];
           const sig = `edge:${eid}`;
@@ -996,11 +1194,11 @@ export function CompartmentDesignView({
     };
 
     const handlePointerDown = (ev: PointerEvent) => {
+      didTransformDragRef.current = false;
       downPos = {
         x: ev.clientX,
         y: ev.clientY,
         button: ev.button,
-        onGizmo: Boolean(transform.axis),
       };
       if (ev.button === 0) {
         setContextMenu(null);
@@ -1008,8 +1206,11 @@ export function CompartmentDesignView({
     };
 
     const handlePointerUp = (ev: PointerEvent) => {
-      if (Math.hypot(ev.clientX - downPos.x, ev.clientY - downPos.y) > 8) return;
-      if (transform.dragging || downPos.onGizmo) return;
+      if (didTransformDragRef.current || transform.dragging) {
+        didTransformDragRef.current = false;
+        return;
+      }
+      if (Math.hypot(ev.clientX - downPos.x, ev.clientY - downPos.y) > 9) return;
 
       updatePointer(ev);
       updateLineThresholdForCamera();
@@ -1020,7 +1221,7 @@ export function CompartmentDesignView({
         if (modeRef.current !== 'paper' || paperMeshRef.current.isConfirmed) return;
         const rect = container.getBoundingClientRect();
         const menuX = Math.max(12, Math.min(rect.width - 215, ev.clientX - rect.left));
-        const menuY = Math.max(12, Math.min(rect.height - 220, ev.clientY - rect.top));
+        const menuY = Math.max(12, Math.min(rect.height - 240, ev.clientY - rect.top));
 
         const edgeHits = raycaster.intersectObjects(
           paperGroup.children.filter((c) => c.userData.kind === 'edge'),
@@ -1032,7 +1233,7 @@ export function CompartmentDesignView({
         );
 
         const curSel = selectionRef.current;
-        if (edgeHits.length > 0 && (faceHits.length === 0 || edgeHits[0].distance <= faceHits[0].distance + 2.0)) {
+        if (isEdgePreferred(edgeHits, faceHits)) {
           const id = edgeHits[0].object.userData.id as string;
           const ids = curSel?.kind === 'edge' && curSel.ids.includes(id) ? curSel.ids : [id];
           setSelection({ kind: 'edge', ids });
@@ -1089,14 +1290,16 @@ export function CompartmentDesignView({
         faceHitsAll[0]?.distance ?? Infinity
       );
 
-      // Check imported reference meshes (allow mesh pick in foam mode, or in select tool when mesh is in front or no paper hit)
-      const importedHits = raycaster.intersectObjects(importedGroup.children, true);
+      // Check imported reference meshes (allow mesh pick in foam mode, or in unlocked select tool when mesh is clearly closer or outside paper)
+      const importedHits =
+        modeRef.current === 'foam' || (!lockRefMeshesRef.current && toolRef.current === 'select' && !additive)
+          ? raycaster.intersectObjects(importedGroup.children, true)
+          : [];
       if (
         importedHits.length > 0 &&
         (modeRef.current === 'foam' ||
-          (toolRef.current === 'select' &&
-            !additive &&
-            importedHits[0].distance <= closestPaperDist + 0.5))
+          closestPaperDist === Infinity ||
+          importedHits[0].distance + 0.5 < closestPaperDist)
       ) {
         let obj: THREE.Object3D | null = importedHits[0].object;
         while (obj && !obj.userData.importedMeshId) {
@@ -1120,10 +1323,14 @@ export function CompartmentDesignView({
       const curTool = toolRef.current;
 
       if (curTool === 'loop-cut') {
-        if (lastLoopPreviewRef.current) {
-          const { axis, coord } = lastLoopPreviewRef.current;
+        const target = computeLoopCutFromRay() ?? lastLoopPreviewRef.current;
+        if (target) {
+          const { axis, coord } = target;
           const { state, splitCount } = applyLoopCut(paperMeshRef.current, axis, coord);
-          if (splitCount > 0) commitPaperMeshRef.current(state);
+          if (splitCount > 0) {
+            lastHoverSigRef.current = '';
+            commitPaperMeshRef.current(state);
+          }
         }
         return;
       }
@@ -1178,10 +1385,7 @@ export function CompartmentDesignView({
       }
 
       // 'select' or 'move' -> prioritize edges slightly over faces if clicked close to an edge
-      if (
-        edgeHitsAll.length > 0 &&
-        (faceHitsAll.length === 0 || edgeHitsAll[0].distance <= faceHitsAll[0].distance + 2.0)
-      ) {
+      if (isEdgePreferred(edgeHitsAll, faceHitsAll)) {
         const eid = edgeHitsAll[0].object.userData.id as string;
         setSelection(toggleMultiIdSelection(selectionRef.current, 'edge', eid, additive));
       } else if (faceHitsAll.length > 0) {
@@ -1232,7 +1436,11 @@ export function CompartmentDesignView({
     return () => {
       cancelAnimationFrame(rafId);
       if (resizeRaf) cancelAnimationFrame(resizeRaf);
+      if (paperCommitRaf) cancelAnimationFrame(paperCommitRaf);
+      if (sliceDragTimer) clearTimeout(sliceDragTimer);
       ro.disconnect();
+      renderer.domElement.removeEventListener('webglcontextlost', handleContextLost);
+      renderer.domElement.removeEventListener('webglcontextrestored', handleContextRestored);
       renderer.domElement.removeEventListener('pointermove', handlePointerMove);
       renderer.domElement.removeEventListener('pointerdown', handlePointerDown);
       renderer.domElement.removeEventListener('pointerup', handlePointerUp);
@@ -1251,6 +1459,7 @@ export function CompartmentDesignView({
       loadedMeshes.clear();
       disposeGroup(previewGroup);
       disposeGroup(slicePreviewGroup);
+      Object.values(paperMaterials).forEach((m) => m.dispose());
       envTarget.dispose();
       renderer.dispose();
       if (renderer.domElement.parentNode === container) {
@@ -1337,7 +1546,7 @@ export function CompartmentDesignView({
   }, [cavity, showCavityGhost]);
 
   /* ======================================================================== */
-  /* Sync Paper Compartment 3D Faces & Colored Cut/Crease Edges               */
+  /* Sync Paper Compartment 3D Geometry (Shared Materials, No Selection Churn)*/
   /* ======================================================================== */
   useEffect(() => {
     const refs = sceneRefs.current;
@@ -1350,8 +1559,6 @@ export function CompartmentDesignView({
     }
 
     const uncutSet = new Set(unfoldResult.uncutLoopEdgeIds);
-    const selectedFaceIds = new Set(selection?.kind === 'face' ? selection.ids : []);
-    const selectedEdgeIds = new Set(selection?.kind === 'edge' ? selection.ids : []);
 
     for (const face of Object.values(paperMesh.faces)) {
       const { basis, clipped } = getFaceCutoutsInLocal2D(paperMesh, face);
@@ -1391,20 +1598,14 @@ export function CompartmentDesignView({
       }
 
       if (shapes.length === 0) continue;
-      const geom = new THREE.ShapeGeometry(shapes, 24);
-      const isSelected = selectedFaceIds.has(face.id);
+      let geom: THREE.ShapeGeometry;
+      try {
+        geom = new THREE.ShapeGeometry(shapes, 20);
+      } catch {
+        continue;
+      }
 
-      const mat = new THREE.MeshStandardMaterial({
-        color: isSelected ? 0x93c5fd : 0xfaf7ef,
-        roughness: 0.72,
-        metalness: 0.02,
-        side: THREE.DoubleSide,
-        polygonOffset: true,
-        polygonOffsetFactor: 1,
-        polygonOffsetUnits: 1,
-      });
-
-      const mesh = new THREE.Mesh(geom, mat);
+      const mesh = new THREE.Mesh(geom, refs.paperMaterials.faceDefault);
       mesh.castShadow = true;
       mesh.receiveShadow = true;
 
@@ -1416,42 +1617,37 @@ export function CompartmentDesignView({
       );
       mesh.quaternion.setFromRotationMatrix(basisMat);
       mesh.position.set(basis.origin.x, basis.origin.y, basis.origin.z);
-      mesh.userData = { kind: 'face', id: face.id };
+      mesh.userData = { kind: 'face', id: face.id, sharedMat: true };
       refs.paperGroup.add(mesh);
     }
 
-    // Render edges cleanly with color coding (Red = CUT, Blue dashed = CREASE, Orange = uncut loop)
+    // Render edges cleanly with shared materials
     for (const edge of Object.values(paperMesh.edges)) {
       const va = paperMesh.vertices[edge.v0];
       const vb = paperMesh.vertices[edge.v1];
       if (!va || !vb) continue;
 
-      const isSelected = selectedEdgeIds.has(edge.id);
       const isUncutLoop = uncutSet.has(edge.id);
-
-      const color = isSelected
-        ? 0x10b981
-        : isUncutLoop
-          ? 0xf97316
-          : edge.isCut
-            ? 0xdc2626
-            : 0x2563eb;
-
       const lineGeom = new THREE.BufferGeometry().setFromPoints([
         new THREE.Vector3(va.x, va.y + 0.08, va.z),
         new THREE.Vector3(vb.x, vb.y + 0.08, vb.z),
       ]);
 
-      const lineMat =
-        edge.isCut || isSelected || isUncutLoop
-          ? new THREE.LineBasicMaterial({ color })
-          : new THREE.LineDashedMaterial({ color, dashSize: 3, gapSize: 2 });
+      const lineMat = isUncutLoop
+        ? refs.paperMaterials.edgeUncutLoop
+        : edge.isCut
+          ? refs.paperMaterials.edgeCut
+          : refs.paperMaterials.edgeCrease;
 
       const line = new THREE.Line(lineGeom, lineMat);
-      if (!edge.isCut && !isSelected && !isUncutLoop) {
-        line.computeLineDistances();
-      }
-      line.userData = { kind: 'edge', id: edge.id };
+      line.computeLineDistances();
+      line.userData = {
+        kind: 'edge',
+        id: edge.id,
+        isCut: edge.isCut,
+        isUncutLoop,
+        sharedMat: true,
+      };
       refs.paperGroup.add(line);
     }
 
@@ -1459,24 +1655,57 @@ export function CompartmentDesignView({
     if (!paperMesh.isConfirmed) {
       const deckYNow = getActualDeckY(paperMesh);
       for (const c of paperMesh.cutouts) {
-        const isCircleSel = selection?.kind === 'circle' && selection.id === c.id;
-        const ringGeom = new THREE.RingGeometry(Math.max(1, c.radius - 1.4), c.radius + 1.4, 40);
+        const ringGeom = new THREE.RingGeometry(Math.max(1, c.radius - 1.4), c.radius + 1.4, 36);
         ringGeom.rotateX(-Math.PI / 2);
-        const ringMat = new THREE.MeshBasicMaterial({
-          color: isCircleSel ? 0x4f46e5 : 0xef4444,
-          transparent: true,
-          opacity: isCircleSel ? 0.9 : 0.45,
-          side: THREE.DoubleSide,
-        });
-        const ringMesh = new THREE.Mesh(ringGeom, ringMat);
+        const ringMesh = new THREE.Mesh(ringGeom, refs.paperMaterials.circleDefault);
         ringMesh.position.set(c.cx, deckYNow + 0.35, c.cz);
-        ringMesh.userData = { kind: 'circle-cutout', id: c.id };
+        ringMesh.userData = { kind: 'circle-cutout', id: c.id, sharedMat: true };
         refs.paperGroup.add(ringMesh);
       }
     }
 
     refs.invalidateShadows();
-  }, [mode, paperMesh, selection, unfoldResult.uncutLoopEdgeIds]);
+  }, [mode, paperMesh, unfoldResult.uncutLoopEdgeIds]);
+
+  /* ======================================================================== */
+  /* Fast In-Place Selection Highlighting (Zero Geometry / Boolean Rebuild)   */
+  /* ======================================================================== */
+  useEffect(() => {
+    const refs = sceneRefs.current;
+    if (!refs || mode !== 'paper') return;
+
+    const selectedFaceIds = new Set(selection?.kind === 'face' ? selection.ids : []);
+    const selectedEdgeIds = new Set(selection?.kind === 'edge' ? selection.ids : []);
+    const selectedCircleId = selection?.kind === 'circle' ? selection.id : null;
+
+    for (const child of refs.paperGroup.children) {
+      const kind = child.userData.kind;
+      const id = child.userData.id as string | undefined;
+      if (!id) continue;
+      if (kind === 'face') {
+        (child as THREE.Mesh).material = selectedFaceIds.has(id)
+          ? refs.paperMaterials.faceSelected
+          : refs.paperMaterials.faceDefault;
+      } else if (kind === 'edge') {
+        if (selectedEdgeIds.has(id)) {
+          (child as THREE.Line).material = refs.paperMaterials.edgeSelected;
+        } else if (child.userData.isUncutLoop) {
+          (child as THREE.Line).material = refs.paperMaterials.edgeUncutLoop;
+        } else {
+          (child as THREE.Line).material = child.userData.isCut
+            ? refs.paperMaterials.edgeCut
+            : refs.paperMaterials.edgeCrease;
+        }
+      } else if (kind === 'circle-cutout') {
+        (child as THREE.Mesh).material =
+          selectedCircleId === id
+            ? refs.paperMaterials.circleSelected
+            : refs.paperMaterials.circleDefault;
+      }
+    }
+
+    refs.requestRender();
+  }, [mode, selection, paperMesh, unfoldResult.uncutLoopEdgeIds]);
 
   /* ======================================================================== */
   /* Sync Foam Cuboid 3D Boolean Pockets                                      */
@@ -1544,14 +1773,21 @@ export function CompartmentDesignView({
       metalness: 0.04,
     });
 
-    const wallGeom = new THREE.ExtrudeGeometry(outerShape, {
-      depth: foamH,
-      bevelEnabled: true,
-      bevelThickness: 0.4,
-      bevelSize: 0.35,
-      bevelSegments: 2,
-    });
-    wallGeom.rotateX(-Math.PI / 2);
+    let wallGeom: THREE.BufferGeometry;
+    try {
+      wallGeom = new THREE.ExtrudeGeometry(outerShape, {
+        depth: foamH,
+        bevelEnabled: pocketContours.length <= 6,
+        bevelThickness: 0.35,
+        bevelSize: 0.3,
+        bevelSegments: 1,
+        curveSegments: 8,
+      });
+      wallGeom.rotateX(-Math.PI / 2);
+    } catch {
+      wallGeom = new THREE.BoxGeometry(innerL, foamH, innerW);
+      wallGeom.translate(0, foamH / 2, 0);
+    }
 
     const wallMesh = new THREE.Mesh(wallGeom, foamMat);
     wallMesh.castShadow = true;
@@ -1566,7 +1802,7 @@ export function CompartmentDesignView({
 
     for (const p of pocketContours) {
       const floorH = foamH - p.cutDepth;
-      if (floorH <= 0.4) continue;
+      if (floorH <= 0.4 || p.contour.length < 3) continue;
       const floorShape = new THREE.Shape();
       p.contour.forEach(([px, pz], idx) => {
         if (idx === 0) floorShape.moveTo(px, -pz);
@@ -1574,14 +1810,19 @@ export function CompartmentDesignView({
       });
       floorShape.closePath();
 
-      const floorGeom = new THREE.ExtrudeGeometry(floorShape, {
-        depth: floorH,
-        bevelEnabled: false,
-      });
-      floorGeom.rotateX(-Math.PI / 2);
-      const floorMesh = new THREE.Mesh(floorGeom, wellFloorMat);
-      floorMesh.receiveShadow = true;
-      refs.foamGroup.add(floorMesh);
+      try {
+        const floorGeom = new THREE.ExtrudeGeometry(floorShape, {
+          depth: floorH,
+          bevelEnabled: false,
+          curveSegments: 8,
+        });
+        floorGeom.rotateX(-Math.PI / 2);
+        const floorMesh = new THREE.Mesh(floorGeom, wellFloorMat);
+        floorMesh.receiveShadow = true;
+        refs.foamGroup.add(floorMesh);
+      } catch {
+        // Skip malformed floor cutout cleanly
+      }
     }
 
     refs.invalidateShadows();
@@ -1670,12 +1911,136 @@ export function CompartmentDesignView({
     return isMaterialVisible(mesh.material);
   };
 
+  const getOrBuildLocalTriCache = (geom: THREE.BufferGeometry) => {
+    const pos = geom.getAttribute('position');
+    const version = pos
+      ? pos instanceof THREE.InterleavedBufferAttribute
+        ? pos.data.version
+        : pos.version
+      : 0;
+    const existing = localTriCacheRef.current.get(geom);
+    if (existing && existing.version === version) return existing;
+
+    const idx = geom.getIndex();
+    const triTotal = Math.floor((idx ? idx.count : pos.count) / 3);
+    const localTris = new Float32Array(triTotal * 9);
+    let minX = Infinity;
+    let minY = Infinity;
+    let minZ = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    let maxZ = -Infinity;
+
+    const isDirectFloat32 =
+      pos instanceof THREE.BufferAttribute &&
+      pos.array instanceof Float32Array &&
+      pos.itemSize >= 3;
+    const posArr = isDirectFloat32 ? (pos.array as Float32Array) : null;
+    const stride = pos.itemSize;
+
+    let outIdx = 0;
+    for (let t = 0; t < triTotal; t++) {
+      const b = t * 3;
+      const i0 = idx ? idx.getX(b) : b;
+      const i1 = idx ? idx.getX(b + 1) : b + 1;
+      const i2 = idx ? idx.getX(b + 2) : b + 2;
+
+      let x0: number, y0: number, z0: number;
+      let x1: number, y1: number, z1: number;
+      let x2: number, y2: number, z2: number;
+
+      if (posArr) {
+        const o0 = i0 * stride;
+        const o1 = i1 * stride;
+        const o2 = i2 * stride;
+        x0 = posArr[o0];
+        y0 = posArr[o0 + 1];
+        z0 = posArr[o0 + 2];
+        x1 = posArr[o1];
+        y1 = posArr[o1 + 1];
+        z1 = posArr[o1 + 2];
+        x2 = posArr[o2];
+        y2 = posArr[o2 + 1];
+        z2 = posArr[o2 + 2];
+      } else {
+        x0 = pos.getX(i0);
+        y0 = pos.getY(i0);
+        z0 = pos.getZ(i0);
+        x1 = pos.getX(i1);
+        y1 = pos.getY(i1);
+        z1 = pos.getZ(i1);
+        x2 = pos.getX(i2);
+        y2 = pos.getY(i2);
+        z2 = pos.getZ(i2);
+      }
+
+      if (x0 < minX) minX = x0;
+      if (y0 < minY) minY = y0;
+      if (z0 < minZ) minZ = z0;
+      if (x0 > maxX) maxX = x0;
+      if (y0 > maxY) maxY = y0;
+      if (z0 > maxZ) maxZ = z0;
+
+      if (x1 < minX) minX = x1;
+      if (y1 < minY) minY = y1;
+      if (z1 < minZ) minZ = z1;
+      if (x1 > maxX) maxX = x1;
+      if (y1 > maxY) maxY = y1;
+      if (z1 > maxZ) maxZ = z1;
+
+      if (x2 < minX) minX = x2;
+      if (y2 < minY) minY = y2;
+      if (z2 < minZ) minZ = z2;
+      if (x2 > maxX) maxX = x2;
+      if (y2 > maxY) maxY = y2;
+      if (z2 > maxZ) maxZ = z2;
+
+      localTris[outIdx++] = x0;
+      localTris[outIdx++] = y0;
+      localTris[outIdx++] = z0;
+      localTris[outIdx++] = x1;
+      localTris[outIdx++] = y1;
+      localTris[outIdx++] = z1;
+      localTris[outIdx++] = x2;
+      localTris[outIdx++] = y2;
+      localTris[outIdx++] = z2;
+    }
+
+    const entry = { version, localTris, minX, minY, minZ, maxX, maxY, maxZ };
+    localTriCacheRef.current.set(geom, entry);
+    return entry;
+  };
+
   const computeVisibleMeshBounds = (root: THREE.Object3D): THREE.Box3 => {
     root.updateWorldMatrix(true, true);
     const box = new THREE.Box3();
     const v = new THREE.Vector3();
     const instMat = new THREE.Matrix4();
     const worldMat = new THREE.Matrix4();
+
+    const expandBoxWithLocalAabb = (
+      lx0: number,
+      ly0: number,
+      lz0: number,
+      lx1: number,
+      ly1: number,
+      lz1: number,
+      mat: THREE.Matrix4
+    ) => {
+      if (!Number.isFinite(lx0)) return;
+      const e = mat.elements;
+      for (let mask = 0; mask < 8; mask++) {
+        const cx = mask & 1 ? lx1 : lx0;
+        const cy = mask & 2 ? ly1 : ly0;
+        const cz = mask & 4 ? lz1 : lz0;
+        v.set(
+          e[0] * cx + e[4] * cy + e[8] * cz + e[12],
+          e[1] * cx + e[5] * cy + e[9] * cz + e[13],
+          e[2] * cx + e[6] * cy + e[10] * cz + e[14]
+        );
+        box.expandByPoint(v);
+      }
+    };
 
     root.traverseVisible((obj) => {
       if (!isMeshObjRenderable(obj)) return;
@@ -1691,41 +2056,34 @@ export function CompartmentDesignView({
 
       if ((obj as THREE.InstancedMesh).isInstancedMesh) {
         const im = obj as THREE.InstancedMesh;
-        const localBox = new THREE.Box3();
-        if (idx) {
-          const seen = new Uint8Array(pos.count);
-          for (let i = 0; i < idx.count; i++) {
-            const vi = idx.getX(i);
-            if (seen[vi]) continue;
-            seen[vi] = 1;
-            v.fromBufferAttribute(pos, vi);
-            localBox.expandByPoint(v);
-          }
-        } else {
-          for (let i = 0; i < pos.count; i++) {
-            v.fromBufferAttribute(pos, i);
-            localBox.expandByPoint(v);
-          }
-        }
-        const pt = new THREE.Vector3();
+        const cache = getOrBuildLocalTriCache(geom);
         for (let k = 0; k < im.count; k++) {
           im.getMatrixAt(k, instMat);
           worldMat.multiplyMatrices(im.matrixWorld, instMat);
-          const corners = [
-            [localBox.min.x, localBox.min.y, localBox.min.z],
-            [localBox.max.x, localBox.min.y, localBox.min.z],
-            [localBox.min.x, localBox.max.y, localBox.min.z],
-            [localBox.max.x, localBox.max.y, localBox.min.z],
-            [localBox.min.x, localBox.min.y, localBox.max.z],
-            [localBox.max.x, localBox.min.y, localBox.max.z],
-            [localBox.min.x, localBox.max.y, localBox.max.z],
-            [localBox.max.x, localBox.max.y, localBox.max.z],
-          ];
-          for (const [cx, cy, cz] of corners) {
-            pt.set(cx, cy, cz).applyMatrix4(worldMat);
-            box.expandByPoint(pt);
-          }
+          expandBoxWithLocalAabb(
+            cache.minX,
+            cache.minY,
+            cache.minZ,
+            cache.maxX,
+            cache.maxY,
+            cache.maxZ,
+            worldMat
+          );
         }
+        return;
+      }
+
+      if (!hasDeform) {
+        const cache = getOrBuildLocalTriCache(geom);
+        expandBoxWithLocalAabb(
+          cache.minX,
+          cache.minY,
+          cache.minZ,
+          cache.maxX,
+          cache.maxY,
+          cache.maxZ,
+          obj.matrixWorld
+        );
         return;
       }
 
@@ -1736,7 +2094,7 @@ export function CompartmentDesignView({
           const vi = idx.getX(i);
           if (seen[vi]) continue;
           seen[vi] = 1;
-          if (hasDeform && typeof obj.getVertexPosition === 'function') {
+          if (typeof obj.getVertexPosition === 'function') {
             obj.getVertexPosition(vi, v);
           } else {
             v.fromBufferAttribute(pos, vi);
@@ -1747,7 +2105,7 @@ export function CompartmentDesignView({
       } else {
         const step = pos.count > 400000 ? Math.ceil(pos.count / 400000) : 1;
         for (let i = 0; i < pos.count; i += step) {
-          if (hasDeform && typeof obj.getVertexPosition === 'function') {
+          if (typeof obj.getVertexPosition === 'function') {
             obj.getVertexPosition(i, v);
           } else {
             v.fromBufferAttribute(pos, i);
@@ -1759,6 +2117,30 @@ export function CompartmentDesignView({
     });
 
     return box;
+  };
+
+  const downscaleOversizedTexture = (tex: THREE.Texture | null | undefined, maxPx = 1024) => {
+    if (!tex || !tex.image) return;
+    const img = tex.image as { width?: number; height?: number };
+    const w = img.width ?? 0;
+    const h = img.height ?? 0;
+    if (w <= maxPx && h <= maxPx) return;
+    if (w <= 0 || h <= 0) return;
+    try {
+      const scale = maxPx / Math.max(w, h);
+      const nw = Math.max(1, Math.round(w * scale));
+      const nh = Math.max(1, Math.round(h * scale));
+      const canvas = document.createElement('canvas');
+      canvas.width = nw;
+      canvas.height = nh;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+      ctx.drawImage(tex.image as CanvasImageSource, 0, 0, nw, nh);
+      tex.image = canvas;
+      tex.needsUpdate = true;
+    } catch {
+      // Ignore cross-origin or non-drawable images
+    }
   };
 
   const handleFileImport = async (ev: React.ChangeEvent<HTMLInputElement>) => {
@@ -1839,18 +2221,35 @@ export function CompartmentDesignView({
       const startY = Number(rawStartY.toFixed(2));
       holder.position.set(0, startY, 0);
 
+      let totalTriCount = 0;
       holder.traverseVisible((obj) => {
         if ((obj as THREE.Mesh).isMesh) {
           const m = obj as THREE.Mesh;
           const posAttr = m.geometry?.getAttribute('position');
           const triCount = (m.geometry?.getIndex()?.count ?? posAttr?.count ?? 0) / 3;
+          totalTriCount += triCount;
           m.castShadow = triCount <= 25000;
           m.receiveShadow = true;
           if (!m.material) {
             m.material = new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.5 });
+          } else {
+            const mats = Array.isArray(m.material) ? m.material : [m.material];
+            for (const matItem of mats) {
+              const std = matItem as THREE.MeshStandardMaterial;
+              downscaleOversizedTexture(std.map);
+              downscaleOversizedTexture(std.normalMap);
+              downscaleOversizedTexture(std.roughnessMap);
+              downscaleOversizedTexture(std.metalnessMap);
+              downscaleOversizedTexture(std.aoMap);
+              downscaleOversizedTexture(std.emissiveMap);
+            }
           }
         }
       });
+
+      if (totalTriCount > 150000 && !refs.isSoftwareGl) {
+        refs.renderer.setPixelRatio(1);
+      }
 
       const meta: ImportedMeshMeta = {
         id,
@@ -1915,6 +2314,7 @@ export function CompartmentDesignView({
     commitImportedMeshes(importedMeshes.filter((m) => m.id !== id));
     if (selection?.kind === 'mesh' && selection.id === id) setSelection(null);
   };
+  removeImportedMeshRef.current = removeImportedMesh;
 
   const seatMeshThroughPlane = (meshId: string, targetY: number) => {
     const refs = sceneRefs.current;
@@ -1947,7 +2347,7 @@ export function CompartmentDesignView({
     });
   };
 
-  const collectWorldMeshParts = (group: THREE.Group): Float32Array[] => {
+  const collectWorldMeshParts = (group: THREE.Group, planeYFilter?: number): Float32Array[] => {
     group.updateWorldMatrix(true, true);
     const parts: Float32Array[] = [];
     const va = new THREE.Vector3();
@@ -1956,18 +2356,98 @@ export function CompartmentDesignView({
     const instMat = new THREE.Matrix4();
     const worldMat = new THREE.Matrix4();
 
+    const worldYIntersectsFilter = (
+      lx0: number,
+      ly0: number,
+      lz0: number,
+      lx1: number,
+      ly1: number,
+      lz1: number,
+      e: number[],
+      targetY: number
+    ): boolean => {
+      if (!Number.isFinite(lx0)) return false;
+      const e1 = e[1];
+      const e5 = e[5];
+      const e9 = e[9];
+      const e13 = e[13];
+      let wMinY = Infinity;
+      let wMaxY = -Infinity;
+      for (let mask = 0; mask < 8; mask++) {
+        const cx = mask & 1 ? lx1 : lx0;
+        const cy = mask & 2 ? ly1 : ly0;
+        const cz = mask & 4 ? lz1 : lz0;
+        const wy = e1 * cx + e5 * cy + e9 * cz + e13;
+        if (wy < wMinY) wMinY = wy;
+        if (wy > wMaxY) wMaxY = wy;
+      }
+      return wMaxY >= targetY - 0.1 && wMinY <= targetY + 0.1;
+    };
+
     const extractFromMesh = (mesh: THREE.Mesh, mat: THREE.Matrix4) => {
       const geom = mesh.geometry;
       const pos = geom.getAttribute('position');
       if (!pos) return;
       const idx = geom.getIndex();
-      const coords: number[] = [];
       const hasDeform =
         Boolean(mesh.morphTargetInfluences && mesh.morphTargetInfluences.length > 0) ||
         Boolean((mesh as THREE.SkinnedMesh).isSkinnedMesh);
 
-      const pushTri = (i0: number, i1: number, i2: number) => {
-        if (hasDeform && typeof mesh.getVertexPosition === 'function') {
+      if (!hasDeform) {
+        const cache = getOrBuildLocalTriCache(geom);
+        const src = cache.localTris;
+        if (src.length < 9) return;
+        const e = mat.elements;
+        if (
+          planeYFilter !== undefined &&
+          !worldYIntersectsFilter(
+            cache.minX,
+            cache.minY,
+            cache.minZ,
+            cache.maxX,
+            cache.maxY,
+            cache.maxZ,
+            e,
+            planeYFilter
+          )
+        ) {
+          return;
+        }
+        const e0 = e[0],
+          e1 = e[1],
+          e2 = e[2],
+          e4 = e[4],
+          e5 = e[5],
+          e6 = e[6],
+          e8 = e[8],
+          e9 = e[9],
+          e10 = e[10],
+          e12 = e[12],
+          e13 = e[13],
+          e14 = e[14];
+        const out = new Float32Array(src.length);
+        for (let i = 0; i < src.length; i += 3) {
+          const lx = src[i];
+          const ly = src[i + 1];
+          const lz = src[i + 2];
+          out[i] = e0 * lx + e4 * ly + e8 * lz + e12;
+          out[i + 1] = e1 * lx + e5 * ly + e9 * lz + e13;
+          out[i + 2] = e2 * lx + e6 * ly + e10 * lz + e14;
+        }
+        parts.push(out);
+        return;
+      }
+
+      const triCount = Math.floor((idx ? idx.count : pos.count) / 3);
+      if (triCount <= 0) return;
+      const out = new Float32Array(triCount * 9);
+      let outPtr = 0;
+      for (let t = 0; t < triCount; t++) {
+        const b = t * 3;
+        const i0 = idx ? idx.getX(b) : b;
+        const i1 = idx ? idx.getX(b + 1) : b + 1;
+        const i2 = idx ? idx.getX(b + 2) : b + 2;
+        if (typeof mesh.getVertexPosition === 'function') {
           mesh.getVertexPosition(i0, va);
           mesh.getVertexPosition(i1, vb);
           mesh.getVertexPosition(i2, vc);
@@ -1979,22 +2459,17 @@ export function CompartmentDesignView({
         va.applyMatrix4(mat);
         vb.applyMatrix4(mat);
         vc.applyMatrix4(mat);
-        coords.push(va.x, va.y, va.z, vb.x, vb.y, vb.z, vc.x, vc.y, vc.z);
-      };
-
-      if (idx) {
-        for (let i = 0; i < idx.count; i += 3) {
-          pushTri(idx.getX(i), idx.getX(i + 1), idx.getX(i + 2));
-        }
-      } else {
-        for (let i = 0; i < pos.count; i += 3) {
-          pushTri(i, i + 1, i + 2);
-        }
+        out[outPtr++] = va.x;
+        out[outPtr++] = va.y;
+        out[outPtr++] = va.z;
+        out[outPtr++] = vb.x;
+        out[outPtr++] = vb.y;
+        out[outPtr++] = vb.z;
+        out[outPtr++] = vc.x;
+        out[outPtr++] = vc.y;
+        out[outPtr++] = vc.z;
       }
-
-      if (coords.length >= 9) {
-        parts.push(new Float32Array(coords));
-      }
+      parts.push(out);
     };
 
     group.traverseVisible((obj) => {
@@ -2090,7 +2565,7 @@ export function CompartmentDesignView({
     guideLine.computeLineDistances();
     refs.slicePreviewGroup.add(guideLine);
 
-    const parts = collectWorldMeshParts(rec.group);
+    const parts = collectWorldMeshParts(rec.group, activeSlicePlaneY);
     if (parts.length > 0) {
       const res = extractExactPlaneIntersectionContours(
         parts,
@@ -2137,9 +2612,21 @@ export function CompartmentDesignView({
     const rec = refs.loadedMeshes.get(meshId);
     if (!rec) return;
 
-    const parts = collectWorldMeshParts(rec.group);
+    const parts = collectWorldMeshParts(
+      rec.group,
+      meshBoolMode === 'slice' ? activeSlicePlaneY : undefined
+    );
     if (parts.length === 0) {
-      setImportError('Imported mesh contains no visible triangle geometry.');
+      if (meshBoolMode === 'slice') {
+        const box = computeVisibleMeshBounds(rec.group);
+        setImportError(
+          !box.isEmpty()
+            ? `Visible mesh Y range [${box.min.y.toFixed(1)}..${box.max.y.toFixed(1)} mm] does not cross Plane Y = ${activeSlicePlaneY.toFixed(1)} mm. Click "Seat Through" or adjust Base Deck Elevation.`
+            : 'Imported mesh contains no visible triangle geometry.'
+        );
+      } else {
+        setImportError('Imported mesh contains no visible triangle geometry.');
+      }
       return;
     }
 
@@ -2479,6 +2966,28 @@ export function CompartmentDesignView({
             <span>Box Volume</span>
           </label>
 
+          {importedMeshes.length > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                setLockRefMeshes((prev) => {
+                  const next = !prev;
+                  if (next && selection?.kind === 'mesh') setSelection(null);
+                  return next;
+                });
+              }}
+              title="Ignore reference mesh clicks so paper edges & faces underneath select cleanly"
+              className={`inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded border cursor-pointer ${
+                lockRefMeshes
+                  ? 'bg-indigo-600 border-indigo-700 text-white'
+                  : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
+              }`}
+            >
+              {lockRefMeshes ? <Lock className="w-3 h-3" /> : <Unlock className="w-3 h-3" />}
+              <span>{lockRefMeshes ? 'Ref Locked' : 'Lock Ref'}</span>
+            </button>
+          )}
+
           <input
             ref={fileInputRef}
             type="file"
@@ -2697,6 +3206,19 @@ export function CompartmentDesignView({
         <div className="relative flex-1 min-h-[380px] bg-slate-100 overflow-hidden">
           <div ref={mountRef} className="absolute inset-0 overflow-hidden" />
 
+          {webglLost && (
+            <div className="absolute inset-0 z-20 flex items-center justify-center bg-slate-900/80 p-4">
+              <div className="bg-white border border-slate-300 rounded-md shadow-lg px-4 py-3 max-w-sm text-center space-y-2">
+                <p className="text-xs font-semibold text-slate-900">
+                  3D Graphics Context Paused
+                </p>
+                <p className="text-[11px] text-slate-600">
+                  Your browser reclaimed the WebGL context. Wait a moment for automatic recovery or reload if needed.
+                </p>
+              </div>
+            </div>
+          )}
+
           {/* Static CAD HUD Overlay (No backdrop-blur over WebGL) */}
           <div className="pointer-events-none absolute top-3 left-3 flex flex-col gap-1.5">
             <div className="bg-white/95 border border-slate-200 rounded px-2.5 py-1.5 text-[11px] text-slate-700 shadow-xs">
@@ -2850,6 +3372,31 @@ export function CompartmentDesignView({
                         : contextMenu.ids.length > 1
                           ? 'Toggle Cut Here (Batch)'
                           : 'Cut Here'}
+                    </span>
+                  </button>
+                )}
+
+              {contextMenu.kind === 'edge' &&
+                (contextMenu.ids.some((eid) => (paperMesh.edges[eid]?.faceIds.length ?? 0) > 1) ||
+                  Object.keys(paperMesh.faces).length > 1) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      commitPaperMesh(deleteEdgesBatch(paperMesh, contextMenu.ids));
+                      setSelection(null);
+                      setContextMenu(null);
+                    }}
+                    className="w-full px-3 py-1.5 text-left hover:bg-red-50 text-red-700 flex items-center gap-2 cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>
+                      {contextMenu.ids.some((eid) => (paperMesh.edges[eid]?.faceIds.length ?? 0) > 1)
+                        ? contextMenu.ids.length > 1
+                          ? `Dissolve ${contextMenu.ids.length} Edges`
+                          : 'Dissolve Edge'
+                        : contextMenu.ids.length > 1
+                          ? `Delete ${contextMenu.ids.length} Edges`
+                          : 'Delete Edge'}
                     </span>
                   </button>
                 )}
@@ -3246,23 +3793,54 @@ export function CompartmentDesignView({
                           ? `Selected Edges (${selectedEdges.length})`
                           : `Edge ${selectedEdges[0].id}`}
                       </span>
-                      <span
-                        className={`font-mono text-[10px] px-1.5 py-0.5 rounded font-semibold ${
-                          selectedEdges.every((e) => e.isCut)
-                            ? 'bg-red-100 text-red-700'
-                            : selectedEdges.every((e) => !e.isCut)
-                              ? 'bg-blue-100 text-blue-700'
-                              : 'bg-amber-100 text-amber-800'
-                        }`}
-                      >
-                        {selectedEdges.every((e) => e.faceIds.length <= 1)
-                          ? 'OUTER CUT'
-                          : selectedEdges.every((e) => e.isCut)
-                            ? 'CUT HERE'
-                            : selectedEdges.every((e) => !e.isCut)
-                              ? 'FOLD CREASE'
-                              : 'MIXED'}
-                      </span>
+                      <div className="flex items-center gap-2">
+                        {(selectedEdges.some((e) => e.faceIds.length > 1) ||
+                          Object.keys(paperMesh.faces).length > 1) && (
+                          <button
+                            type="button"
+                            disabled={isConfirmed}
+                            onClick={() => {
+                              commitPaperMesh(
+                                deleteEdgesBatch(
+                                  paperMesh,
+                                  selectedEdges.map((e) => e.id)
+                                )
+                              );
+                              setSelection(null);
+                            }}
+                            title="Dissolve interior edge (merge faces) or delete outer flange face"
+                            className="text-[11px] text-red-600 hover:text-red-800 disabled:opacity-45 inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                            <span>
+                              {selectedEdges.some((e) => e.faceIds.length > 1)
+                                ? selectedEdges.length > 1
+                                  ? `Dissolve (${selectedEdges.length})`
+                                  : 'Dissolve'
+                                : selectedEdges.length > 1
+                                  ? `Delete (${selectedEdges.length})`
+                                  : 'Delete Edge'}
+                            </span>
+                          </button>
+                        )}
+                        <span
+                          className={`font-mono text-[10px] px-1.5 py-0.5 rounded font-semibold ${
+                            selectedEdges.every((e) => e.isCut)
+                              ? 'bg-red-100 text-red-700'
+                              : selectedEdges.every((e) => !e.isCut)
+                                ? 'bg-blue-100 text-blue-700'
+                                : 'bg-amber-100 text-amber-800'
+                          }`}
+                        >
+                          {selectedEdges.every((e) => e.faceIds.length <= 1)
+                            ? 'OUTER CUT'
+                            : selectedEdges.every((e) => e.isCut)
+                              ? 'CUT HERE'
+                              : selectedEdges.every((e) => !e.isCut)
+                                ? 'FOLD CREASE'
+                                : 'MIXED'}
+                        </span>
+                      </div>
                     </div>
 
                     {selectedEdges.some((e) => e.faceIds.length > 1) && (

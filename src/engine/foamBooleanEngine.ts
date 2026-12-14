@@ -228,29 +228,38 @@ export function extractExactPlaneIntersectionContours(
     const coplanarTris: Tri2D[] = [];
 
     const triCount = Math.floor(worldTriPositions.length / 9);
+    const epsPlane = 1e-4;
     for (let t = 0; t < triCount; t++) {
       const base = t * 9;
-      const ax = worldTriPositions[base];
       const ay = worldTriPositions[base + 1];
+      const by = worldTriPositions[base + 4];
+      const cy = worldTriPositions[base + 7];
+
+      const triMinY = ay < by ? (ay < cy ? ay : cy) : (by < cy ? by : cy);
+      const triMaxY = ay > by ? (ay > cy ? ay : cy) : (by > cy ? by : cy);
+      if (triMinY < meshMinY) meshMinY = triMinY;
+      if (triMaxY > meshMaxY) meshMaxY = triMaxY;
+
+      // Fast early rejection for the ~95-99% of triangles not crossing planeY
+      if (triMinY > planeY + epsPlane || triMaxY < planeY - epsPlane) {
+        continue;
+      }
+
+      const ax = worldTriPositions[base];
       const az = worldTriPositions[base + 2];
       const bx = worldTriPositions[base + 3];
-      const by = worldTriPositions[base + 4];
       const bz = worldTriPositions[base + 5];
       const cx = worldTriPositions[base + 6];
-      const cy = worldTriPositions[base + 7];
       const cz = worldTriPositions[base + 8];
-
-      meshMinY = Math.min(meshMinY, ay, by, cy);
-      meshMaxY = Math.max(meshMaxY, ay, by, cy);
 
       const rawDa = ay - planeY;
       const rawDb = by - planeY;
       const rawDc = cy - planeY;
 
       if (
-        Math.abs(rawDa) <= 1e-4 &&
-        Math.abs(rawDb) <= 1e-4 &&
-        Math.abs(rawDc) <= 1e-4
+        Math.abs(rawDa) <= epsPlane &&
+        Math.abs(rawDb) <= epsPlane &&
+        Math.abs(rawDc) <= epsPlane
       ) {
         coplanarTris.push({ ax, az, bx, bz, cx, cz });
         expandSliceBox(ax, az);
@@ -264,27 +273,47 @@ export function extractExactPlaneIntersectionContours(
       const db = Math.abs(rawDb) < 1e-6 ? 1e-6 : rawDb;
       const dc = Math.abs(rawDc) < 1e-6 ? 1e-6 : rawDc;
 
-      const pts: Array<[number, number]> = [];
-      const testEdge = (
-        px: number,
-        pz: number,
-        dp: number,
-        qx: number,
-        qz: number,
-        dq: number
-      ) => {
-        if ((dp > 0 && dq < 0) || (dp < 0 && dq > 0)) {
-          const u = dp / (dp - dq);
-          pts.push([px + (qx - px) * u, pz + (qz - pz) * u]);
+      let ptCount = 0;
+      let p0x = 0;
+      let p0z = 0;
+      let p1x = 0;
+      let p1z = 0;
+
+      if ((da > 0 && db < 0) || (da < 0 && db > 0)) {
+        const u = da / (da - db);
+        p0x = ax + (bx - ax) * u;
+        p0z = az + (bz - az) * u;
+        ptCount = 1;
+      }
+      if ((db > 0 && dc < 0) || (db < 0 && dc > 0)) {
+        const u = db / (db - dc);
+        const ix = bx + (cx - bx) * u;
+        const iz = bz + (cz - bz) * u;
+        if (ptCount === 0) {
+          p0x = ix;
+          p0z = iz;
+        } else {
+          p1x = ix;
+          p1z = iz;
         }
-      };
+        ptCount += 1;
+      }
+      if (ptCount < 2 && ((dc > 0 && da < 0) || (dc < 0 && da > 0))) {
+        const u = dc / (dc - da);
+        const ix = cx + (ax - cx) * u;
+        const iz = cz + (az - cz) * u;
+        if (ptCount === 0) {
+          p0x = ix;
+          p0z = iz;
+        } else {
+          p1x = ix;
+          p1z = iz;
+        }
+        ptCount += 1;
+      }
 
-      testEdge(ax, az, da, bx, bz, db);
-      testEdge(bx, bz, db, cx, cz, dc);
-      testEdge(cx, cz, dc, ax, az, da);
-
-      if (pts.length === 2) {
-        const segLen = Math.hypot(pts[1][0] - pts[0][0], pts[1][1] - pts[0][1]);
+      if (ptCount === 2) {
+        const segLen = Math.hypot(p1x - p0x, p1z - p0z);
         if (segLen > 1e-5) {
           const abx = bx - ax;
           const aby = by - ay;
@@ -295,15 +324,15 @@ export function extractExactPlaneIntersectionContours(
           const nx = aby * acz - abz * acy;
           const nz = abx * acy - aby * acx;
           rawSegs.push({
-            ax: pts[0][0],
-            az: pts[0][1],
-            bx: pts[1][0],
-            bz: pts[1][1],
+            ax: p0x,
+            az: p0z,
+            bx: p1x,
+            bz: p1z,
             nx,
             nz,
           });
-          expandSliceBox(pts[0][0], pts[0][1]);
-          expandSliceBox(pts[1][0], pts[1][1]);
+          expandSliceBox(p0x, p0z);
+          expandSliceBox(p1x, p1z);
         }
       }
     }

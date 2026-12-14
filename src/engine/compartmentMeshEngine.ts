@@ -823,6 +823,241 @@ export function deleteFacesBatch(prev: CompartmentMeshState, faceIds: string[]):
   return nextState;
 }
 
+function collapseHairpinLoops(vids: string[]): string[] {
+  let arr = vids.filter((id, i) => vids.length === 0 || id !== vids[(i + 1) % vids.length]);
+  let changed = true;
+  while (changed && arr.length >= 3) {
+    changed = false;
+    for (let i = 0; i < arr.length; i++) {
+      const prevIdx = (i - 1 + arr.length) % arr.length;
+      const nextIdx = (i + 1) % arr.length;
+      if (prevIdx !== nextIdx && arr[prevIdx] === arr[nextIdx]) {
+        // Hairpin [..., A, B, A, ...] -> remove B and duplicate A
+        const toRemove = new Set([i, nextIdx]);
+        arr = arr.filter((_, idx) => !toRemove.has(idx));
+        changed = true;
+        break;
+      }
+    }
+  }
+  return arr;
+}
+
+function mergeAdjacentFacesAlongEdge(
+  fA: CompartmentFace,
+  fB: CompartmentFace,
+  uId: string,
+  vId: string
+): CompartmentFace | null {
+  const aVids = [...fA.vertexIds];
+  let bVids = [...fB.vertexIds];
+  if (aVids.length < 3 || bVids.length < 3) return null;
+
+  // Find directed orientation of (uId, vId) in fA
+  const idxAU = aVids.indexOf(uId);
+  const idxAV = aVids.indexOf(vId);
+  if (idxAU === -1 || idxAV === -1) return null;
+
+  let aStart = uId;
+  let aEnd = vId;
+  if (idxAV === (idxAU + 1) % aVids.length) {
+    aStart = uId;
+    aEnd = vId;
+  } else if (idxAU === (idxAV + 1) % aVids.length) {
+    aStart = vId;
+    aEnd = uId;
+  } else {
+    return null;
+  }
+
+  // fB must traverse the shared edge in the opposite direction: aEnd -> aStart
+  const idxBStart = bVids.indexOf(aEnd);
+  const idxBEnd = bVids.indexOf(aStart);
+  if (idxBStart === -1 || idxBEnd === -1) return null;
+  if (idxBEnd !== (idxBStart + 1) % bVids.length) {
+    bVids = [...bVids].reverse();
+  }
+
+  // Re-rotate aVids so aStart is at index 0 and aEnd is at index 1
+  const rotA = aVids.indexOf(aStart);
+  const normA = [...aVids.slice(rotA), ...aVids.slice(0, rotA)];
+
+  // Re-rotate bVids so aEnd is at index 0 and aStart is at index 1
+  const rotB = bVids.indexOf(aEnd);
+  const normB = [...bVids.slice(rotB), ...bVids.slice(0, rotB)];
+
+  // Stitch: aStart -> (normB from index 2..end) -> aEnd -> (normA from index 2..end)
+  const rawMerged = [
+    normA[0],
+    ...normB.slice(2),
+    normA[1],
+    ...normA.slice(2),
+  ];
+
+  const cleaned = collapseHairpinLoops(rawMerged);
+  if (cleaned.length < 3) return null;
+
+  return {
+    id: fA.id,
+    vertexIds: cleaned,
+    isRootDeck: Boolean(fA.isRootDeck || fB.isRootDeck),
+    label: fA.isRootDeck ? fA.label : fB.isRootDeck ? fB.label : fA.label,
+  };
+}
+
+/**
+ * Deletes/dissolves one or more selected edges:
+ * - Interior shared edges (2 faces): dissolves the seam and merges both adjacent faces into one,
+ *   collapsing hairpins and collinear degree-2 split vertices left behind.
+ * - Boundary edges (1 face): deletes the attached face when more than 1 face remains.
+ */
+export function deleteEdgesBatch(
+  prev: CompartmentMeshState,
+  edgeIds: string[]
+): CompartmentMeshState {
+  const uniqueEdgePairs: Array<{ v0: string; v1: string }> = [];
+  const seenKeys = new Set<string>();
+  for (const eid of edgeIds) {
+    const e = prev.edges[eid];
+    if (!e) continue;
+    const key = edgeVertexKey(e.v0, e.v1);
+    if (!seenKeys.has(key)) {
+      seenKeys.add(key);
+      uniqueEdgePairs.push({ v0: e.v0, v1: e.v1 });
+    }
+  }
+  if (uniqueEdgePairs.length === 0) return prev;
+
+  let state = cloneCompartmentState(prev);
+  const overrideCutMap = new Map<string, boolean>();
+  for (const e of Object.values(state.edges)) {
+    overrideCutMap.set(edgeVertexKey(e.v0, e.v1), e.isCut);
+  }
+
+  let changed = false;
+
+  for (const pair of uniqueEdgePairs) {
+    const curEdge = Object.values(state.edges).find(
+      (e) => edgeVertexKey(e.v0, e.v1) === edgeVertexKey(pair.v0, pair.v1)
+    );
+    if (!curEdge) continue;
+
+    if (curEdge.faceIds.length === 2) {
+      const fA = state.faces[curEdge.faceIds[0]];
+      const fB = state.faces[curEdge.faceIds[1]];
+      if (!fA || !fB || fA.id === fB.id) continue;
+
+      const merged = mergeAdjacentFacesAlongEdge(fA, fB, curEdge.v0, curEdge.v1);
+      if (!merged) continue;
+
+      delete state.faces[fB.id];
+      state.faces[fA.id] = merged;
+      changed = true;
+      state = rebuildCompartmentEdges(state, overrideCutMap);
+    } else if (curEdge.faceIds.length === 1) {
+      if (Object.keys(state.faces).length <= 1) continue;
+      delete state.faces[curEdge.faceIds[0]];
+      changed = true;
+      state = rebuildCompartmentEdges(state, overrideCutMap);
+    }
+  }
+
+  if (!changed) return prev;
+
+  // Collapse collinear vertices left by dissolved loop cuts (handles both outer-edge vertices and shared straight seams)
+  let collapsedAny = true;
+  while (collapsedAny) {
+    collapsedAny = false;
+    for (const vid of Object.keys(state.vertices)) {
+      const vb = state.vertices[vid];
+      if (!vb) continue;
+      const incident: Array<{ face: CompartmentFace; idx: number; vaId: string; vcId: string }> = [];
+      let canCollapse = true;
+      let sharedEndpointPair: string | null = null;
+
+      for (const face of Object.values(state.faces)) {
+        const vids = face.vertexIds;
+        const firstIdx = vids.indexOf(vid);
+        if (firstIdx === -1) continue;
+        if (vids.length <= 3 || vids.indexOf(vid, firstIdx + 1) !== -1) {
+          canCollapse = false;
+          break;
+        }
+        const vaId = vids[(firstIdx - 1 + vids.length) % vids.length];
+        const vcId = vids[(firstIdx + 1) % vids.length];
+        const va = state.vertices[vaId];
+        const vc = state.vertices[vcId];
+        if (!va || !vc || vaId === vcId) {
+          canCollapse = false;
+          break;
+        }
+
+        const abx = vb.x - va.x;
+        const aby = vb.y - va.y;
+        const abz = vb.z - va.z;
+        const bcx = vc.x - vb.x;
+        const bcy = vc.y - vb.y;
+        const bcz = vc.z - vb.z;
+        const lenAB = Math.hypot(abx, aby, abz);
+        const lenBC = Math.hypot(bcx, bcy, bcz);
+        const isDegenerate = lenAB < 1e-4 || lenBC < 1e-4;
+        let isCollinear = isDegenerate;
+        if (!isDegenerate) {
+          const cx = aby * bcz - abz * bcy;
+          const cy = abz * bcx - abx * bcz;
+          const cz = abx * bcy - aby * bcx;
+          const crossSin = Math.hypot(cx, cy, cz) / (lenAB * lenBC);
+          const dot = abx * bcx + aby * bcy + abz * bcz;
+          isCollinear = crossSin < 1e-3 && dot > 0;
+        }
+        if (!isCollinear) {
+          canCollapse = false;
+          break;
+        }
+
+        const pairKey = edgeVertexKey(vaId, vcId);
+        if (sharedEndpointPair === null) {
+          sharedEndpointPair = pairKey;
+        } else if (sharedEndpointPair !== pairKey) {
+          canCollapse = false;
+          break;
+        }
+        incident.push({ face, idx: firstIdx, vaId, vcId });
+      }
+
+      if (!canCollapse || incident.length === 0) continue;
+
+      for (const item of incident) {
+        const keyAB = edgeVertexKey(item.vaId, vid);
+        const keyBC = edgeVertexKey(vid, item.vcId);
+        const keyAC = edgeVertexKey(item.vaId, item.vcId);
+        if (!overrideCutMap.has(keyAC)) {
+          overrideCutMap.set(
+            keyAC,
+            Boolean(overrideCutMap.get(keyAB) || overrideCutMap.get(keyBC))
+          );
+        }
+        item.face.vertexIds.splice(item.idx, 1);
+      }
+      collapsedAny = true;
+      break;
+    }
+  }
+
+  // Prune orphaned vertices
+  const used = new Set<string>();
+  for (const f of Object.values(state.faces)) {
+    for (const vid of f.vertexIds) used.add(vid);
+  }
+  for (const vid of Object.keys(state.vertices)) {
+    if (!used.has(vid)) delete state.vertices[vid];
+  }
+
+  const nextState = rebuildCompartmentEdges(state, overrideCutMap);
+  nextState.deckHeight = getActualDeckY(nextState);
+  return nextState;
+}
+
 export function addCircleCutout(
   prev: CompartmentMeshState,
   cx: number,
@@ -1701,20 +1936,24 @@ export function unfoldCompartmentToDieline(
       // Align X -> +x2d, Z -> +y2d so unfolded dieline matches top view orientation
       for (const vid of root.vertexIds) {
         const v = state.vertices[vid];
+        if (!v) continue;
         const pt = { x: v.x + islandOffsetX, y: v.z };
         rootMap.set(vid, pt);
         rootPoly.push(pt);
       }
     } else {
       for (let i = 0; i < root.vertexIds.length; i++) {
+        const v2 = rootBasis.verts2D[i];
+        if (!v2) continue;
         const pt = {
-          x: rootBasis.verts2D[i].x + islandOffsetX,
-          y: rootBasis.verts2D[i].y,
+          x: v2.x + islandOffsetX,
+          y: v2.y,
         };
         rootMap.set(root.vertexIds[i], pt);
         rootPoly.push(pt);
       }
     }
+    if (rootPoly.length < 3) continue;
 
     placedFaces.set(root.id, rootMap);
     placedPolygons.set(root.id, rootPoly);
@@ -1723,7 +1962,8 @@ export function unfoldCompartmentToDieline(
     while (queue.length > 0) {
       const currId = queue.shift()!;
       const currFace = state.faces[currId];
-      const currMap = placedFaces.get(currId)!;
+      const currMap = placedFaces.get(currId);
+      if (!currFace || !currMap) continue;
       const neighbors = foldNeighbors.get(currId) ?? [];
 
       for (const { neighborId, edge } of neighbors) {
@@ -1735,7 +1975,7 @@ export function unfoldCompartmentToDieline(
         }
 
         const nextFace = state.faces[neighborId];
-        if (!nextFace) continue;
+        if (!nextFace || nextFace.vertexIds.length < 3) continue;
 
         const p2d = currMap.get(edge.v0);
         const q2d = currMap.get(edge.v1);
@@ -1743,6 +1983,7 @@ export function unfoldCompartmentToDieline(
 
         const vp = state.vertices[edge.v0];
         const vq = state.vertices[edge.v1];
+        if (!vp || !vq) continue;
         const edge3 = { x: vq.x - vp.x, y: vq.y - vp.y, z: vq.z - vp.z };
         const edgeLen = Math.hypot(edge3.x, edge3.y, edge3.z);
         if (edgeLen < EPS) continue;
@@ -1751,15 +1992,19 @@ export function unfoldCompartmentToDieline(
         // Compute neighbor face 3D normal & inward perpendicular away from shared edge
         const nextBasis = computeFaceBasis3D(state, nextFace);
         let nCentroid3 = { x: 0, y: 0, z: 0 };
+        let validVerts = 0;
         for (const vid of nextFace.vertexIds) {
           const v = state.vertices[vid];
+          if (!v) continue;
           nCentroid3.x += v.x;
           nCentroid3.y += v.y;
           nCentroid3.z += v.z;
+          validVerts += 1;
         }
-        nCentroid3.x /= nextFace.vertexIds.length;
-        nCentroid3.y /= nextFace.vertexIds.length;
-        nCentroid3.z /= nextFace.vertexIds.length;
+        if (validVerts < 3) continue;
+        nCentroid3.x /= validVerts;
+        nCentroid3.y /= validVerts;
+        nCentroid3.z /= validVerts;
 
         const mid3 = { x: (vp.x + vq.x) * 0.5, y: (vp.y + vq.y) * 0.5, z: (vp.z + vq.z) * 0.5 };
         const toNext3 = {
@@ -1797,13 +2042,17 @@ export function unfoldCompartmentToDieline(
         const mid2 = { x: (p2d.x + q2d.x) * 0.5, y: (p2d.y + q2d.y) * 0.5 };
 
         let currCent2 = { x: 0, y: 0 };
+        let validCurr = 0;
         for (const vid of currFace.vertexIds) {
-          const pt = currMap.get(vid)!;
+          const pt = currMap.get(vid);
+          if (!pt) continue;
           currCent2.x += pt.x;
           currCent2.y += pt.y;
+          validCurr += 1;
         }
-        currCent2.x /= currFace.vertexIds.length;
-        currCent2.y /= currFace.vertexIds.length;
+        if (validCurr === 0) continue;
+        currCent2.x /= validCurr;
+        currCent2.y /= validCurr;
 
         const candA = { x: -eDir2.y, y: eDir2.x };
         const toParent2 = { x: currCent2.x - mid2.x, y: currCent2.y - mid2.y };
@@ -1825,6 +2074,7 @@ export function unfoldCompartmentToDieline(
             continue;
           }
           const v = state.vertices[vid];
+          if (!v) continue;
           const dv = { x: v.x - vp.x, y: v.y - vp.y, z: v.z - vp.z };
           const uProj = dv.x * eDir3.x + dv.y * eDir3.y + dv.z * eDir3.z;
           const vProj = dv.x * perpB3.x + dv.y * perpB3.y + dv.z * perpB3.z;
@@ -1836,6 +2086,7 @@ export function unfoldCompartmentToDieline(
           nextPoly.push(pt);
         }
 
+        if (nextPoly.length < 3) continue;
         spannedEdgeIds.add(edge.id);
         placedFaces.set(neighborId, nextMap);
         placedPolygons.set(neighborId, nextPoly);
