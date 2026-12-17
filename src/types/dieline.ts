@@ -392,8 +392,17 @@ export interface CompartmentUnfoldResult {
   }>;
 }
 
+export interface PaperCompartmentBody {
+  id: string;
+  name: string;
+  colorHex: string;
+  visible: boolean;
+  mesh: CompartmentMeshState;
+}
+
 export interface CompartmentHistorySnapshot {
-  paperMesh: CompartmentMeshState;
+  paperBodies: PaperCompartmentBody[];
+  activePaperBodyId: string;
   foamState: FoamDesignState;
   importedMeshes: ImportedMeshMeta[];
 }

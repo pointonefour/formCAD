@@ -11,8 +11,20 @@ import {
   FoamArrayModifier,
   GeneratedDieline,
   MeshPolygonCutout,
+  PaperCompartmentBody,
   PaperRectCutout,
 } from '../types/dieline';
+
+export const COMPARTMENT_BODY_PALETTE: Array<{ name: string; hex: string }> = [
+  { name: 'Warm Ivory', hex: '#f5ebd6' },
+  { name: 'Sky Cobalt', hex: '#93c5fd' },
+  { name: 'Mint Sage', hex: '#86efac' },
+  { name: 'Apricot Kraft', hex: '#fdba74' },
+  { name: 'Lavender', hex: '#c4b5fd' },
+  { name: 'Rose Coral', hex: '#fda4af' },
+  { name: 'Amber Ochre', hex: '#fde047' },
+  { name: 'Teal Frost', hex: '#5eead4' },
+];
 
 export interface Vec2 {
   x: number;
@@ -155,6 +167,45 @@ export function createInitialCompartmentMesh(
   };
 
   return rebuildCompartmentEdges(base);
+}
+
+export function createPaperCompartmentBody(
+  params: BoxParams,
+  index = 0,
+  options?: {
+    id?: string;
+    name?: string;
+    colorHex?: string;
+    deckHeightOverride?: number;
+  }
+): PaperCompartmentBody {
+  const { innerH } = getCavityInteriorBounds(params);
+  const baseDeckH = Math.max(8, Math.min(innerH * 0.72, innerH - 4));
+  const defaultDeckH =
+    index === 0
+      ? baseDeckH
+      : Math.max(4, Math.min(innerH - 2, baseDeckH - index * 6));
+  const mesh = createInitialCompartmentMesh(
+    params,
+    options?.deckHeightOverride ?? defaultDeckH
+  );
+  const paletteItem = COMPARTMENT_BODY_PALETTE[index % COMPARTMENT_BODY_PALETTE.length];
+  return {
+    id:
+      options?.id ??
+      (index === 0 ? 'body-1' : `body-${Date.now().toString(36)}-${index + 1}`),
+    name: options?.name ?? `Body ${index + 1}`,
+    colorHex: options?.colorHex ?? paletteItem.hex,
+    visible: true,
+    mesh,
+  };
+}
+
+export function clonePaperBody(body: PaperCompartmentBody): PaperCompartmentBody {
+  return {
+    ...body,
+    mesh: cloneCompartmentState(body.mesh),
+  };
 }
 
 function clonePaperCutoutProjection<
@@ -4129,4 +4180,166 @@ export function symmetrizeCompartmentMesh(
   nextState.deckHeight = getActualDeckY(nextState);
   return nextState;
 }
+
+/**
+ * Merges multiple compartment bodies' unfolded dielines onto a single clean,
+ * non-overlapping separated CAD sheet while keeping each body's geometry 1:1.
+ */
+export function mergeSeparatedCompartmentDielines(
+  entries: Array<{ body: PaperCompartmentBody; unfold: CompartmentUnfoldResult }>,
+  params: BoxParams
+): GeneratedDieline {
+  if (entries.length === 0) {
+    return unfoldCompartmentToDieline(createInitialCompartmentMesh(params), params).dieline;
+  }
+  if (entries.length === 1) {
+    const only = entries[0];
+    const single = only.unfold.dieline;
+    return {
+      ...single,
+      components: single.components.map((c) => ({
+        ...c,
+        id: only.body.id,
+        code: 'COMP-01',
+        name: only.body.name,
+      })),
+    };
+  }
+
+  const gapX = 34;
+  const gapY = 44;
+  const cols = entries.length <= 2 ? entries.length : Math.min(3, Math.ceil(Math.sqrt(entries.length)));
+
+  const entities: CadEntity[] = [];
+  const components: GeneratedDieline['components'] = [];
+
+  let cursorX = 0;
+  let cursorY = 0;
+  let rowMaxH = 0;
+  let colIdx = 0;
+
+  let masterMinX = Infinity;
+  let masterMinY = Infinity;
+  let masterMaxX = -Infinity;
+  let masterMaxY = -Infinity;
+
+  entries.forEach(({ body, unfold }, idx) => {
+    const dl = unfold.dieline;
+    const b = dl.bounds;
+    const w = Math.max(10, b.width);
+    const h = Math.max(10, b.height);
+
+    if (colIdx >= cols) {
+      cursorX = 0;
+      cursorY += rowMaxH + gapY;
+      rowMaxH = 0;
+      colIdx = 0;
+    }
+
+    const dx = cursorX - b.minX;
+    const dy = cursorY - b.minY;
+
+    for (const ent of dl.entities) {
+      if (ent.kind === 'line') {
+        entities.push({
+          ...ent,
+          x1: ent.x1 + dx,
+          y1: ent.y1 + dy,
+          x2: ent.x2 + dx,
+          y2: ent.y2 + dy,
+        });
+      } else if (ent.kind === 'arc') {
+        entities.push({
+          ...ent,
+          cx: ent.cx + dx,
+          cy: ent.cy + dy,
+        });
+      } else if (ent.kind === 'circle') {
+        entities.push({
+          ...ent,
+          cx: ent.cx + dx,
+          cy: ent.cy + dy,
+        });
+      } else if (ent.kind === 'text') {
+        entities.push({
+          ...ent,
+          x: ent.x + dx,
+          y: ent.y + dy,
+        });
+      } else if (ent.kind === 'dimension') {
+        entities.push({
+          ...ent,
+          x1: ent.x1 + dx,
+          y1: ent.y1 + dy,
+          x2: ent.x2 + dx,
+          y2: ent.y2 + dy,
+        });
+      }
+    }
+
+    const code = `COMP-${String(idx + 1).padStart(2, '0')}`;
+    entities.push({
+      kind: 'text',
+      layer: 'DIMENSIONS',
+      x: cursorX + w * 0.5,
+      y: cursorY - 11,
+      text: `${code}: ${body.name.toUpperCase()}`,
+      size: 4.5,
+    });
+
+    masterMinX = Math.min(masterMinX, cursorX);
+    masterMinY = Math.min(masterMinY, cursorY - 16);
+    masterMaxX = Math.max(masterMaxX, cursorX + w);
+    masterMaxY = Math.max(masterMaxY, cursorY + h);
+
+    if (dl.components[0]) {
+      components.push({
+        ...dl.components[0],
+        id: body.id,
+        code,
+        name: body.name,
+      });
+    }
+
+    cursorX += w + gapX;
+    rowMaxH = Math.max(rowMaxH, h);
+    colIdx += 1;
+  });
+
+  if (!Number.isFinite(masterMinX)) {
+    masterMinX = 0;
+    masterMinY = 0;
+    masterMaxX = 100;
+    masterMaxY = 100;
+  }
+
+  const totalW = masterMaxX - masterMinX;
+  const totalH = masterMaxY - masterMinY;
+  const pad = 28;
+  const firstCompSummary = entries[0].unfold.dieline.compensationSummary;
+
+  return {
+    entities,
+    bounds: {
+      minX: masterMinX,
+      minY: masterMinY,
+      maxX: masterMaxX,
+      maxY: masterMaxY,
+      width: totalW,
+      height: totalH,
+    },
+    sheetBounds: {
+      minX: masterMinX - pad,
+      minY: masterMinY - pad,
+      maxX: masterMaxX + pad + 18,
+      maxY: masterMaxY + pad + 18,
+      width: totalW + pad * 2 + 18,
+      height: totalH + pad * 2 + 18,
+    },
+    components,
+    wrapPlacements: [],
+    compensationSummary: firstCompSummary,
+  };
+}
+
 

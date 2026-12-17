@@ -10,6 +10,13 @@ export type ExportFormat = 'pdf' | 'dxf' | 'svg' | 'glb' | 'obj';
 type DrawingMode = 'technical' | 'cutting';
 type FoldPreset = '100' | 'current' | '72' | '48' | '0';
 
+export interface CompartmentExportSheet {
+  id: string;
+  name: string;
+  colorHex: string;
+  dieline: GeneratedDieline;
+}
+
 interface ExportModalProps {
   isOpen: boolean;
   onClose: () => void;
@@ -19,6 +26,8 @@ interface ExportModalProps {
   currentSimProgress?: number;
   wrapDesigns?: WrapDesignMap;
   compartmentDieline?: GeneratedDieline;
+  compartmentSheets?: CompartmentExportSheet[];
+  activeCompartmentId?: string;
   compartmentLabel?: string;
   initialTarget?: 'box' | 'compartment';
 }
@@ -43,11 +52,14 @@ export function ExportModal({
   currentSimProgress = 100,
   wrapDesigns,
   compartmentDieline,
+  compartmentSheets,
+  activeCompartmentId,
   compartmentLabel = 'Compartment Insert',
   initialTarget = 'box',
 }: ExportModalProps) {
   const [format, setFormat] = useState<ExportFormat>(initialFormat);
   const [exportTarget, setExportTarget] = useState<'box' | 'compartment'>(initialTarget);
+  const [selectedCompartmentSheetId, setSelectedCompartmentSheetId] = useState<string>('all');
   const [drawingMode, setDrawingMode] = useState<DrawingMode>('technical');
   const [pdfLabelScale, setPdfLabelScale] = useState<number>(1.65);
   const [pdfLabelOpacity, setPdfLabelOpacity] = useState<number>(0.5);
@@ -76,11 +88,25 @@ export function ExportModal({
     }
     if (isOpen) {
       setExportTarget(initialTarget);
+      setSelectedCompartmentSheetId('all');
     }
   }, [isOpen, initialFormat, initialTarget]);
 
+  const selectedSingleCompartmentSheet = useMemo(() => {
+    if (
+      !compartmentSheets ||
+      compartmentSheets.length === 0 ||
+      selectedCompartmentSheetId === 'all'
+    ) {
+      return null;
+    }
+    return compartmentSheets.find((s) => s.id === selectedCompartmentSheetId) ?? null;
+  }, [compartmentSheets, selectedCompartmentSheetId]);
+
   const active2DDieline =
-    exportTarget === 'compartment' && compartmentDieline ? compartmentDieline : dieline;
+    exportTarget === 'compartment'
+      ? selectedSingleCompartmentSheet?.dieline ?? compartmentDieline ?? dieline
+      : dieline;
 
   // Decode uploaded wrap logo images into raw RGB/Alpha buffers for 1:1 PDF Image XObjects
   useEffect(() => {
@@ -255,7 +281,15 @@ export function ExportModal({
       .toLowerCase()
       .replace(/[^a-z0-9-_]+/g, '-')
       .replace(/^-|-$/g, '') || 'rigid-box-dieline';
-  const targetSuffix = exportTarget === 'compartment' ? 'compartment-insert' : params.style;
+  const compartmentSlug = selectedSingleCompartmentSheet
+    ? selectedSingleCompartmentSheet.name
+        .toLowerCase()
+        .replace(/[^a-z0-9-_]+/g, '-')
+        .replace(/^-|-$/g, '') || 'compartment-body'
+    : compartmentSheets && compartmentSheets.length > 1
+      ? 'all-compartments-separated'
+      : 'compartment-insert';
+  const targetSuffix = exportTarget === 'compartment' ? compartmentSlug : params.style;
   const fileName = `${fileSlug}-${targetSuffix}-${
     is3D ? `fold${Math.round(targetFold)}` : drawingMode
   }.${format}`;
@@ -399,6 +433,54 @@ export function ExportModal({
                     {compartmentLabel}
                   </button>
                 </div>
+
+                {exportTarget === 'compartment' &&
+                  compartmentSheets &&
+                  compartmentSheets.length > 1 && (
+                    <div className="mt-2.5 p-2.5 bg-slate-50 border border-slate-200 rounded space-y-1.5">
+                      <span className="text-[11px] font-semibold text-slate-700 block">
+                        Compartment Sheet Scope
+                      </span>
+                      <div className="flex flex-wrap gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setSelectedCompartmentSheetId('all')}
+                          className={`px-2.5 py-1 text-[11px] font-medium rounded-sm border transition-colors cursor-pointer ${
+                            selectedCompartmentSheetId === 'all'
+                              ? 'bg-blue-600 text-white border-blue-600'
+                              : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
+                          }`}
+                        >
+                          All Separated ({compartmentSheets.length})
+                        </button>
+                        {compartmentSheets.map((sheet) => {
+                          const isSelected = selectedCompartmentSheetId === sheet.id;
+                          const isActiveBody = activeCompartmentId === sheet.id;
+                          return (
+                            <button
+                              key={sheet.id}
+                              type="button"
+                              onClick={() => setSelectedCompartmentSheetId(sheet.id)}
+                              className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-medium rounded-sm border transition-colors cursor-pointer ${
+                                isSelected
+                                  ? 'bg-blue-600 text-white border-blue-600'
+                                  : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
+                              }`}
+                            >
+                              <span
+                                className="w-2.5 h-2.5 rounded-[2px] border border-slate-900/25 shrink-0"
+                                style={{ backgroundColor: sheet.colorHex }}
+                              />
+                              <span className="truncate max-w-[120px]">
+                                {sheet.name}
+                                {isActiveBody ? ' •' : ''}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
               </div>
             )}
 

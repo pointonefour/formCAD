@@ -13,6 +13,8 @@ import {
   Circle,
   Copy,
   Download,
+  Eye,
+  EyeOff,
   FlipHorizontal2,
   Grid3X3,
   Layers,
@@ -46,6 +48,7 @@ import {
   GeneratedDieline,
   ImportedMeshMeta,
   MeshPolygonCutout,
+  PaperCompartmentBody,
   PaperRectCutout,
 } from '../types/dieline';
 import {
@@ -55,6 +58,8 @@ import {
   buildOrthonormalFrameFromNormal,
   buildRoundedRectLoop2D,
   cloneCompartmentState,
+  clonePaperBody,
+  COMPARTMENT_BODY_PALETTE,
   computeFaceBasis3D,
   computeLoopCutPreviewSegments,
   computePaperSeamSpec,
@@ -117,6 +122,17 @@ interface CompartmentDesignViewProps {
   params: BoxParams;
   mode: CompartmentMode;
   onChangeMode: (mode: CompartmentMode) => void;
+  paperBodies: PaperCompartmentBody[];
+  activePaperBodyId: string;
+  onSelectPaperBody: (id: string) => void;
+  onAddPaperBody: () => void;
+  onDuplicatePaperBody: (id: string) => void;
+  onUpdatePaperBodyMeta: (
+    id: string,
+    patch: Partial<Pick<PaperCompartmentBody, 'name' | 'colorHex' | 'visible'>>,
+    recordHistory?: boolean
+  ) => void;
+  onDeletePaperBody: (id: string) => void;
   paperMesh: CompartmentMeshState;
   onChangePaperMesh: (next: CompartmentMeshState) => void;
   foamState: FoamDesignState;
@@ -130,6 +146,8 @@ interface CompartmentDesignViewProps {
   onUndo: () => void;
   onRedo: () => void;
   unfoldResult: CompartmentUnfoldResult;
+  paperBodyUnfolds: Array<{ body: PaperCompartmentBody; unfold: CompartmentUnfoldResult }>;
+  combinedSeparatedDieline: GeneratedDieline;
   foamDieline: GeneratedDieline;
   onExportCompartment: () => void;
 }
@@ -203,6 +221,13 @@ export function CompartmentDesignView({
   params,
   mode,
   onChangeMode,
+  paperBodies,
+  activePaperBodyId,
+  onSelectPaperBody,
+  onAddPaperBody,
+  onDuplicatePaperBody,
+  onUpdatePaperBodyMeta,
+  onDeletePaperBody,
   paperMesh,
   onChangePaperMesh,
   foamState,
@@ -216,6 +241,8 @@ export function CompartmentDesignView({
   onUndo,
   onRedo,
   unfoldResult,
+  paperBodyUnfolds,
+  combinedSeparatedDieline,
   foamDieline,
   onExportCompartment,
 }: CompartmentDesignViewProps) {
@@ -308,8 +335,18 @@ export function CompartmentDesignView({
     maxSamples: 8,
     activeLabel: '8× MSAA',
   });
+  const [dielinePreviewScope, setDielinePreviewScope] = useState<'active' | 'all' | string>('active');
 
+  const activeBody = useMemo(
+    () => paperBodies.find((b) => b.id === activePaperBodyId) ?? paperBodies[0],
+    [paperBodies, activePaperBodyId]
+  );
   const isConfirmed = Boolean(paperMesh.isConfirmed);
+
+  useEffect(() => {
+    setSelection(null);
+    setContextMenu(null);
+  }, [activePaperBodyId]);
 
   const cavity = useMemo(() => getCavityInteriorBounds(params), [params]);
   const unitFactor = params.unit === 'in' ? 1 / 25.4 : 1;
@@ -445,6 +482,13 @@ export function CompartmentDesignView({
   aaModeRef.current = aaMode;
   boardThicknessRef.current = params.boardThickness;
 
+  const paperBodiesRef = useRef(paperBodies);
+  paperBodiesRef.current = paperBodies;
+  const activePaperBodyIdRef = useRef(activePaperBodyId);
+  activePaperBodyIdRef.current = activePaperBodyId;
+  const onSelectPaperBodyRef = useRef(onSelectPaperBody);
+  onSelectPaperBodyRef.current = onSelectPaperBody;
+
   const importedMeshesRef = useRef(importedMeshes);
   importedMeshesRef.current = importedMeshes;
   const onChangeImportedMeshesRef = useRef(onChangeImportedMeshes);
@@ -478,6 +522,7 @@ export function CompartmentDesignView({
     circlePivot: THREE.Object3D;
     extrudeTipPivot: THREE.Object3D;
     loadedMeshes: Map<string, LoadedMeshRecord>;
+    inactiveBodyMaterials: THREE.Material[];
     paperMaterials: {
       faceDefault: THREE.MeshStandardMaterial;
       faceSelected: THREE.MeshStandardMaterial;
@@ -501,16 +546,19 @@ export function CompartmentDesignView({
   // Keep movePivot, circlePivot & mesh snapshots synced during TransformControls dragging
   const moveStartSnapshotRef = useRef<{
     baseSnapshot: CompartmentHistorySnapshot;
+    baseMesh: CompartmentMeshState;
     vertexIds: string[];
     startPos: THREE.Vector3;
   } | null>(null);
   const scaleStartSnapshotRef = useRef<{
     baseSnapshot: CompartmentHistorySnapshot;
+    baseMesh: CompartmentMeshState;
     vertexIds: string[];
     pivot: THREE.Vector3;
   } | null>(null);
   const circleStartSnapshotRef = useRef<{
     baseSnapshot: CompartmentHistorySnapshot;
+    baseMesh: CompartmentMeshState;
     cutoutId: string;
     kind: 'circle' | 'rect';
     startPivotPos: THREE.Vector3;
@@ -925,6 +973,7 @@ export function CompartmentDesignView({
       circlePivot,
       extrudeTipPivot,
       loadedMeshes,
+      inactiveBodyMaterials: [],
       paperMaterials,
       requestRender,
       invalidateShadows,
@@ -937,7 +986,8 @@ export function CompartmentDesignView({
     transform.addEventListener('change', requestRender);
 
     const captureCurrentSnapshot = (): CompartmentHistorySnapshot => ({
-      paperMesh: cloneCompartmentState(paperMeshRef.current),
+      paperBodies: paperBodiesRef.current.map(clonePaperBody),
+      activePaperBodyId: activePaperBodyIdRef.current,
       foamState: {
         ...foamStateRef.current,
         cutouts: foamStateRef.current.cutouts.map((c) =>
@@ -1021,6 +1071,7 @@ export function CompartmentDesignView({
         const vids = getSelectionVertexIds(paperMeshRef.current, sel);
         moveStartSnapshotRef.current = {
           baseSnapshot: captureCurrentSnapshot(),
+          baseMesh: cloneCompartmentState(paperMeshRef.current),
           vertexIds: vids,
           startPos: movePivot.position.clone(),
         };
@@ -1036,6 +1087,7 @@ export function CompartmentDesignView({
         movePivot.scale.set(1, 1, 1);
         scaleStartSnapshotRef.current = {
           baseSnapshot: captureCurrentSnapshot(),
+          baseMesh: cloneCompartmentState(paperMeshRef.current),
           vertexIds: vids,
           pivot: movePivot.position.clone(),
         };
@@ -1054,6 +1106,7 @@ export function CompartmentDesignView({
           : [curC?.cx ?? 0, getActualDeckY(paperMeshRef.current), curC?.cz ?? 0];
         circleStartSnapshotRef.current = {
           baseSnapshot: captureCurrentSnapshot(),
+          baseMesh: cloneCompartmentState(paperMeshRef.current),
           cutoutId: sel.id,
           kind: 'circle',
           startPivotPos: circlePivot.position.clone(),
@@ -1066,6 +1119,7 @@ export function CompartmentDesignView({
           : [curR?.cx ?? 0, getActualDeckY(paperMeshRef.current), curR?.cz ?? 0];
         circleStartSnapshotRef.current = {
           baseSnapshot: captureCurrentSnapshot(),
+          baseMesh: cloneCompartmentState(paperMeshRef.current),
           cutoutId: sel.id,
           kind: 'rect',
           startPivotPos: circlePivot.position.clone(),
@@ -1150,7 +1204,7 @@ export function CompartmentDesignView({
       ) {
         const snap = moveStartSnapshotRef.current;
         const targetCent = movePivot.position.clone();
-        const cand = resolveSnapCandidate3D(targetCent, snap.baseSnapshot.paperMesh, {
+        const cand = resolveSnapCandidate3D(targetCent, snap.baseMesh, {
           excludeVertexIds: snap.vertexIds,
         });
         if (cand) {
@@ -1165,7 +1219,7 @@ export function CompartmentDesignView({
         const dy = targetCent.y - snap.startPos.y;
         const dz = targetCent.z - snap.startPos.z;
         const next = moveSelectionVertices(
-          snap.baseSnapshot.paperMesh,
+          snap.baseMesh,
           snap.vertexIds,
           { x: dx, y: dy, z: dz },
           cavityRef.current.cavityH
@@ -1180,7 +1234,7 @@ export function CompartmentDesignView({
       ) {
         const snap = scaleStartSnapshotRef.current;
         const next = scaleSelectionVertices(
-          snap.baseSnapshot.paperMesh,
+          snap.baseMesh,
           snap.vertexIds,
           { x: movePivot.scale.x, y: movePivot.scale.y, z: movePivot.scale.z },
           { x: snap.pivot.x, y: snap.pivot.y, z: snap.pivot.z },
@@ -1191,7 +1245,7 @@ export function CompartmentDesignView({
       } else if ((sel?.kind === 'circle' || sel?.kind === 'rect') && circleStartSnapshotRef.current) {
         const snap = circleStartSnapshotRef.current;
         const targetPos = circlePivot.position.clone();
-        const cand = resolveSnapCandidate3D(targetPos, snap.baseSnapshot.paperMesh);
+        const cand = resolveSnapCandidate3D(targetPos, snap.baseMesh);
         if (cand) {
           targetPos.copy(cand.point);
           renderSnapMarker3D(cand);
@@ -1208,18 +1262,17 @@ export function CompartmentDesignView({
         const nz = Number((snap.startCenter[2] + dz).toFixed(2));
         const next =
           snap.kind === 'circle'
-            ? updateCircleCutout(snap.baseSnapshot.paperMesh, snap.cutoutId, {
+            ? updateCircleCutout(snap.baseMesh, snap.cutoutId, {
                 cx: nx,
                 cz: nz,
-                ...(snap.baseSnapshot.paperMesh.cutouts.find((c) => c.id === snap.cutoutId)?.center
+                ...(snap.baseMesh.cutouts.find((c) => c.id === snap.cutoutId)?.center
                   ? { center: [nx, ny, nz] as [number, number, number] }
                   : {}),
               })
-            : updatePaperRectCutout(snap.baseSnapshot.paperMesh, snap.cutoutId, {
+            : updatePaperRectCutout(snap.baseMesh, snap.cutoutId, {
                 cx: nx,
                 cz: nz,
-                ...(snap.baseSnapshot.paperMesh.rectCutouts?.find((r) => r.id === snap.cutoutId)
-                  ?.center
+                ...(snap.baseMesh.rectCutouts?.find((r) => r.id === snap.cutoutId)?.center
                   ? { center: [nx, ny, nz] as [number, number, number] }
                   : {}),
               });
@@ -2644,6 +2697,23 @@ export function CompartmentDesignView({
           );
           return;
         }
+
+        if (currentTool === 'select') {
+          const otherHits = raycaster.intersectObjects(
+            paperGroup.children.filter((c) => c.userData.kind === 'other-body'),
+            false
+          );
+          if (otherHits.length > 0) {
+            const bid = otherHits[0].object.userData.bodyId as string | undefined;
+            const bObj = paperBodiesRef.current.find((b) => b.id === bid);
+            if (bObj) {
+              clearHoverPreviewIfNeeded();
+              renderer.domElement.style.cursor = 'pointer';
+              setHoverInfoSafe(`Compartment "${bObj.name}" — Left-click to activate & edit`);
+              return;
+            }
+          }
+        }
       }
 
       clearHoverPreviewIfNeeded();
@@ -2923,6 +2993,16 @@ export function CompartmentDesignView({
       } else if (faceHitsAll.length > 0) {
         const fid = faceHitsAll[0].object.userData.id as string;
         setSelection(toggleMultiIdSelection(selectionRef.current, 'face', fid, additive));
+      } else if (curTool === 'select' && !additive) {
+        const otherHits = raycaster.intersectObjects(
+          paperGroup.children.filter((c) => c.userData.kind === 'other-body'),
+          false
+        );
+        const hitBodyId = otherHits[0]?.object.userData.bodyId as string | undefined;
+        if (hitBodyId) {
+          onSelectPaperBodyRef.current(hitBodyId);
+        }
+        setSelection(null);
       } else if (!additive) {
         setSelection(null);
       }
@@ -2984,6 +3064,7 @@ export function CompartmentDesignView({
       transform.dispose();
       disposeGroup(boxGroup);
       disposeGroup(paperGroup);
+      sceneRefs.current?.inactiveBodyMaterials.forEach((m) => m.dispose());
       disposeGroup(foamGroup);
       // Detach imported meshes WITHOUT disposing geometry/materials so revisiting this bench keeps them loaded
       while (importedGroup.children.length > 0) {
@@ -3093,16 +3174,32 @@ export function CompartmentDesignView({
   }, [cavity, showCavityGhost]);
 
   /* ======================================================================== */
-  /* Sync Paper Compartment 3D Geometry (Shared Materials, No Selection Churn)*/
+  /* Sync Paper Compartment 3D Geometry (Active + Differentiated Inactive)    */
   /* ======================================================================== */
   useEffect(() => {
     const refs = sceneRefs.current;
     if (!refs) return;
     refs.disposeGroup(refs.paperGroup);
+    refs.inactiveBodyMaterials.forEach((m) => m.dispose());
+    refs.inactiveBodyMaterials = [];
 
     if (mode !== 'paper') {
       refs.invalidateShadows();
       return;
+    }
+
+    const activeBodyEntry =
+      paperBodies.find((b) => b.id === activePaperBodyId) ?? paperBodies[0];
+
+    // Shade active body in its assigned differentiating color and pick unmistakable selection contrast
+    const baseCol = new THREE.Color(activeBodyEntry?.colorHex ?? '#f5ebd6');
+    refs.paperMaterials.faceDefault.color.copy(baseCol);
+    const hsl = { h: 0, s: 0, l: 0 };
+    baseCol.getHSL(hsl);
+    if (hsl.s > 0.25 && hsl.h >= 0.48 && hsl.h <= 0.72) {
+      refs.paperMaterials.faceSelected.color.setHex(0xfbbf24);
+    } else {
+      refs.paperMaterials.faceSelected.color.setHex(0x60a5fa);
     }
 
     const uncutSet = new Set(unfoldResult.uncutLoopEdgeIds);
@@ -3121,204 +3218,298 @@ export function CompartmentDesignView({
     }
     const edgeLift = paperT >= 0.35 ? paperT * 0.5 + 0.1 : 0.08;
 
-    for (const face of Object.values(paperMesh.faces)) {
-      const { basis, clipped } = getFaceCutoutsInLocal2D(paperMesh, face);
-      if (clipped.outerLoops.length === 0) continue;
+    const buildBodyShapesIntoGroup = (
+      targetMesh: CompartmentMeshState,
+      faceMaterial: THREE.Material,
+      userDataBase: Record<string, unknown>,
+      thickMm: number
+    ) => {
+      for (const face of Object.values(targetMesh.faces)) {
+        const { basis, clipped } = getFaceCutoutsInLocal2D(targetMesh, face);
+        if (clipped.outerLoops.length === 0) continue;
 
-      const validLoops = clipped.outerLoops.filter((loop) => loop.length >= 3);
-      const shapes: THREE.Shape[] = validLoops.map((loop) => {
-        const shape = new THREE.Shape();
-        shape.moveTo(loop[0].x, loop[0].y);
-        for (let i = 1; i < loop.length; i++) {
-          shape.lineTo(loop[i].x, loop[i].y);
-        }
-        shape.closePath();
-        return shape;
-      });
-
-      for (const hole of clipped.holes) {
-        const ownerIdx = getSmallestEnclosingLoopIndex2D(hole.center, validLoops);
-        if (ownerIdx >= 0) {
-          const path = new THREE.Path();
-          path.absarc(hole.center.x, hole.center.y, hole.r, 0, Math.PI * 2, true);
-          shapes[ownerIdx].holes.push(path);
-        }
-      }
-      for (const pHole of clipped.polyHoles) {
-        if (pHole.ring.length < 3) continue;
-        const ownerIdx = getSmallestEnclosingLoopIndex2D(pHole.ring[0], validLoops);
-        if (ownerIdx >= 0) {
-          const path = new THREE.Path();
-          path.moveTo(pHole.ring[0].x, pHole.ring[0].y);
-          for (let i = 1; i < pHole.ring.length; i++) {
-            path.lineTo(pHole.ring[i].x, pHole.ring[i].y);
+        const validLoops = clipped.outerLoops.filter((loop) => loop.length >= 3);
+        const shapes: THREE.Shape[] = validLoops.map((loop) => {
+          const shape = new THREE.Shape();
+          shape.moveTo(loop[0].x, loop[0].y);
+          for (let i = 1; i < loop.length; i++) {
+            shape.lineTo(loop[i].x, loop[i].y);
           }
-          path.closePath();
-          shapes[ownerIdx].holes.push(path);
+          shape.closePath();
+          return shape;
+        });
+
+        for (const hole of clipped.holes) {
+          const ownerIdx = getSmallestEnclosingLoopIndex2D(hole.center, validLoops);
+          if (ownerIdx >= 0) {
+            const path = new THREE.Path();
+            path.absarc(hole.center.x, hole.center.y, hole.r, 0, Math.PI * 2, true);
+            shapes[ownerIdx].holes.push(path);
+          }
         }
-      }
-
-      if (shapes.length === 0) continue;
-      let geom: THREE.BufferGeometry;
-      try {
-        if (paperT >= 0.35) {
-          geom = new THREE.ExtrudeGeometry(shapes, {
-            depth: paperT,
-            bevelEnabled: false,
-            curveSegments: 16,
-          });
-          geom.translate(0, 0, -paperT * 0.5);
-        } else {
-          geom = new THREE.ShapeGeometry(shapes, 20);
+        for (const pHole of clipped.polyHoles) {
+          if (pHole.ring.length < 3) continue;
+          const ownerIdx = getSmallestEnclosingLoopIndex2D(pHole.ring[0], validLoops);
+          if (ownerIdx >= 0) {
+            const path = new THREE.Path();
+            path.moveTo(pHole.ring[0].x, pHole.ring[0].y);
+            for (let i = 1; i < pHole.ring.length; i++) {
+              path.lineTo(pHole.ring[i].x, pHole.ring[i].y);
+            }
+            path.closePath();
+            shapes[ownerIdx].holes.push(path);
+          }
         }
-      } catch {
-        continue;
+
+        if (shapes.length === 0) continue;
+        let geom: THREE.BufferGeometry;
+        try {
+          if (thickMm >= 0.35) {
+            geom = new THREE.ExtrudeGeometry(shapes, {
+              depth: thickMm,
+              bevelEnabled: false,
+              curveSegments: 16,
+            });
+            geom.translate(0, 0, -thickMm * 0.5);
+          } else {
+            geom = new THREE.ShapeGeometry(shapes, 20);
+          }
+        } catch {
+          continue;
+        }
+
+        const mesh = new THREE.Mesh(geom, faceMaterial);
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
+
+        const basisMat = new THREE.Matrix4().makeBasis(
+          new THREE.Vector3(basis.uAxis.x, basis.uAxis.y, basis.uAxis.z),
+          new THREE.Vector3(basis.vAxis.x, basis.vAxis.y, basis.vAxis.z),
+          new THREE.Vector3(basis.normal.x, basis.normal.y, basis.normal.z)
+        );
+        mesh.quaternion.setFromRotationMatrix(basisMat);
+        mesh.position.set(basis.origin.x, basis.origin.y, basis.origin.z);
+        mesh.userData = { ...userDataBase, id: face.id };
+        refs.paperGroup.add(mesh);
       }
+    };
 
-      const mesh = new THREE.Mesh(geom, refs.paperMaterials.faceDefault);
-      mesh.castShadow = true;
-      mesh.receiveShadow = true;
-
-      // Orient geometry (XY plane) into face's exact 3D basis (origin, uAxis, vAxis, normal)
-      const basisMat = new THREE.Matrix4().makeBasis(
-        new THREE.Vector3(basis.uAxis.x, basis.uAxis.y, basis.uAxis.z),
-        new THREE.Vector3(basis.vAxis.x, basis.vAxis.y, basis.vAxis.z),
-        new THREE.Vector3(basis.normal.x, basis.normal.y, basis.normal.z)
+    if (!activeBodyEntry || activeBodyEntry.visible) {
+      buildBodyShapesIntoGroup(
+        paperMesh,
+        refs.paperMaterials.faceDefault,
+        { kind: 'face', sharedMat: true },
+        paperT
       );
-      mesh.quaternion.setFromRotationMatrix(basisMat);
-      mesh.position.set(basis.origin.x, basis.origin.y, basis.origin.z);
-      mesh.userData = { kind: 'face', id: face.id, sharedMat: true };
-      refs.paperGroup.add(mesh);
+
+      // Render edges cleanly on BOTH faces + corner-compensated fold offset so lines never clip or vanish during orbit rotation
+      const halfT = paperT >= 0.35 ? paperT * 0.5 : 0;
+      const edgeLiftSigns = paperT >= 0.35 ? [1, -1] : [1];
+      for (const edge of Object.values(paperMesh.edges)) {
+        const va = paperMesh.vertices[edge.v0];
+        const vb = paperMesh.vertices[edge.v1];
+        if (!va || !vb) continue;
+
+        let nx = 0;
+        let ny = 0;
+        let nz = 0;
+        for (const fid of edge.faceIds) {
+          const f = paperMesh.faces[fid];
+          if (!f) continue;
+          const b = computeFaceBasis3D(paperMesh, f);
+          nx += b.normal.x;
+          ny += b.normal.y;
+          nz += b.normal.z;
+        }
+        const nLen = Math.hypot(nx, ny, nz);
+        if (nLen > 0.1) {
+          nx /= nLen;
+          ny /= nLen;
+          nz /= nLen;
+        } else {
+          nx = 0;
+          ny = 1;
+          nz = 0;
+        }
+
+        let minDot = 1.0;
+        for (const fid of edge.faceIds) {
+          const f = paperMesh.faces[fid];
+          if (!f) continue;
+          const b = computeFaceBasis3D(paperMesh, f);
+          const d = Math.abs(nx * b.normal.x + ny * b.normal.y + nz * b.normal.z);
+          if (d > 0.25 && d < minDot) minDot = d;
+        }
+        const cornerLift = paperT >= 0.35 ? halfT / minDot + 0.16 : 0.18;
+
+        const isUncutLoop = uncutSet.has(edge.id);
+        const lineMat = isUncutLoop
+          ? refs.paperMaterials.edgeUncutLoop
+          : edge.isCut
+            ? refs.paperMaterials.edgeCut
+            : refs.paperMaterials.edgeCrease;
+
+        for (const sign of edgeLiftSigns) {
+          const l = sign * cornerLift;
+          const lineGeom = new THREE.BufferGeometry().setFromPoints([
+            new THREE.Vector3(va.x + nx * l, va.y + ny * l, va.z + nz * l),
+            new THREE.Vector3(vb.x + nx * l, vb.y + ny * l, vb.z + nz * l),
+          ]);
+
+          const line = new THREE.Line(lineGeom, lineMat);
+          line.renderOrder = 10;
+          line.computeLineDistances();
+          line.userData = {
+            kind: 'edge',
+            id: edge.id,
+            isCut: edge.isCut,
+            isUncutLoop,
+            sharedMat: true,
+          };
+          refs.paperGroup.add(line);
+        }
+      }
+
+      // Render interactive handles for non-destructive Circular & Rectangular Cutouts in Draft mode
+      if (!paperMesh.isConfirmed) {
+        for (const c of paperMesh.cutouts) {
+          const frame = getPaperCutoutProjectionFrame(paperMesh, c);
+          const ringGeom = new THREE.RingGeometry(Math.max(1, c.radius - 1.3), c.radius + 1.3, 36);
+          const ringMesh = new THREE.Mesh(ringGeom, refs.paperMaterials.circleDefault);
+          const basisMat = new THREE.Matrix4().makeBasis(
+            new THREE.Vector3(frame.uAxis.x, frame.uAxis.y, frame.uAxis.z),
+            new THREE.Vector3(frame.vAxis.x, frame.vAxis.y, frame.vAxis.z),
+            new THREE.Vector3(frame.normal.x, frame.normal.y, frame.normal.z)
+          );
+          ringMesh.quaternion.setFromRotationMatrix(basisMat);
+          ringMesh.position.set(
+            frame.center.x + frame.normal.x * (edgeLift + 0.2),
+            frame.center.y + frame.normal.y * (edgeLift + 0.2),
+            frame.center.z + frame.normal.z * (edgeLift + 0.2)
+          );
+          ringMesh.userData = { kind: 'circle-cutout', id: c.id, sharedMat: true };
+          refs.paperGroup.add(ringMesh);
+        }
+
+        for (const rc of paperMesh.rectCutouts ?? []) {
+          const frame = getPaperCutoutProjectionFrame(paperMesh, rc);
+          const outerLoop = buildRoundedRectLoop2D(rc.width + 1.6, rc.depth + 1.6, rc.cornerRadius + 0.8, 5);
+          const innerLoop = buildRoundedRectLoop2D(
+            Math.max(1.5, rc.width - 1.6),
+            Math.max(1.5, rc.depth - 1.6),
+            Math.max(0, rc.cornerRadius - 0.8),
+            5
+          );
+          const shape = new THREE.Shape();
+          shape.moveTo(outerLoop[0].x, outerLoop[0].y);
+          for (let i = 1; i < outerLoop.length; i++) shape.lineTo(outerLoop[i].x, outerLoop[i].y);
+          shape.closePath();
+          const hole = new THREE.Path();
+          hole.moveTo(innerLoop[0].x, innerLoop[0].y);
+          for (let i = innerLoop.length - 1; i >= 0; i--) hole.lineTo(innerLoop[i].x, innerLoop[i].y);
+          hole.closePath();
+          shape.holes.push(hole);
+
+          const rectGeom = new THREE.ShapeGeometry(shape);
+          const rectMesh = new THREE.Mesh(rectGeom, refs.paperMaterials.circleDefault);
+          const basisMat = new THREE.Matrix4().makeBasis(
+            new THREE.Vector3(frame.uAxis.x, frame.uAxis.y, frame.uAxis.z),
+            new THREE.Vector3(frame.vAxis.x, frame.vAxis.y, frame.vAxis.z),
+            new THREE.Vector3(frame.normal.x, frame.normal.y, frame.normal.z)
+          );
+          rectMesh.quaternion.setFromRotationMatrix(basisMat);
+          rectMesh.position.set(
+            frame.center.x + frame.normal.x * (edgeLift + 0.22),
+            frame.center.y + frame.normal.y * (edgeLift + 0.22),
+            frame.center.z + frame.normal.z * (edgeLift + 0.22)
+          );
+          rectMesh.userData = { kind: 'rect-cutout', id: rc.id, sharedMat: true };
+          refs.paperGroup.add(rectMesh);
+        }
+      }
     }
 
-    // Render edges cleanly on BOTH faces + corner-compensated fold offset so lines never clip or vanish during orbit rotation
-    const halfT = paperT >= 0.35 ? paperT * 0.5 : 0;
-    const edgeLiftSigns = paperT >= 0.35 ? [1, -1] : [1];
-    for (const edge of Object.values(paperMesh.edges)) {
-      const va = paperMesh.vertices[edge.v0];
-      const vb = paperMesh.vertices[edge.v1];
-      if (!va || !vb) continue;
+    // Render all other visible compartment bodies in their own differentiating colors
+    for (const otherBody of paperBodies) {
+      if (!otherBody.visible || otherBody.id === activeBodyEntry?.id) continue;
+      const otherT = Math.max(
+        0.2,
+        Math.min(6.0, otherBody.mesh.paperThicknessMm ?? Math.min(params.boardThickness, 3.0))
+      );
+      const otherFaceMat = new THREE.MeshStandardMaterial({
+        color: otherBody.colorHex,
+        roughness: 0.78,
+        metalness: 0.02,
+        side: otherT >= 0.35 ? THREE.FrontSide : THREE.DoubleSide,
+        polygonOffset: true,
+        polygonOffsetFactor: 2,
+        polygonOffsetUnits: 2,
+      });
+      refs.inactiveBodyMaterials.push(otherFaceMat);
+      buildBodyShapesIntoGroup(
+        otherBody.mesh,
+        otherFaceMat,
+        { kind: 'other-body', bodyId: otherBody.id, sharedMat: true },
+        otherT
+      );
 
-      let nx = 0;
-      let ny = 0;
-      let nz = 0;
-      for (const fid of edge.faceIds) {
-        const f = paperMesh.faces[fid];
-        if (!f) continue;
-        const b = computeFaceBasis3D(paperMesh, f);
-        nx += b.normal.x;
-        ny += b.normal.y;
-        nz += b.normal.z;
+      // Subtle dark outline so adjacent differently-colored compartments remain sharply separated
+      const outlinePos: number[] = [];
+      const halfOtherT = otherT >= 0.35 ? otherT * 0.5 : 0;
+      const otherLiftSigns = otherT >= 0.35 ? [1, -1] : [1];
+      for (const edge of Object.values(otherBody.mesh.edges)) {
+        const va = otherBody.mesh.vertices[edge.v0];
+        const vb = otherBody.mesh.vertices[edge.v1];
+        if (!va || !vb) continue;
+        let nx = 0;
+        let ny = 0;
+        let nz = 0;
+        for (const fid of edge.faceIds) {
+          const f = otherBody.mesh.faces[fid];
+          if (!f) continue;
+          const b = computeFaceBasis3D(otherBody.mesh, f);
+          nx += b.normal.x;
+          ny += b.normal.y;
+          nz += b.normal.z;
+        }
+        const nLen = Math.hypot(nx, ny, nz);
+        if (nLen > 0.1) {
+          nx /= nLen;
+          ny /= nLen;
+          nz /= nLen;
+        } else {
+          ny = 1;
+        }
+        const lift = halfOtherT + 0.12;
+        for (const sign of otherLiftSigns) {
+          const l = sign * lift;
+          outlinePos.push(
+            va.x + nx * l, va.y + ny * l, va.z + nz * l,
+            vb.x + nx * l, vb.y + ny * l, vb.z + nz * l
+          );
+        }
       }
-      const nLen = Math.hypot(nx, ny, nz);
-      if (nLen > 0.1) {
-        nx /= nLen;
-        ny /= nLen;
-        nz /= nLen;
-      } else {
-        nx = 0;
-        ny = 1;
-        nz = 0;
-      }
-
-      let minDot = 1.0;
-      for (const fid of edge.faceIds) {
-        const f = paperMesh.faces[fid];
-        if (!f) continue;
-        const b = computeFaceBasis3D(paperMesh, f);
-        const d = Math.abs(nx * b.normal.x + ny * b.normal.y + nz * b.normal.z);
-        if (d > 0.25 && d < minDot) minDot = d;
-      }
-      const cornerLift = paperT >= 0.35 ? halfT / minDot + 0.16 : 0.18;
-
-      const isUncutLoop = uncutSet.has(edge.id);
-      const lineMat = isUncutLoop
-        ? refs.paperMaterials.edgeUncutLoop
-        : edge.isCut
-          ? refs.paperMaterials.edgeCut
-          : refs.paperMaterials.edgeCrease;
-
-      for (const sign of edgeLiftSigns) {
-        const l = sign * cornerLift;
-        const lineGeom = new THREE.BufferGeometry().setFromPoints([
-          new THREE.Vector3(va.x + nx * l, va.y + ny * l, va.z + nz * l),
-          new THREE.Vector3(vb.x + nx * l, vb.y + ny * l, vb.z + nz * l),
-        ]);
-
-        const line = new THREE.Line(lineGeom, lineMat);
-        line.renderOrder = 10;
-        line.computeLineDistances();
-        line.userData = {
-          kind: 'edge',
-          id: edge.id,
-          isCut: edge.isCut,
-          isUncutLoop,
-          sharedMat: true,
-        };
-        refs.paperGroup.add(line);
-      }
-    }
-
-    // Render interactive handles for non-destructive Circular & Rectangular Cutouts in Draft mode
-    if (!paperMesh.isConfirmed) {
-      for (const c of paperMesh.cutouts) {
-        const frame = getPaperCutoutProjectionFrame(paperMesh, c);
-        const ringGeom = new THREE.RingGeometry(Math.max(1, c.radius - 1.3), c.radius + 1.3, 36);
-        const ringMesh = new THREE.Mesh(ringGeom, refs.paperMaterials.circleDefault);
-        const basisMat = new THREE.Matrix4().makeBasis(
-          new THREE.Vector3(frame.uAxis.x, frame.uAxis.y, frame.uAxis.z),
-          new THREE.Vector3(frame.vAxis.x, frame.vAxis.y, frame.vAxis.z),
-          new THREE.Vector3(frame.normal.x, frame.normal.y, frame.normal.z)
-        );
-        ringMesh.quaternion.setFromRotationMatrix(basisMat);
-        ringMesh.position.set(
-          frame.center.x + frame.normal.x * (edgeLift + 0.2),
-          frame.center.y + frame.normal.y * (edgeLift + 0.2),
-          frame.center.z + frame.normal.z * (edgeLift + 0.2)
-        );
-        ringMesh.userData = { kind: 'circle-cutout', id: c.id, sharedMat: true };
-        refs.paperGroup.add(ringMesh);
-      }
-
-      for (const rc of paperMesh.rectCutouts ?? []) {
-        const frame = getPaperCutoutProjectionFrame(paperMesh, rc);
-        const outerLoop = buildRoundedRectLoop2D(rc.width + 1.6, rc.depth + 1.6, rc.cornerRadius + 0.8, 5);
-        const innerLoop = buildRoundedRectLoop2D(
-          Math.max(1.5, rc.width - 1.6),
-          Math.max(1.5, rc.depth - 1.6),
-          Math.max(0, rc.cornerRadius - 0.8),
-          5
-        );
-        const shape = new THREE.Shape();
-        shape.moveTo(outerLoop[0].x, outerLoop[0].y);
-        for (let i = 1; i < outerLoop.length; i++) shape.lineTo(outerLoop[i].x, outerLoop[i].y);
-        shape.closePath();
-        const hole = new THREE.Path();
-        hole.moveTo(innerLoop[0].x, innerLoop[0].y);
-        for (let i = innerLoop.length - 1; i >= 0; i--) hole.lineTo(innerLoop[i].x, innerLoop[i].y);
-        hole.closePath();
-        shape.holes.push(hole);
-
-        const rectGeom = new THREE.ShapeGeometry(shape);
-        const rectMesh = new THREE.Mesh(rectGeom, refs.paperMaterials.circleDefault);
-        const basisMat = new THREE.Matrix4().makeBasis(
-          new THREE.Vector3(frame.uAxis.x, frame.uAxis.y, frame.uAxis.z),
-          new THREE.Vector3(frame.vAxis.x, frame.vAxis.y, frame.vAxis.z),
-          new THREE.Vector3(frame.normal.x, frame.normal.y, frame.normal.z)
-        );
-        rectMesh.quaternion.setFromRotationMatrix(basisMat);
-        rectMesh.position.set(
-          frame.center.x + frame.normal.x * (edgeLift + 0.22),
-          frame.center.y + frame.normal.y * (edgeLift + 0.22),
-          frame.center.z + frame.normal.z * (edgeLift + 0.22)
-        );
-        rectMesh.userData = { kind: 'rect-cutout', id: rc.id, sharedMat: true };
-        refs.paperGroup.add(rectMesh);
+      if (outlinePos.length > 0) {
+        const og = new THREE.BufferGeometry();
+        og.setAttribute('position', new THREE.Float32BufferAttribute(outlinePos, 3));
+        const edgeMat = new THREE.LineBasicMaterial({
+          color: 0x334155,
+          transparent: true,
+          opacity: 0.55,
+          polygonOffset: true,
+          polygonOffsetFactor: -1,
+          polygonOffsetUnits: -1,
+        });
+        refs.inactiveBodyMaterials.push(edgeMat);
+        const oLines = new THREE.LineSegments(og, edgeMat);
+        oLines.renderOrder = 8;
+        oLines.userData = { kind: 'other-body', bodyId: otherBody.id, sharedMat: true };
+        refs.paperGroup.add(oLines);
       }
     }
 
     refs.invalidateShadows();
-  }, [mode, paperMesh, params.boardThickness, unfoldResult.uncutLoopEdgeIds]);
+  }, [mode, paperBodies, activePaperBodyId, paperMesh, params.boardThickness, unfoldResult.uncutLoopEdgeIds]);
 
   /* ======================================================================== */
   /* Fast In-Place Selection Highlighting (Zero Geometry / Boolean Rebuild)   */
@@ -4886,7 +5077,14 @@ export function CompartmentDesignView({
     setCameraAxisView(next);
   };
 
-  const activeDieline = mode === 'paper' ? unfoldResult.dieline : foamDieline;
+  const displayedPaperDieline = useMemo(() => {
+    if (dielinePreviewScope === 'all') return combinedSeparatedDieline;
+    if (dielinePreviewScope === 'active') return unfoldResult.dieline;
+    const found = paperBodyUnfolds.find((item) => item.body.id === dielinePreviewScope);
+    return found ? found.unfold.dieline : unfoldResult.dieline;
+  }, [dielinePreviewScope, combinedSeparatedDieline, unfoldResult.dieline, paperBodyUnfolds]);
+
+  const activeDieline = mode === 'paper' ? displayedPaperDieline : foamDieline;
   const selectedFaces = useMemo(
     () =>
       selection?.kind === 'face'
@@ -5742,6 +5940,143 @@ export function CompartmentDesignView({
           <div className="p-3.5 border-b border-slate-200 overflow-y-auto max-h-[48vh] space-y-3.5">
             {mode === 'paper' ? (
               <>
+                {/* Multibody Compartment Manager */}
+                <div className="p-2.5 rounded border border-slate-300 bg-slate-50 space-y-2 text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5">
+                      <Layers className="w-3.5 h-3.5 text-slate-700" />
+                      <span className="font-bold text-slate-900">
+                        Compartment Bodies ({paperBodies.length})
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={onAddPaperBody}
+                      className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold bg-blue-600 hover:bg-blue-700 text-white rounded cursor-pointer"
+                    >
+                      <Plus className="w-3 h-3" />
+                      <span>Add Body</span>
+                    </button>
+                  </div>
+
+                  <div className="space-y-1 max-h-36 overflow-y-auto pr-0.5">
+                    {paperBodies.map((b) => {
+                      const isActive = b.id === activeBody.id;
+                      const faceCount = Object.keys(b.mesh.faces).length;
+                      const cutCount = b.mesh.cutouts.length + (b.mesh.rectCutouts?.length ?? 0);
+                      return (
+                        <div
+                          key={b.id}
+                          className={`flex items-center gap-1.5 px-2 py-1.5 rounded border transition-colors ${
+                            isActive
+                              ? 'bg-white border-blue-500 shadow-xs'
+                              : 'bg-slate-100/70 border-slate-200 hover:bg-white'
+                          }`}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => onSelectPaperBody(b.id)}
+                            title="Activate body for editing"
+                            className="w-3.5 h-3.5 rounded-sm border border-black/20 shrink-0 cursor-pointer"
+                            style={{ backgroundColor: b.colorHex }}
+                          />
+                          {isActive ? (
+                            <input
+                              type="text"
+                              value={b.name}
+                              onFocus={armContinuousHistory}
+                              onBlur={disarmContinuousHistory}
+                              onChange={(e) => {
+                                armContinuousHistory();
+                                onUpdatePaperBodyMeta(b.id, { name: e.target.value }, false);
+                              }}
+                              aria-label="Active compartment body name"
+                              className="flex-1 min-w-0 px-1 py-0.5 text-[11px] font-semibold text-slate-900 bg-slate-50 border border-slate-200 rounded focus:outline-none focus:border-blue-500"
+                            />
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => onSelectPaperBody(b.id)}
+                              className="flex-1 min-w-0 text-left text-[11px] font-medium text-slate-700 truncate cursor-pointer"
+                            >
+                              {b.name}
+                            </button>
+                          )}
+                          <span className="text-[10px] font-mono text-slate-400 shrink-0">
+                            {faceCount}f{cutCount > 0 ? `·${cutCount}c` : ''}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => onUpdatePaperBodyMeta(b.id, { visible: !b.visible })}
+                            title={b.visible ? 'Hide body in 3D & assembly' : 'Show body'}
+                            className={`p-1 rounded cursor-pointer ${
+                              b.visible
+                                ? 'text-slate-600 hover:bg-slate-100'
+                                : 'text-slate-400 bg-slate-200/70'
+                            }`}
+                          >
+                            {b.visible ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onDuplicatePaperBody(b.id)}
+                            title="Duplicate body with new color"
+                            className="p-1 text-slate-500 hover:text-blue-700 hover:bg-slate-100 rounded cursor-pointer"
+                          >
+                            <Copy className="w-3.5 h-3.5" />
+                          </button>
+                          {paperBodies.length > 1 && (
+                            <button
+                              type="button"
+                              onClick={() => onDeletePaperBody(b.id)}
+                              title="Delete compartment body"
+                              className="p-1 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  {/* Active Body Color Tag Swatches (visible in 3D & Assembly) */}
+                  <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-200">
+                    <span className="text-[10px] font-semibold text-slate-600">
+                      Assembly Color ({activeBody.name})
+                    </span>
+                    <div className="flex items-center gap-1">
+                      {COMPARTMENT_BODY_PALETTE.map((swatch) => {
+                        const selected =
+                          activeBody.colorHex.toLowerCase() === swatch.hex.toLowerCase();
+                        return (
+                          <button
+                            key={swatch.hex}
+                            type="button"
+                            title={swatch.name}
+                            onClick={() =>
+                              onUpdatePaperBodyMeta(activeBody.id, { colorHex: swatch.hex })
+                            }
+                            className={`w-4 h-4 rounded-sm border cursor-pointer ${
+                              selected ? 'ring-2 ring-slate-900 border-white' : 'border-black/20'
+                            }`}
+                            style={{ backgroundColor: swatch.hex }}
+                          />
+                        );
+                      })}
+                      <input
+                        type="color"
+                        value={activeBody.colorHex}
+                        title="Custom compartment color"
+                        onChange={(e) =>
+                          onUpdatePaperBodyMeta(activeBody.id, { colorHex: e.target.value })
+                        }
+                        className="w-5 h-4 p-0 border border-slate-300 rounded cursor-pointer bg-white"
+                      />
+                    </div>
+                  </div>
+                </div>
+
                 {/* Contextual Tool Actions */}
                 <div className="flex items-center justify-between">
                   <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700">
@@ -8481,10 +8816,14 @@ export function CompartmentDesignView({
 
           {/* Bottom Half: Live Real-Time 2D Dieline / Technical Drawing */}
           <div className="flex-1 flex flex-col min-h-[240px] p-3.5 bg-slate-50">
-            <div className="flex items-center justify-between gap-2 mb-2">
+            <div className="flex items-center justify-between gap-2 mb-1.5">
               <div>
                 <h4 className="text-xs font-bold text-slate-800">
-                  {mode === 'paper' ? 'Real-Time Unfolded Dieline' : '1:1 Foam Technical Drawing'}
+                  {mode === 'paper'
+                    ? dielinePreviewScope === 'all' && paperBodies.length > 1
+                      ? `Separated Unfolded Dielines (${paperBodies.length})`
+                      : 'Real-Time Unfolded Dieline'
+                    : '1:1 Foam Technical Drawing'}
                 </h4>
                 <p className="text-[11px] font-mono text-slate-500">
                   {fmtUnit(activeDieline.bounds.width)} × {fmtUnit(activeDieline.bounds.height)}
@@ -8523,6 +8862,55 @@ export function CompartmentDesignView({
                 </div>
               )}
             </div>
+
+            {mode === 'paper' && paperBodies.length > 1 && (
+              <div className="flex items-center gap-1 overflow-x-auto pb-1.5 mb-1.5">
+                <button
+                  type="button"
+                  onClick={() => setDielinePreviewScope('active')}
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border text-[10px] font-semibold whitespace-nowrap cursor-pointer ${
+                    dielinePreviewScope === 'active'
+                      ? 'bg-slate-900 border-slate-900 text-white'
+                      : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-100'
+                  }`}
+                >
+                  <span
+                    className="w-2 h-2 rounded-xs border border-black/20"
+                    style={{ backgroundColor: activeBody.colorHex }}
+                  />
+                  <span>Active</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDielinePreviewScope('all')}
+                  className={`px-2 py-0.5 rounded border text-[10px] font-semibold whitespace-nowrap cursor-pointer ${
+                    dielinePreviewScope === 'all'
+                      ? 'bg-blue-600 border-blue-700 text-white'
+                      : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-100'
+                  }`}
+                >
+                  All Separated ({paperBodies.length})
+                </button>
+                {paperBodies.map((b) => (
+                  <button
+                    key={b.id}
+                    type="button"
+                    onClick={() => setDielinePreviewScope(b.id)}
+                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border text-[10px] font-medium whitespace-nowrap cursor-pointer ${
+                      dielinePreviewScope === b.id
+                        ? 'bg-slate-800 border-slate-900 text-white'
+                        : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-100'
+                    }`}
+                  >
+                    <span
+                      className="w-2 h-2 rounded-xs border border-black/20"
+                      style={{ backgroundColor: b.colorHex }}
+                    />
+                    <span className="truncate max-w-[75px]">{b.name}</span>
+                  </button>
+                ))}
+              </div>
+            )}
 
             <div className="flex-1 bg-white border border-slate-200 rounded overflow-hidden flex items-center justify-center p-2">
               <LiveDielineSvgPreview dieline={activeDieline} />

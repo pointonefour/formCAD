@@ -10,8 +10,11 @@ import { PresetsView } from './components/PresetsView';
 import { SpecSheetView } from './components/SpecSheetView';
 import { WrapDesignView } from './components/WrapDesignView';
 import {
-  cloneCompartmentState,
+  clonePaperBody,
+  COMPARTMENT_BODY_PALETTE,
   createInitialCompartmentMesh,
+  createPaperCompartmentBody,
+  mergeSeparatedCompartmentDielines,
   unfoldCompartmentToDieline,
 } from './engine/compartmentMeshEngine';
 import { buildFoamTechnicalDieline, createInitialFoamState } from './engine/foamBooleanEngine';
@@ -29,6 +32,7 @@ import {
   FoamDesignState,
   ImportedMeshMeta,
   LayerName,
+  PaperCompartmentBody,
   PartScope,
   SavedPreset,
   WrapDesignMap,
@@ -63,9 +67,10 @@ export default function App() {
     getDefaultWrapTargetForStyle(DEFAULT_BOX_PARAMS.style)
   );
   const [compartmentMode, setCompartmentMode] = useState<CompartmentMode>('paper');
-  const [paperMesh, setPaperMesh] = useState<CompartmentMeshState>(() =>
-    createInitialCompartmentMesh(DEFAULT_BOX_PARAMS)
-  );
+  const [paperBodies, setPaperBodies] = useState<PaperCompartmentBody[]>(() => [
+    createPaperCompartmentBody(DEFAULT_BOX_PARAMS, 0),
+  ]);
+  const [activePaperBodyId, setActivePaperBodyId] = useState<string>('body-1');
   const [foamState, setFoamState] = useState<FoamDesignState>(() =>
     createInitialFoamState(DEFAULT_BOX_PARAMS)
   );
@@ -73,6 +78,12 @@ export default function App() {
   const importedMeshObjectsRef = useRef<Map<string, THREE.Group>>(new Map());
   const [historyPast, setHistoryPast] = useState<CompartmentHistorySnapshot[]>([]);
   const [historyFuture, setHistoryFuture] = useState<CompartmentHistorySnapshot[]>([]);
+
+  const activePaperBody = useMemo(
+    () => paperBodies.find((b) => b.id === activePaperBodyId) ?? paperBodies[0],
+    [paperBodies, activePaperBodyId]
+  );
+  const paperMesh = activePaperBody.mesh;
 
   const cloneFoam = (f: FoamDesignState): FoamDesignState => ({
     ...f,
@@ -112,16 +123,23 @@ export default function App() {
   }, [disposeImportedObjects]);
 
   const currentSnapshotRef = useRef<CompartmentHistorySnapshot>({
-    paperMesh,
+    paperBodies,
+    activePaperBodyId,
     foamState,
     importedMeshes,
   });
-  currentSnapshotRef.current = { paperMesh, foamState, importedMeshes };
+  currentSnapshotRef.current = {
+    paperBodies,
+    activePaperBodyId,
+    foamState,
+    importedMeshes,
+  };
 
   const pushCompartmentHistory = useCallback((baseSnapshot?: CompartmentHistorySnapshot) => {
     const src = baseSnapshot ?? currentSnapshotRef.current;
     const snap: CompartmentHistorySnapshot = {
-      paperMesh: cloneCompartmentState(src.paperMesh),
+      paperBodies: src.paperBodies.map(clonePaperBody),
+      activePaperBodyId: src.activePaperBodyId,
       foamState: cloneFoam(src.foamState),
       importedMeshes: cloneImportedMetas(src.importedMeshes),
     };
@@ -135,12 +153,14 @@ export default function App() {
       const target = past[past.length - 1];
       const cur = currentSnapshotRef.current;
       const redoSnap: CompartmentHistorySnapshot = {
-        paperMesh: cloneCompartmentState(cur.paperMesh),
+        paperBodies: cur.paperBodies.map(clonePaperBody),
+        activePaperBodyId: cur.activePaperBodyId,
         foamState: cloneFoam(cur.foamState),
         importedMeshes: cloneImportedMetas(cur.importedMeshes),
       };
       setHistoryFuture((fut) => [...fut.slice(-29), redoSnap]);
-      setPaperMesh(cloneCompartmentState(target.paperMesh));
+      setPaperBodies(target.paperBodies.map(clonePaperBody));
+      setActivePaperBodyId(target.activePaperBodyId);
       setFoamState(cloneFoam(target.foamState));
       setImportedMeshes(cloneImportedMetas(target.importedMeshes));
       return past.slice(0, -1);
@@ -153,28 +173,118 @@ export default function App() {
       const target = fut[fut.length - 1];
       const cur = currentSnapshotRef.current;
       const undoSnap: CompartmentHistorySnapshot = {
-        paperMesh: cloneCompartmentState(cur.paperMesh),
+        paperBodies: cur.paperBodies.map(clonePaperBody),
+        activePaperBodyId: cur.activePaperBodyId,
         foamState: cloneFoam(cur.foamState),
         importedMeshes: cloneImportedMetas(cur.importedMeshes),
       };
       setHistoryPast((past) => [...past.slice(-29), undoSnap]);
-      setPaperMesh(cloneCompartmentState(target.paperMesh));
+      setPaperBodies(target.paperBodies.map(clonePaperBody));
+      setActivePaperBodyId(target.activePaperBodyId);
       setFoamState(cloneFoam(target.foamState));
       setImportedMeshes(cloneImportedMetas(target.importedMeshes));
       return fut.slice(0, -1);
     });
   }, []);
 
+  const handleChangeActivePaperMesh = useCallback(
+    (next: CompartmentMeshState) => {
+      setPaperBodies((prev) =>
+        prev.map((b) => (b.id === activePaperBody.id ? { ...b, mesh: next } : b))
+      );
+    },
+    [activePaperBody.id]
+  );
+
+  const pickNextColorHex = useCallback((existing: PaperCompartmentBody[]): string => {
+    const used = new Set(existing.map((b) => b.colorHex.toLowerCase()));
+    const unused = COMPARTMENT_BODY_PALETTE.find((c) => !used.has(c.hex.toLowerCase()));
+    if (unused) return unused.hex;
+    return COMPARTMENT_BODY_PALETTE[existing.length % COMPARTMENT_BODY_PALETTE.length].hex;
+  }, []);
+
+  const handleAddPaperBody = useCallback(() => {
+    pushCompartmentHistory();
+    setPaperBodies((prev) => {
+      const nextColor = pickNextColorHex(prev);
+      const nextIdx = prev.length;
+      const newBody = createPaperCompartmentBody(params, nextIdx, {
+        id: `body-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
+        name: `Body ${nextIdx + 1}`,
+        colorHex: nextColor,
+      });
+      setActivePaperBodyId(newBody.id);
+      return [...prev, newBody];
+    });
+  }, [params, pickNextColorHex, pushCompartmentHistory]);
+
+  const handleDuplicatePaperBody = useCallback(
+    (sourceId: string) => {
+      pushCompartmentHistory();
+      setPaperBodies((prev) => {
+        const idx = prev.findIndex((b) => b.id === sourceId);
+        if (idx < 0) return prev;
+        const src = prev[idx];
+        const copy = clonePaperBody(src);
+        const dup: PaperCompartmentBody = {
+          ...copy,
+          id: `body-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
+          name: `${src.name} Copy`,
+          colorHex: pickNextColorHex(prev),
+          visible: true,
+        };
+        setActivePaperBodyId(dup.id);
+        const out = [...prev];
+        out.splice(idx + 1, 0, dup);
+        return out;
+      });
+    },
+    [pickNextColorHex, pushCompartmentHistory]
+  );
+
+  const handleUpdatePaperBodyMeta = useCallback(
+    (
+      id: string,
+      patch: Partial<Pick<PaperCompartmentBody, 'name' | 'colorHex' | 'visible'>>,
+      recordHistory = true
+    ) => {
+      if (recordHistory) pushCompartmentHistory();
+      setPaperBodies((prev) =>
+        prev.map((b) => (b.id === id ? { ...b, ...patch } : b))
+      );
+    },
+    [pushCompartmentHistory]
+  );
+
+  const handleDeletePaperBody = useCallback(
+    (id: string) => {
+      if (paperBodies.length <= 1) return;
+      pushCompartmentHistory();
+      setPaperBodies((prev) => {
+        if (prev.length <= 1) return prev;
+        const filtered = prev.filter((b) => b.id !== id);
+        if (activePaperBody.id === id && filtered[0]) {
+          setActivePaperBodyId(filtered[0].id);
+        }
+        return filtered;
+      });
+    },
+    [paperBodies.length, activePaperBody.id, pushCompartmentHistory]
+  );
+
   // Auto-resize untouched base compartment plane when box cavity dimensions change
   useEffect(() => {
-    setPaperMesh((prev) => {
+    setPaperBodies((prev) => {
+      if (prev.length !== 1) return prev;
+      const b = prev[0];
       if (
-        Object.keys(prev.faces).length === 1 &&
-        prev.cutouts.length === 0 &&
-        (prev.meshCutouts?.length ?? 0) === 0 &&
-        !prev.isConfirmed
+        Object.keys(b.mesh.faces).length === 1 &&
+        b.mesh.cutouts.length === 0 &&
+        (b.mesh.rectCutouts?.length ?? 0) === 0 &&
+        (b.mesh.meshCutouts?.length ?? 0) === 0 &&
+        !b.mesh.isConfirmed
       ) {
-        return createInitialCompartmentMesh(params);
+        return [{ ...b, mesh: createInitialCompartmentMesh(params) }];
       }
       return prev;
     });
@@ -202,16 +312,42 @@ export default function App() {
   }, [customPresets]);
 
   const dieline = useMemo(() => generateRigidBoxDieline(params, scope), [params, scope]);
+  const paperBodyUnfolds = useMemo(
+    () =>
+      paperBodies.map((body) => ({
+        body,
+        unfold: unfoldCompartmentToDieline(body.mesh, params),
+      })),
+    [paperBodies, params]
+  );
   const unfoldResult = useMemo(
-    () => unfoldCompartmentToDieline(paperMesh, params),
-    [paperMesh, params]
+    () =>
+      paperBodyUnfolds.find((item) => item.body.id === activePaperBody.id)?.unfold ??
+      paperBodyUnfolds[0].unfold,
+    [paperBodyUnfolds, activePaperBody.id]
+  );
+  const combinedSeparatedDieline = useMemo(
+    () => mergeSeparatedCompartmentDielines(paperBodyUnfolds, params),
+    [paperBodyUnfolds, params]
   );
   const foamDieline = useMemo(
     () => buildFoamTechnicalDieline(foamState, params),
     [foamState, params]
   );
   const activeCompartmentDieline =
-    compartmentMode === 'paper' ? unfoldResult.dieline : foamDieline;
+    compartmentMode === 'paper' ? combinedSeparatedDieline : foamDieline;
+  const compartmentExportSheets = useMemo(
+    () =>
+      compartmentMode === 'paper'
+        ? paperBodyUnfolds.map(({ body, unfold }) => ({
+            id: body.id,
+            name: body.name,
+            colorHex: body.colorHex,
+            dieline: unfold.dieline,
+          }))
+        : undefined,
+    [compartmentMode, paperBodyUnfolds]
+  );
 
   const handleToggleLayer = (layer: LayerName) => {
     setVisibleLayers((prev) => {
@@ -242,7 +378,9 @@ export default function App() {
     setParams(merged);
     setScope('all');
     setWrapTarget(getDefaultWrapTargetForStyle(nextParams.style));
-    setPaperMesh(createInitialCompartmentMesh(merged));
+    const initialBody = createPaperCompartmentBody(merged, 0);
+    setPaperBodies([initialBody]);
+    setActivePaperBodyId(initialBody.id);
     setFoamState(createInitialFoamState(merged));
     disposeImportedObjects();
     setImportedMeshes([]);
@@ -303,8 +441,15 @@ export default function App() {
             params={params}
             mode={compartmentMode}
             onChangeMode={setCompartmentMode}
+            paperBodies={paperBodies}
+            activePaperBodyId={activePaperBody.id}
+            onSelectPaperBody={setActivePaperBodyId}
+            onAddPaperBody={handleAddPaperBody}
+            onDuplicatePaperBody={handleDuplicatePaperBody}
+            onUpdatePaperBodyMeta={handleUpdatePaperBodyMeta}
+            onDeletePaperBody={handleDeletePaperBody}
             paperMesh={paperMesh}
-            onChangePaperMesh={setPaperMesh}
+            onChangePaperMesh={handleChangeActivePaperMesh}
             foamState={foamState}
             onChangeFoamState={setFoamState}
             importedMeshes={importedMeshes}
@@ -316,6 +461,8 @@ export default function App() {
             onUndo={handleUndoCompartment}
             onRedo={handleRedoCompartment}
             unfoldResult={unfoldResult}
+            paperBodyUnfolds={paperBodyUnfolds}
+            combinedSeparatedDieline={combinedSeparatedDieline}
             foamDieline={foamDieline}
             onExportCompartment={() => {
               setExportFormat('pdf');
@@ -336,6 +483,7 @@ export default function App() {
             wrapDesigns={wrapDesigns}
             onOpenWrapStudio={() => setActiveView('wrap')}
             compartmentMode={compartmentMode}
+            paperBodies={paperBodies}
             paperMesh={paperMesh}
             foamState={foamState}
             importedMeshes={importedMeshes}
@@ -366,8 +514,14 @@ export default function App() {
         currentSimProgress={simProgress}
         wrapDesigns={wrapDesigns}
         compartmentDieline={activeCompartmentDieline}
+        compartmentSheets={compartmentExportSheets}
+        activeCompartmentId={activePaperBody.id}
         compartmentLabel={
-          compartmentMode === 'paper' ? 'Paper Compartment Dieline' : 'Foam Technical Drawing'
+          compartmentMode === 'paper'
+            ? paperBodies.length > 1
+              ? `Paper Compartments (${paperBodies.length})`
+              : 'Paper Compartment Dieline'
+            : 'Foam Technical Drawing'
         }
         initialTarget={activeView === 'compartment' ? 'compartment' : 'box'}
       />

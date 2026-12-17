@@ -21,6 +21,7 @@ import {
   CompartmentMode,
   FoamDesignState,
   ImportedMeshMeta,
+  PaperCompartmentBody,
   WrapDesignMap,
   WrapTargetId,
 } from '../types/dieline';
@@ -65,6 +66,7 @@ interface Assembly3DViewProps {
   wrapDesigns: WrapDesignMap;
   onOpenWrapStudio: () => void;
   compartmentMode?: CompartmentMode;
+  paperBodies?: PaperCompartmentBody[];
   paperMesh?: CompartmentMeshState;
   foamState?: FoamDesignState;
   importedMeshes?: ImportedMeshMeta[];
@@ -145,6 +147,7 @@ export function Assembly3DView({
   wrapDesigns,
   onOpenWrapStudio,
   compartmentMode = 'paper',
+  paperBodies,
   paperMesh,
   foamState,
   importedMeshes = [],
@@ -233,6 +236,7 @@ export function Assembly3DView({
     keyLight: THREE.DirectionalLight;
     boardMat: THREE.MeshStandardMaterial;
     paperMat: THREE.MeshStandardMaterial;
+    dynamicPaperMaterials: THREE.Material[];
     foamMat: THREE.MeshStandardMaterial;
     foamFloorMat: THREE.MeshStandardMaterial;
     boardLineMat: THREE.LineBasicMaterial;
@@ -674,6 +678,7 @@ export function Assembly3DView({
       keyLight,
       boardMat,
       paperMat,
+      dynamicPaperMaterials: [],
       foamMat,
       foamFloorMat,
       boardLineMat,
@@ -717,6 +722,7 @@ export function Assembly3DView({
 
       boardMat.dispose();
       paperMat.dispose();
+      threeCtxRef.current?.dynamicPaperMaterials.forEach((m) => m.dispose());
       foamMat.dispose();
       foamFloorMat.dispose();
       boardLineMat.dispose();
@@ -924,6 +930,8 @@ export function Assembly3DView({
     disposeObjectChildren(ctx.hingeGroup, true);
     ctx.productsGroup.clear();
     disposeObjectChildren(ctx.cavityGroup, true);
+    ctx.dynamicPaperMaterials.forEach((m) => m.dispose());
+    ctx.dynamicPaperMaterials = [];
     ctx.cavityGroup.add(ctx.productsGroup);
 
     // Outline opacity / wireframe weights
@@ -1119,7 +1127,7 @@ export function Assembly3DView({
       ctx.hingeGroup.add(hLines);
     }
 
-    // 3. Internal Compartment (Paper Compartment or Foam Cuboid) visible across all 0..100% phases
+    // 3. Internal Compartment (Multibody Paper Compartments or Foam Cuboid) visible across all 0..100% phases
     const cavMat4 = new THREE.Matrix4();
     mat4ToThree(cavityRootTransform, cavMat4);
     ctx.cavityGroup.matrixAutoUpdate = false;
@@ -1127,167 +1135,185 @@ export function Assembly3DView({
     ctx.cavityGroup.updateMatrixWorld(true);
 
     if (showCompartment) {
-      if (compartmentMode === 'paper' && paperMesh) {
+      const activeBodies: Array<{ colorHex: string; mesh: CompartmentMeshState }> =
+        compartmentMode === 'paper'
+          ? paperBodies && paperBodies.length > 0
+            ? paperBodies.filter((b) => b.visible)
+            : paperMesh
+              ? [{ colorHex: '#f5ebd6', mesh: paperMesh }]
+              : []
+          : [];
+
+      if (compartmentMode === 'paper' && activeBodies.length > 0) {
         const cutSegs: number[] = [];
         const creaseSegs: number[] = [];
-        const paperT = Math.max(
-          0.2,
-          Math.min(6.0, paperMesh.paperThicknessMm ?? Math.min(params.boardThickness, 3.0))
-        );
-        const targetPaperSide = paperT >= 0.35 ? THREE.FrontSide : THREE.DoubleSide;
-        if (ctx.paperMat.side !== targetPaperSide) {
-          ctx.paperMat.side = targetPaperSide;
-          ctx.paperMat.needsUpdate = true;
-        }
 
-        for (const face of Object.values(paperMesh.faces)) {
-          const { basis, clipped } = getFaceCutoutsInLocal2D(paperMesh, face);
-          const validLoops = clipped.outerLoops.filter((loop) => loop.length >= 3);
-          if (validLoops.length === 0) continue;
-
-          const shapes: THREE.Shape[] = validLoops.map((loop) => {
-            const s = new THREE.Shape();
-            s.moveTo(loop[0].x, loop[0].y);
-            for (let i = 1; i < loop.length; i++) s.lineTo(loop[i].x, loop[i].y);
-            s.closePath();
-            return s;
+        for (const body of activeBodies) {
+          const bodyMesh = body.mesh;
+          const paperT = Math.max(
+            0.2,
+            Math.min(6.0, bodyMesh.paperThicknessMm ?? Math.min(params.boardThickness, 3.0))
+          );
+          const bodyMat = new THREE.MeshStandardMaterial({
+            color: body.colorHex,
+            roughness: 0.78,
+            metalness: 0.02,
+            side: paperT >= 0.35 ? THREE.FrontSide : THREE.DoubleSide,
+            polygonOffset: true,
+            polygonOffsetFactor: 1,
+            polygonOffsetUnits: 1,
           });
+          ctx.dynamicPaperMaterials.push(bodyMat);
 
-          for (const hole of clipped.holes) {
-            const ownerIdx = getSmallestEnclosingLoopIndex2D(hole.center, validLoops);
-            if (ownerIdx >= 0) {
-              const p = new THREE.Path();
-              p.absarc(hole.center.x, hole.center.y, hole.r, 0, Math.PI * 2, true);
-              shapes[ownerIdx].holes.push(p);
-            }
-          }
-          for (const pHole of clipped.polyHoles) {
-            if (pHole.ring.length < 3) continue;
-            const ownerIdx = getSmallestEnclosingLoopIndex2D(pHole.ring[0], validLoops);
-            if (ownerIdx >= 0) {
-              const p = new THREE.Path();
-              p.moveTo(pHole.ring[0].x, pHole.ring[0].y);
-              for (let i = 1; i < pHole.ring.length; i++) p.lineTo(pHole.ring[i].x, pHole.ring[i].y);
-              p.closePath();
-              shapes[ownerIdx].holes.push(p);
-            }
-          }
+          for (const face of Object.values(bodyMesh.faces)) {
+            const { basis, clipped } = getFaceCutoutsInLocal2D(bodyMesh, face);
+            const validLoops = clipped.outerLoops.filter((loop) => loop.length >= 3);
+            if (validLoops.length === 0) continue;
 
-          if (!wireframe) {
-            const sheetGeo =
-              paperT >= 0.35
-                ? new THREE.ExtrudeGeometry(shapes, {
-                    depth: paperT,
-                    bevelEnabled: false,
-                    curveSegments: 16,
-                  })
-                : new THREE.ShapeGeometry(shapes, 20);
-            if (paperT >= 0.35) {
-              sheetGeo.translate(0, 0, -paperT * 0.5);
-            }
-            const posAttr = sheetGeo.getAttribute('position');
-            for (let i = 0; i < posAttr.count; i++) {
-              const lx = posAttr.getX(i);
-              const ly = posAttr.getY(i);
-              const lz = posAttr.getZ(i);
-              posAttr.setXYZ(
-                i,
-                basis.origin.x + basis.uAxis.x * lx + basis.vAxis.x * ly + basis.normal.x * lz,
-                basis.origin.y + basis.uAxis.y * lx + basis.vAxis.y * ly + basis.normal.y * lz,
-                basis.origin.z + basis.uAxis.z * lx + basis.vAxis.z * ly + basis.normal.z * lz
-              );
-            }
-            posAttr.needsUpdate = true;
-            sheetGeo.computeVertexNormals();
-            const fMesh = new THREE.Mesh(sheetGeo, ctx.paperMat);
-            fMesh.castShadow = true;
-            fMesh.receiveShadow = true;
-            ctx.cavityGroup.add(fMesh);
-          }
+            const shapes: THREE.Shape[] = validLoops.map((loop) => {
+              const s = new THREE.Shape();
+              s.moveTo(loop[0].x, loop[0].y);
+              for (let i = 1; i < loop.length; i++) s.lineTo(loop[i].x, loop[i].y);
+              s.closePath();
+              return s;
+            });
 
-          const halfT = paperT >= 0.35 ? paperT * 0.5 : 0;
-          const nLift = halfT + 0.14;
-          const liftSigns = paperT >= 0.35 ? [1, -1] : [1];
-          const local2DTo3D = (lx: number, ly: number, sign = 1): [number, number, number] => [
-            basis.origin.x + basis.uAxis.x * lx + basis.vAxis.x * ly + basis.normal.x * (nLift * sign),
-            basis.origin.y + basis.uAxis.y * lx + basis.vAxis.y * ly + basis.normal.y * (nLift * sign),
-            basis.origin.z + basis.uAxis.z * lx + basis.vAxis.z * ly + basis.normal.z * (nLift * sign),
-          ];
+            for (const hole of clipped.holes) {
+              const ownerIdx = getSmallestEnclosingLoopIndex2D(hole.center, validLoops);
+              if (ownerIdx >= 0) {
+                const p = new THREE.Path();
+                p.absarc(hole.center.x, hole.center.y, hole.r, 0, Math.PI * 2, true);
+                shapes[ownerIdx].holes.push(p);
+              }
+            }
+            for (const pHole of clipped.polyHoles) {
+              if (pHole.ring.length < 3) continue;
+              const ownerIdx = getSmallestEnclosingLoopIndex2D(pHole.ring[0], validLoops);
+              if (ownerIdx >= 0) {
+                const p = new THREE.Path();
+                p.moveTo(pHole.ring[0].x, pHole.ring[0].y);
+                for (let i = 1; i < pHole.ring.length; i++) p.lineTo(pHole.ring[i].x, pHole.ring[i].y);
+                p.closePath();
+                shapes[ownerIdx].holes.push(p);
+              }
+            }
 
-          for (const hole of clipped.holes) {
-            const segs = 28;
-            for (const sign of liftSigns) {
-              for (let s = 0; s < segs; s++) {
-                const a0 = (s / segs) * Math.PI * 2;
-                const a1 = ((s + 1) / segs) * Math.PI * 2;
-                cutSegs.push(
-                  ...local2DTo3D(hole.center.x + Math.cos(a0) * hole.r, hole.center.y + Math.sin(a0) * hole.r, sign),
-                  ...local2DTo3D(hole.center.x + Math.cos(a1) * hole.r, hole.center.y + Math.sin(a1) * hole.r, sign)
+            if (!wireframe) {
+              const sheetGeo =
+                paperT >= 0.35
+                  ? new THREE.ExtrudeGeometry(shapes, {
+                      depth: paperT,
+                      bevelEnabled: false,
+                      curveSegments: 16,
+                    })
+                  : new THREE.ShapeGeometry(shapes, 20);
+              if (paperT >= 0.35) {
+                sheetGeo.translate(0, 0, -paperT * 0.5);
+              }
+              const posAttr = sheetGeo.getAttribute('position');
+              for (let i = 0; i < posAttr.count; i++) {
+                const lx = posAttr.getX(i);
+                const ly = posAttr.getY(i);
+                const lz = posAttr.getZ(i);
+                posAttr.setXYZ(
+                  i,
+                  basis.origin.x + basis.uAxis.x * lx + basis.vAxis.x * ly + basis.normal.x * lz,
+                  basis.origin.y + basis.uAxis.y * lx + basis.vAxis.y * ly + basis.normal.y * lz,
+                  basis.origin.z + basis.uAxis.z * lx + basis.vAxis.z * ly + basis.normal.z * lz
                 );
               }
+              posAttr.needsUpdate = true;
+              sheetGeo.computeVertexNormals();
+              const fMesh = new THREE.Mesh(sheetGeo, bodyMat);
+              fMesh.castShadow = true;
+              fMesh.receiveShadow = true;
+              ctx.cavityGroup.add(fMesh);
             }
-          }
-          for (const pHole of clipped.polyHoles) {
-            if (pHole.ring.length < 3) continue;
-            for (const sign of liftSigns) {
-              for (let i = 0; i < pHole.ring.length; i++) {
-                const va = pHole.ring[i];
-                const vb = pHole.ring[(i + 1) % pHole.ring.length];
-                cutSegs.push(...local2DTo3D(va.x, va.y, sign), ...local2DTo3D(vb.x, vb.y, sign));
+
+            const halfT = paperT >= 0.35 ? paperT * 0.5 : 0;
+            const nLift = halfT + 0.14;
+            const liftSigns = paperT >= 0.35 ? [1, -1] : [1];
+            const local2DTo3D = (lx: number, ly: number, sign = 1): [number, number, number] => [
+              basis.origin.x + basis.uAxis.x * lx + basis.vAxis.x * ly + basis.normal.x * (nLift * sign),
+              basis.origin.y + basis.uAxis.y * lx + basis.vAxis.y * ly + basis.normal.y * (nLift * sign),
+              basis.origin.z + basis.uAxis.z * lx + basis.vAxis.z * ly + basis.normal.z * (nLift * sign),
+            ];
+
+            for (const hole of clipped.holes) {
+              const segs = 28;
+              for (const sign of liftSigns) {
+                for (let s = 0; s < segs; s++) {
+                  const a0 = (s / segs) * Math.PI * 2;
+                  const a1 = ((s + 1) / segs) * Math.PI * 2;
+                  cutSegs.push(
+                    ...local2DTo3D(hole.center.x + Math.cos(a0) * hole.r, hole.center.y + Math.sin(a0) * hole.r, sign),
+                    ...local2DTo3D(hole.center.x + Math.cos(a1) * hole.r, hole.center.y + Math.sin(a1) * hole.r, sign)
+                  );
+                }
+              }
+            }
+            for (const pHole of clipped.polyHoles) {
+              if (pHole.ring.length < 3) continue;
+              for (const sign of liftSigns) {
+                for (let i = 0; i < pHole.ring.length; i++) {
+                  const va = pHole.ring[i];
+                  const vb = pHole.ring[(i + 1) % pHole.ring.length];
+                  cutSegs.push(...local2DTo3D(va.x, va.y, sign), ...local2DTo3D(vb.x, vb.y, sign));
+                }
               }
             }
           }
-        }
 
-        if (wireframe || outlineMode !== 'off') {
-          const halfT = paperT >= 0.35 ? paperT * 0.5 : 0;
-          const liftSigns = paperT >= 0.35 ? [1, -1] : [1];
-          for (const edge of Object.values(paperMesh.edges)) {
-            const va = paperMesh.vertices[edge.v0];
-            const vb = paperMesh.vertices[edge.v1];
-            if (!va || !vb) continue;
+          if (wireframe || outlineMode !== 'off') {
+            const halfT = paperT >= 0.35 ? paperT * 0.5 : 0;
+            const liftSigns = paperT >= 0.35 ? [1, -1] : [1];
+            for (const edge of Object.values(bodyMesh.edges)) {
+              const va = bodyMesh.vertices[edge.v0];
+              const vb = bodyMesh.vertices[edge.v1];
+              if (!va || !vb) continue;
 
-            let nx = 0;
-            let ny = 0;
-            let nz = 0;
-            for (const fid of edge.faceIds) {
-              const f = paperMesh.faces[fid];
-              if (!f) continue;
-              const b = computeFaceBasis3D(paperMesh, f);
-              nx += b.normal.x;
-              ny += b.normal.y;
-              nz += b.normal.z;
-            }
-            const nLen = Math.hypot(nx, ny, nz);
-            if (nLen > 0.1) {
-              nx /= nLen;
-              ny /= nLen;
-              nz /= nLen;
-            } else {
-              nx = 0;
-              ny = 1;
-              nz = 0;
-            }
-            let minDot = 1.0;
-            for (const fid of edge.faceIds) {
-              const f = paperMesh.faces[fid];
-              if (!f) continue;
-              const b = computeFaceBasis3D(paperMesh, f);
-              const d = Math.abs(nx * b.normal.x + ny * b.normal.y + nz * b.normal.z);
-              if (d > 0.25 && d < minDot) minDot = d;
-            }
-            const cornerLift = paperT >= 0.35 ? halfT / minDot + 0.14 : 0.14;
-            const target = edge.isCut ? cutSegs : creaseSegs;
-            for (const sign of liftSigns) {
-              const l = sign * cornerLift;
-              target.push(
-                va.x + nx * l,
-                va.y + ny * l,
-                va.z + nz * l,
-                vb.x + nx * l,
-                vb.y + ny * l,
-                vb.z + nz * l
-              );
+              let nx = 0;
+              let ny = 0;
+              let nz = 0;
+              for (const fid of edge.faceIds) {
+                const f = bodyMesh.faces[fid];
+                if (!f) continue;
+                const b = computeFaceBasis3D(bodyMesh, f);
+                nx += b.normal.x;
+                ny += b.normal.y;
+                nz += b.normal.z;
+              }
+              const nLen = Math.hypot(nx, ny, nz);
+              if (nLen > 0.1) {
+                nx /= nLen;
+                ny /= nLen;
+                nz /= nLen;
+              } else {
+                nx = 0;
+                ny = 1;
+                nz = 0;
+              }
+              let minDot = 1.0;
+              for (const fid of edge.faceIds) {
+                const f = bodyMesh.faces[fid];
+                if (!f) continue;
+                const b = computeFaceBasis3D(bodyMesh, f);
+                const d = Math.abs(nx * b.normal.x + ny * b.normal.y + nz * b.normal.z);
+                if (d > 0.25 && d < minDot) minDot = d;
+              }
+              const cornerLift = paperT >= 0.35 ? halfT / minDot + 0.14 : 0.14;
+              const target = edge.isCut ? cutSegs : creaseSegs;
+              for (const sign of liftSigns) {
+                const l = sign * cornerLift;
+                target.push(
+                  va.x + nx * l,
+                  va.y + ny * l,
+                  va.z + nz * l,
+                  vb.x + nx * l,
+                  vb.y + ny * l,
+                  vb.z + nz * l
+                );
+              }
             }
           }
         }
@@ -1400,6 +1426,7 @@ export function Assembly3DView({
     showCompartment,
     showProducts,
     compartmentMode,
+    paperBodies,
     paperMesh,
     foamState,
     params,
@@ -1793,6 +1820,29 @@ export function Assembly3DView({
             </span>
           </div>
         </div>
+
+        {/* Multibody Compartment Color Legend */}
+        {compartmentMode === 'paper' && showCompartment && paperBodies && paperBodies.length > 1 && (
+          <div className="absolute bottom-11 left-3 bg-white border border-slate-200 rounded-md px-3 py-2 text-[11px] shadow-xs pointer-events-none max-w-xs">
+            <div className="font-semibold text-slate-900 mb-1">
+              Compartment Assembly ({paperBodies.filter((b) => b.visible).length}/{paperBodies.length} visible)
+            </div>
+            <div className="flex flex-wrap gap-x-3 gap-y-1">
+              {paperBodies.map((b) => (
+                <div
+                  key={b.id}
+                  className={`flex items-center gap-1.5 ${b.visible ? 'text-slate-800' : 'text-slate-400 line-through'}`}
+                >
+                  <span
+                    className="w-2.5 h-2.5 rounded-xs border border-black/20 shrink-0"
+                    style={{ backgroundColor: b.colorHex }}
+                  />
+                  <span className="font-medium truncate max-w-[110px]">{b.name}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
 
         {/* Orbit Hint */}
         <div className="absolute bottom-3 left-3 bg-white border border-slate-200 rounded px-2.5 py-1 text-[11px] text-slate-600 font-mono tabular-nums pointer-events-none">
