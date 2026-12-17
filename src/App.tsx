@@ -338,6 +338,8 @@ export default function App() {
             compartmentMode={compartmentMode}
             paperMesh={paperMesh}
             foamState={foamState}
+            importedMeshes={importedMeshes}
+            importedMeshObjectsRef={importedMeshObjectsRef}
           />
         )}
 

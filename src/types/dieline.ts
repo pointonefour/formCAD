@@ -218,10 +218,13 @@ export type CompartmentTool =
   | 'select'
   | 'loop-cut'
   | 'move'
+  | 'scale'
   | 'extrude-face'
   | 'extrude-edge'
   | 'cut-edge'
-  | 'circle-cut';
+  | 'circle-cut'
+  | 'rect-cut'
+  | 'symmetrize';
 
 export interface CompartmentVertex {
   id: string;
@@ -249,10 +252,38 @@ export interface CompartmentFace {
 
 export interface CircleCutout {
   id: string;
-  cx: number; // mm in XZ plane
-  cz: number; // mm in XZ plane
+  cx: number; // mm in XZ plane (or 3D center.x when projected)
+  cz: number; // mm in XZ plane (or 3D center.z when projected)
   radius: number; // mm
   label?: string;
+  /** Optional 3D projection frame (supports any face normal, camera ray, or fold-edge bisector) */
+  center?: [number, number, number];
+  normal?: [number, number, number];
+  uAxis?: [number, number, number];
+  vAxis?: [number, number, number];
+  throughAll?: boolean;
+  projectionRangeMm?: number;
+  foldEdgeId?: string;
+  arrayRepeat?: FoamArrayModifier;
+}
+
+export interface PaperRectCutout {
+  id: string;
+  cx: number; // mm in XZ plane (or 3D center.x when projected)
+  cz: number; // mm in XZ plane (or 3D center.z when projected)
+  width: number; // mm along uAxis
+  depth: number; // mm along vAxis
+  cornerRadius: number; // mm fillet radius
+  label?: string;
+  /** Optional 3D projection frame (supports any face normal, camera ray, or fold-edge bisector) */
+  center?: [number, number, number];
+  normal?: [number, number, number];
+  uAxis?: [number, number, number];
+  vAxis?: [number, number, number];
+  throughAll?: boolean;
+  projectionRangeMm?: number;
+  foldEdgeId?: string;
+  arrayRepeat?: FoamArrayModifier;
 }
 
 export interface MeshPolygonCutout {
@@ -270,9 +301,16 @@ export interface CompartmentMeshState {
   edges: Record<string, CompartmentEdge>;
   faces: Record<string, CompartmentFace>;
   cutouts: CircleCutout[];
+  rectCutouts?: PaperRectCutout[];
   meshCutouts: MeshPolygonCutout[];
   deckHeight: number;
   clearance: number;
+  /** Variable paperboard/chipboard thickness & seam calculation overrides */
+  paperThicknessMm?: number;
+  creaseMethod?: CreaseMethod;
+  vGrooveAngleDeg?: number;
+  vGrooveWebMm?: number;
+  kFactor?: number;
   isConfirmed: boolean;
   nextId: number;
 }
@@ -290,6 +328,15 @@ export interface ImportedMeshMeta {
   rawSizeMm: [number, number, number];
 }
 
+export interface FoamArrayModifier {
+  countX: number;
+  countZ: number;
+  offsetX: number;
+  offsetZ: number;
+  offsetScale: number;
+  centered?: boolean;
+}
+
 export type FoamCutout =
   | {
       id: string;
@@ -301,6 +348,7 @@ export type FoamCutout =
       cornerRadius: number;
       cutDepth: number;
       label: string;
+      arrayRepeat?: FoamArrayModifier;
     }
   | {
       id: string;
@@ -310,6 +358,7 @@ export type FoamCutout =
       radius: number;
       cutDepth: number;
       label: string;
+      arrayRepeat?: FoamArrayModifier;
     }
   | {
       id: string;
@@ -318,8 +367,9 @@ export type FoamCutout =
       label: string;
       toleranceMm: number;
       cutDepth: number;
-      /** Closed 2D contour polygons in XZ (mm) extracted from SDF marching squares */
+      /** Closed 2D contour polygons in XZ (mm) extracted from convex hull / contour extraction */
       contours: Array<Array<[number, number]>>;
+      arrayRepeat?: FoamArrayModifier;
     };
 
 export interface FoamDesignState {

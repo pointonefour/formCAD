@@ -1,3 +1,4 @@
+import polygonClipping, { MultiPolygon, Polygon, Ring } from 'polygon-clipping';
 import {
   BoxParams,
   CadEntity,
@@ -796,10 +797,179 @@ export function extractSdfContoursFromTriangles(
 }
 
 
+function roundCoord(n: number): number {
+  return Math.round(n * 10000) / 10000;
+}
+
+function sanitizeOpenRing(
+  rawPts: Array<[number, number]>,
+  minDistMm = 0.02,
+  minAreaMm2 = 0.08
+): Array<[number, number]> {
+  if (rawPts.length < 3) return [];
+  const dedup: Array<[number, number]> = [];
+  for (let i = 0; i < rawPts.length; i++) {
+    const px = roundCoord(rawPts[i][0]);
+    const pz = roundCoord(rawPts[i][1]);
+    if (
+      dedup.length === 0 ||
+      Math.hypot(px - dedup[dedup.length - 1][0], pz - dedup[dedup.length - 1][1]) >= minDistMm
+    ) {
+      dedup.push([px, pz]);
+    }
+  }
+  while (
+    dedup.length >= 2 &&
+    Math.hypot(
+      dedup[dedup.length - 1][0] - dedup[0][0],
+      dedup[dedup.length - 1][1] - dedup[0][1]
+    ) < minDistMm
+  ) {
+    dedup.pop();
+  }
+  if (dedup.length < 3) return [];
+  if (Math.abs(polygonArea(dedup)) < minAreaMm2) return [];
+  return dedup;
+}
+
+function toClosedRing(pts: Array<[number, number]>): Ring | null {
+  const clean = sanitizeOpenRing(pts);
+  if (clean.length < 3) return null;
+  const ring: Ring = clean.map(([x, z]) => [x, z]);
+  ring.push([ring[0][0], ring[0][1]]);
+  return ring;
+}
+
+function multiPolygonToBooleanPolygons(mp: MultiPolygon): FoamBooleanPolygon[] {
+  const result: FoamBooleanPolygon[] = [];
+  for (const poly of mp) {
+    if (!poly || poly.length === 0) continue;
+    const outer = sanitizeOpenRing(poly[0]);
+    if (outer.length < 3) continue;
+    const holes: Array<Array<[number, number]>> = [];
+    for (let h = 1; h < poly.length; h++) {
+      const hole = sanitizeOpenRing(poly[h]);
+      if (hole.length >= 3) {
+        holes.push(hole);
+      }
+    }
+    result.push({ outer, holes });
+  }
+  return result;
+}
+
 /**
- * Computes a 2D Signed Distance Field (SDF) of laid 3D mesh triangles projected onto the
- * foam XZ top plane, dilates by `toleranceMm`, and extracts clean Boolean contours via
- * Marching Squares + Ramer-Douglas-Peucker simplification.
+ * Computes the 2D Convex Hull (CCW in XZ) of a point set using Andrew's monotone chain.
+ */
+export function computeConvexHull2D(pts: Array<[number, number]>): Array<[number, number]> {
+  if (pts.length < 3) return [];
+
+  // Quantize to 0.01 mm grid to deduplicate dense mesh vertices before sorting
+  const uniqueMap = new Map<string, [number, number]>();
+  for (let i = 0; i < pts.length; i++) {
+    const x = pts[i][0];
+    const z = pts[i][1];
+    if (!Number.isFinite(x) || !Number.isFinite(z)) continue;
+    const key = `${Math.round(x * 100)},${Math.round(z * 100)}`;
+    if (!uniqueMap.has(key)) {
+      uniqueMap.set(key, [x, z]);
+    }
+  }
+
+  const sorted = Array.from(uniqueMap.values()).sort((a, b) =>
+    a[0] !== b[0] ? a[0] - b[0] : a[1] - b[1]
+  );
+  if (sorted.length < 3) return [];
+
+  const cross = (o: [number, number], a: [number, number], b: [number, number]) =>
+    (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+
+  const lower: Array<[number, number]> = [];
+  for (let i = 0; i < sorted.length; i++) {
+    const p = sorted[i];
+    while (lower.length >= 2 && cross(lower[lower.length - 2], lower[lower.length - 1], p) <= 1e-7) {
+      lower.pop();
+    }
+    lower.push(p);
+  }
+
+  const upper: Array<[number, number]> = [];
+  for (let i = sorted.length - 1; i >= 0; i--) {
+    const p = sorted[i];
+    while (upper.length >= 2 && cross(upper[upper.length - 2], upper[upper.length - 1], p) <= 1e-7) {
+      upper.pop();
+    }
+    upper.push(p);
+  }
+
+  lower.pop();
+  upper.pop();
+  const hull = lower.concat(upper);
+  if (hull.length < 3 || Math.abs(polygonArea(hull)) < 0.25) return [];
+  return polygonArea(hull) < 0 ? hull.reverse() : hull;
+}
+
+/**
+ * Outward rounded-corner Minkowski offset of a strictly convex CCW 2D polygon.
+ * Guarantees a simple, hole-free, non-self-intersecting convex contour with +offsetMm clearance.
+ */
+function offsetConvexPolygonCCW(
+  hullCCW: Array<[number, number]>,
+  offsetMm: number
+): Array<[number, number]> {
+  if (hullCCW.length < 3 || offsetMm <= 1e-3) return hullCCW;
+  const n = hullCCW.length;
+
+  // Outward unit normal for edge i -> (i+1) of a CCW polygon in XZ: (dz/len, -dx/len)
+  const edgeNormals: Array<[number, number]> = [];
+  for (let i = 0; i < n; i++) {
+    const a = hullCCW[i];
+    const b = hullCCW[(i + 1) % n];
+    const dx = b[0] - a[0];
+    const dz = b[1] - a[1];
+    const len = Math.hypot(dx, dz);
+    if (len < 1e-7) {
+      edgeNormals.push([0, 0]);
+    } else {
+      edgeNormals.push([dz / len, -dx / len]);
+    }
+  }
+
+  const out: Array<[number, number]> = [];
+  for (let i = 0; i < n; i++) {
+    const prevN = edgeNormals[(i - 1 + n) % n];
+    const nextN = edgeNormals[i];
+    const v = hullCCW[i];
+
+    const prevLen = Math.hypot(prevN[0], prevN[1]);
+    const nextLen = Math.hypot(nextN[0], nextN[1]);
+    if (prevLen < 0.5 || nextLen < 0.5) continue;
+
+    const a0 = Math.atan2(prevN[1], prevN[0]);
+    let delta = Math.atan2(nextN[1], nextN[0]) - a0;
+    while (delta <= 0) delta += Math.PI * 2;
+    if (delta > Math.PI + 1e-4) {
+      const bx = prevN[0] + nextN[0];
+      const bz = prevN[1] + nextN[1];
+      const bl = Math.hypot(bx, bz) || 1;
+      out.push([v[0] + (bx / bl) * offsetMm, v[1] + (bz / bl) * offsetMm]);
+      continue;
+    }
+
+    const steps = Math.max(1, Math.min(8, Math.ceil(delta / (Math.PI / 8))));
+    for (let s = 0; s <= steps; s++) {
+      const ang = a0 + (delta * s) / steps;
+      out.push([v[0] + Math.cos(ang) * offsetMm, v[1] + Math.sin(ang) * offsetMm]);
+    }
+  }
+
+  return sanitizeOpenRing(out, 0.04, 0.25);
+}
+
+/**
+ * Computes the 2D Convex Hull silhouette of imported 3D mesh triangles projected onto the
+ * foam XZ top plane, ignoring all internal holes and islands, dilates outward by `toleranceMm`,
+ * and clips cleanly inside the safe foam boundary to guarantee 100% manifold cutout geometry.
  */
 export function extractMeshSdfCutouts(
   worldTriPositions: Float32Array,
@@ -807,23 +977,86 @@ export function extractMeshSdfCutouts(
   foamW: number,
   foamH: number,
   toleranceMm: number,
-  resolution: number,
+  _resolution: number,
   sourceMeshId: string,
   label: string,
   cutDepthOverride?: number
 ): FoamCutout | null {
-  const res = extractSdfContoursFromTriangles(
-    worldTriPositions,
-    foamL,
-    foamW,
-    toleranceMm,
-    resolution,
-    { borderClampMm: 1 }
-  );
-  if (!res) return null;
+  if (worldTriPositions.length < 9) return null;
 
-  const { contours, meshMinY, meshMaxY } = res;
+  let meshMinY = Infinity;
+  let meshMaxY = -Infinity;
+  let meshMinX = Infinity;
+  let meshMaxX = -Infinity;
+  let meshMinZ = Infinity;
+  let meshMaxZ = -Infinity;
+
+  const xzPoints: Array<[number, number]> = [];
+  const vertCount = Math.floor(worldTriPositions.length / 3);
+  for (let v = 0; v < vertCount; v++) {
+    const base = v * 3;
+    const x = worldTriPositions[base];
+    const y = worldTriPositions[base + 1];
+    const z = worldTriPositions[base + 2];
+    if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) continue;
+    if (y < meshMinY) meshMinY = y;
+    if (y > meshMaxY) meshMaxY = y;
+    if (x < meshMinX) meshMinX = x;
+    if (x > meshMaxX) meshMaxX = x;
+    if (z < meshMinZ) meshMinZ = z;
+    if (z > meshMaxZ) meshMaxZ = z;
+    xzPoints.push([x, z]);
+  }
+
+  if (xzPoints.length < 3 || !Number.isFinite(meshMinY)) return null;
+
   const tol = Math.max(0, toleranceMm);
+  const hxSafe = Math.max(2, foamL / 2 - 1);
+  const hzSafe = Math.max(2, foamW / 2 - 1);
+
+  if (
+    meshMaxX + tol <= -hxSafe ||
+    meshMinX - tol >= hxSafe ||
+    meshMaxZ + tol <= -hzSafe ||
+    meshMinZ - tol >= hzSafe
+  ) {
+    return null;
+  }
+
+  const hull = computeConvexHull2D(xzPoints);
+  if (hull.length < 3) return null;
+
+  const dilatedHull = offsetConvexPolygonCCW(hull, tol);
+  const hullRing = toClosedRing(dilatedHull);
+  if (!hullRing) return null;
+
+  const safeDomainPoly: Polygon = [
+    [
+      [roundCoord(-hxSafe), roundCoord(-hzSafe)],
+      [roundCoord(hxSafe), roundCoord(-hzSafe)],
+      [roundCoord(hxSafe), roundCoord(hzSafe)],
+      [roundCoord(-hxSafe), roundCoord(hzSafe)],
+      [roundCoord(-hxSafe), roundCoord(-hzSafe)],
+    ],
+  ];
+
+  let clippedContours: Array<Array<[number, number]>> = [];
+  try {
+    const clipped = polygonClipping.intersection([hullRing], safeDomainPoly);
+    // Keep only outer rings (ignore any holes) so silhouette is strictly manifold & hole-free
+    for (const poly of clipped) {
+      if (poly.length > 0) {
+        const clean = sanitizeOpenRing(poly[0], 0.04, 1.0);
+        if (clean.length >= 3) clippedContours.push(clean);
+      }
+    }
+  } catch {
+    clippedContours = [dilatedHull];
+  }
+
+  if (clippedContours.length === 0) return null;
+  clippedContours.sort((a, b) => Math.abs(polygonArea(b)) - Math.abs(polygonArea(a)));
+  const finalContour = clippedContours[0];
 
   // Derive pocket depth from explicit override or realistic mesh placement in Y
   const rawMeshHeight = Math.max(4, meshMaxY - meshMinY);
@@ -841,11 +1074,320 @@ export function extractMeshSdfCutouts(
     id: `sdf_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
     kind: 'sdf',
     sourceMeshId,
-    label: `${label} (SDF)`,
+    label: `${label} (Convex Hull)`,
     toleranceMm: tol,
     cutDepth,
-    contours,
+    contours: [finalContour],
   };
+}
+
+export interface FoamBooleanPolygon {
+  outer: Array<[number, number]>;
+  holes: Array<Array<[number, number]>>;
+}
+
+export interface FoamBooleanTier {
+  cutDepth: number;
+  elevationY: number;
+  polygons: FoamBooleanPolygon[];
+}
+
+export function getFoamCutoutBaseSize(c: FoamCutout): { width: number; depth: number } {
+  if (c.kind === 'rect') {
+    return { width: c.width, depth: c.depth };
+  }
+  if (c.kind === 'circle') {
+    return { width: c.radius * 2, depth: c.radius * 2 };
+  }
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minZ = Infinity;
+  let maxZ = -Infinity;
+  for (const loop of c.contours) {
+    for (const [x, z] of loop) {
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      if (z < minZ) minZ = z;
+      if (z > maxZ) maxZ = z;
+    }
+  }
+  if (!Number.isFinite(minX)) return { width: 20, depth: 20 };
+  return { width: Math.max(4, maxX - minX), depth: Math.max(4, maxZ - minZ) };
+}
+
+export function expandFoamCutoutInstances(
+  c: FoamCutout
+): Array<{ dx: number; dz: number; ix: number; iz: number }> {
+  const arr = c.arrayRepeat;
+  if (!arr) return [{ dx: 0, dz: 0, ix: 0, iz: 0 }];
+  const countX = Math.max(1, Math.min(24, Math.round(arr.countX || 1)));
+  const countZ = Math.max(1, Math.min(24, Math.round(arr.countZ || 1)));
+  if (countX === 1 && countZ === 1) return [{ dx: 0, dz: 0, ix: 0, iz: 0 }];
+
+  const scale = Math.max(0.05, Number.isFinite(arr.offsetScale) ? arr.offsetScale : 1);
+  const stepX = (Number.isFinite(arr.offsetX) ? arr.offsetX : 0) * scale;
+  const stepZ = (Number.isFinite(arr.offsetZ) ? arr.offsetZ : 0) * scale;
+  const startX = arr.centered ? -((countX - 1) * stepX) * 0.5 : 0;
+  const startZ = arr.centered ? -((countZ - 1) * stepZ) * 0.5 : 0;
+
+  const instances: Array<{ dx: number; dz: number; ix: number; iz: number }> = [];
+  for (let ix = 0; ix < countX; ix++) {
+    const dx = Number((startX + ix * stepX).toFixed(4));
+    for (let iz = 0; iz < countZ; iz++) {
+      const dz = Number((startZ + iz * stepZ).toFixed(4));
+      instances.push({ dx, dz, ix, iz });
+    }
+  }
+  return instances;
+}
+
+export function bakeFoamCutoutArray(
+  foamState: FoamDesignState,
+  cutoutId: string
+): FoamDesignState {
+  const nextCutouts: FoamCutout[] = [];
+  for (const c of foamState.cutouts) {
+    if (c.id !== cutoutId || !c.arrayRepeat) {
+      nextCutouts.push(c);
+      continue;
+    }
+    const instances = expandFoamCutoutInstances(c);
+    if (instances.length <= 1) {
+      const copy = { ...c };
+      delete copy.arrayRepeat;
+      nextCutouts.push(copy);
+      continue;
+    }
+    instances.forEach((inst, idx) => {
+      const suffix = ` #${idx + 1}`;
+      if (c.kind === 'rect') {
+        nextCutouts.push({
+          id: `${c.id}_inst_${idx}`,
+          kind: 'rect',
+          cx: Number((c.cx + inst.dx).toFixed(2)),
+          cz: Number((c.cz + inst.dz).toFixed(2)),
+          width: c.width,
+          depth: c.depth,
+          cornerRadius: c.cornerRadius,
+          cutDepth: c.cutDepth,
+          label: `${c.label}${suffix}`,
+        });
+      } else if (c.kind === 'circle') {
+        nextCutouts.push({
+          id: `${c.id}_inst_${idx}`,
+          kind: 'circle',
+          cx: Number((c.cx + inst.dx).toFixed(2)),
+          cz: Number((c.cz + inst.dz).toFixed(2)),
+          radius: c.radius,
+          cutDepth: c.cutDepth,
+          label: `${c.label}${suffix}`,
+        });
+      } else {
+        nextCutouts.push({
+          id: `${c.id}_inst_${idx}`,
+          kind: 'sdf',
+          sourceMeshId: c.sourceMeshId,
+          label: `${c.label}${suffix}`,
+          toleranceMm: c.toleranceMm,
+          cutDepth: c.cutDepth,
+          contours: c.contours.map((loop) =>
+            loop.map(([x, z]) => [Number((x + inst.dx).toFixed(3)), Number((z + inst.dz).toFixed(3))] as [number, number])
+          ),
+        });
+      }
+    });
+  }
+  return { ...foamState, cutouts: nextCutouts };
+}
+
+function cutoutToPolygons(c: FoamCutout): Polygon[] {
+  const instances = expandFoamCutoutInstances(c);
+  const polys: Polygon[] = [];
+  if (c.kind === 'rect') {
+    for (const inst of instances) {
+      const ring = toClosedRing(
+        buildRoundedRectContour(
+          c.cx + inst.dx,
+          c.cz + inst.dz,
+          c.width,
+          c.depth,
+          c.cornerRadius
+        )
+      );
+      if (ring) polys.push([ring]);
+    }
+    return polys;
+  }
+  if (c.kind === 'circle') {
+    for (const inst of instances) {
+      const ring = toClosedRing(
+        buildCircleContour(c.cx + inst.dx, c.cz + inst.dz, c.radius, 48)
+      );
+      if (ring) polys.push([ring]);
+    }
+    return polys;
+  }
+  for (const inst of instances) {
+    for (const loop of c.contours) {
+      const translated: Array<[number, number]> = loop.map(([x, z]) => [x + inst.dx, z + inst.dz]);
+      const ring = toClosedRing(translated);
+      if (ring) polys.push([ring]);
+    }
+  }
+  return polys;
+}
+
+function safeUnionAll(polys: Polygon[]): MultiPolygon {
+  if (polys.length === 0) return [];
+  if (polys.length === 1) return [polys[0]];
+  try {
+    return polygonClipping.union(polys[0], ...polys.slice(1));
+  } catch {
+    let acc: MultiPolygon = [polys[0]];
+    for (let i = 1; i < polys.length; i++) {
+      try {
+        acc = polygonClipping.union(acc, polys[i]);
+      } catch {
+        // Skip malformed operand without breaking remaining cuts
+      }
+    }
+    return acc;
+  }
+}
+
+/**
+ * Evaluates true 2.5D subtractive Boolean CSG hierarchy across all foam cutouts:
+ * At every (x, z), remaining foam elevation is `foamH - max_{c covering (x,z)} cutDepth_c`.
+ * Deeper cuts cleanly remove shallower material above them, and shallower pockets never
+ * overlap or bury deeper pockets, yielding mutually disjoint, 100% manifold tier solids.
+ */
+export function buildFoamBooleanTiers(
+  foamState: FoamDesignState,
+  foamL: number,
+  foamW: number
+): FoamBooleanTier[] {
+  const foamH = foamState.foamHeight;
+  const hx = roundCoord(foamL / 2);
+  const hz = roundCoord(foamW / 2);
+  const domainPoly: Polygon = [
+    [
+      [-hx, -hz],
+      [hx, -hz],
+      [hx, hz],
+      [-hx, hz],
+      [-hx, -hz],
+    ],
+  ];
+
+  const entries: Array<{ depth: number; polys: Polygon[] }> = [];
+  for (const c of foamState.cutouts) {
+    const depth = Math.min(foamH, Math.max(0, Number(c.cutDepth.toFixed(2))));
+    if (depth <= 0.05) continue;
+    const polys = cutoutToPolygons(c);
+    if (polys.length > 0) {
+      entries.push({ depth, polys });
+    }
+  }
+
+  if (entries.length === 0) {
+    return [
+      {
+        cutDepth: 0,
+        elevationY: foamH,
+        polygons: [
+          {
+            outer: [
+              [-hx, -hz],
+              [hx, -hz],
+              [hx, hz],
+              [-hx, hz],
+            ],
+            holes: [],
+          },
+        ],
+      },
+    ];
+  }
+
+  // Group into sorted ascending unique depth thresholds (merge depths within 0.05 mm)
+  const rawDepths = entries.map((e) => e.depth).sort((a, b) => a - b);
+  const depths: number[] = [];
+  for (const d of rawDepths) {
+    if (depths.length === 0 || d - depths[depths.length - 1] > 0.05) {
+      depths.push(d);
+    }
+  }
+
+  // U_i = union of all cutouts with depth >= d_i - 0.05, clipped to foam domain
+  const unions: MultiPolygon[] = depths.map((dThreshold) => {
+    const activePolys: Polygon[] = [];
+    for (const e of entries) {
+      if (e.depth >= dThreshold - 0.05) {
+        for (const p of e.polys) activePolys.push(p);
+      }
+    }
+    const merged = safeUnionAll(activePolys);
+    if (merged.length === 0) return [];
+    try {
+      return polygonClipping.intersection(domainPoly, merged);
+    } catch {
+      return merged;
+    }
+  });
+
+  const tiers: FoamBooleanTier[] = [];
+
+  // Tier 0: Uncut top surface (domain \ U_0)
+  try {
+    const topMp =
+      unions[0].length > 0 ? polygonClipping.difference(domainPoly, unions[0]) : [domainPoly];
+    const topPolys = multiPolygonToBooleanPolygons(topMp);
+    if (topPolys.length > 0) {
+      tiers.push({
+        cutDepth: 0,
+        elevationY: foamH,
+        polygons: topPolys,
+      });
+    }
+  } catch {
+    tiers.push({
+      cutDepth: 0,
+      elevationY: foamH,
+      polygons: multiPolygonToBooleanPolygons([domainPoly]),
+    });
+  }
+
+  // Stepped recessed tiers: Tier (i+1) = U_i \ U_{i+1} at elevation foamH - depths[i]
+  for (let i = 0; i < depths.length; i++) {
+    const cutDepth = depths[i];
+    const elevationY = Number(Math.max(0, foamH - cutDepth).toFixed(3));
+    if (elevationY <= 0.2) continue;
+
+    const currentUnion = unions[i];
+    if (currentUnion.length === 0) continue;
+
+    let tierMp: MultiPolygon;
+    if (i + 1 < unions.length && unions[i + 1].length > 0) {
+      try {
+        tierMp = polygonClipping.difference(currentUnion, unions[i + 1]);
+      } catch {
+        tierMp = currentUnion;
+      }
+    } else {
+      tierMp = currentUnion;
+    }
+
+    const tierPolys = multiPolygonToBooleanPolygons(tierMp);
+    if (tierPolys.length > 0) {
+      tiers.push({
+        cutDepth,
+        elevationY,
+        polygons: tierPolys,
+      });
+    }
+  }
+
+  return tiers;
 }
 
 function chainMarchingSegments(
@@ -978,22 +1520,68 @@ export function buildFoamTechnicalDieline(
   let cutLengthMm = (innerL + innerW) * 2;
   let cutoutAreaMm2 = 0;
 
-  for (const c of foamState.cutouts) {
-    if (c.kind === 'rect') {
-      const contour = buildRoundedRectContour(c.cx, c.cz, c.width, c.depth, c.cornerRadius);
-      for (let i = 0; i < contour.length; i++) {
-        const a = contour[i];
-        const b = contour[(i + 1) % contour.length];
-        entities.push({ kind: 'line', layer: 'CUT', x1: a[0], y1: a[1], x2: b[0], y2: b[1] });
-        cutLengthMm += Math.hypot(b[0] - a[0], b[1] - a[1]);
+  // Emit non-overlapping Boolean cut boundaries across all stepped depth tiers
+  const booleanTiers = buildFoamBooleanTiers(foamState, innerL, innerW);
+  const emittedCutKeys = new Set<string>();
+  const addCutLoop = (pts: Array<[number, number]>) => {
+    for (let i = 0; i < pts.length; i++) {
+      const a = pts[i];
+      const b = pts[(i + 1) % pts.length];
+      const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      if (len < 0.01) continue;
+      // Skip segments lying directly on outer cuboid perimeter
+      const onPerimeter =
+        (Math.abs(a[0] - hx) < 0.02 && Math.abs(b[0] - hx) < 0.02) ||
+        (Math.abs(a[0] + hx) < 0.02 && Math.abs(b[0] + hx) < 0.02) ||
+        (Math.abs(a[1] - hz) < 0.02 && Math.abs(b[1] - hz) < 0.02) ||
+        (Math.abs(a[1] + hz) < 0.02 && Math.abs(b[1] + hz) < 0.02);
+      if (onPerimeter) continue;
+      const k1 = `${Math.round(a[0] * 100)},${Math.round(a[1] * 100)}`;
+      const k2 = `${Math.round(b[0] * 100)},${Math.round(b[1] * 100)}`;
+      const segKey = k1 < k2 ? `${k1}|${k2}` : `${k2}|${k1}`;
+      if (emittedCutKeys.has(segKey)) continue;
+      emittedCutKeys.add(segKey);
+      entities.push({ kind: 'line', layer: 'CUT', x1: a[0], y1: a[1], x2: b[0], y2: b[1] });
+      cutLengthMm += len;
+    }
+  };
+
+  for (const tier of booleanTiers) {
+    if (tier.cutDepth === 0) {
+      // Top rim holes = overall outer pocket footprint
+      for (const poly of tier.polygons) {
+        for (const hole of poly.holes) {
+          addCutLoop(hole);
+          cutoutAreaMm2 += Math.abs(polygonArea(hole));
+        }
       }
-      cutoutAreaMm2 += c.width * c.depth;
+    } else {
+      // Stepped pocket boundaries & deeper inner pocket holes
+      for (const poly of tier.polygons) {
+        addCutLoop(poly.outer);
+        for (const hole of poly.holes) {
+          addCutLoop(hole);
+        }
+      }
+    }
+  }
+
+  // Keep per-cutout technical dimension callouts for CNC spec readability
+  let totalInstanceCount = 0;
+  for (const c of foamState.cutouts) {
+    const instances = expandFoamCutoutInstances(c);
+    totalInstanceCount += instances.length;
+    const arrayTag =
+      instances.length > 1
+        ? ` · ${Math.max(1, c.arrayRepeat?.countX ?? 1)}×${Math.max(1, c.arrayRepeat?.countZ ?? 1)} ARRAY`
+        : '';
+    if (c.kind === 'rect') {
       entities.push({
         kind: 'text',
         layer: 'DIMENSIONS',
         x: c.cx,
         y: c.cz - 2.2,
-        text: `${fmt(c.width)} x ${fmt(c.depth)}`,
+        text: `${fmt(c.width)} x ${fmt(c.depth)}${arrayTag}`,
         size: 3.1,
         align: 'center',
       });
@@ -1007,15 +1595,12 @@ export function buildFoamTechnicalDieline(
         align: 'center',
       });
     } else if (c.kind === 'circle') {
-      entities.push({ kind: 'circle', layer: 'CUT', cx: c.cx, cy: c.cz, r: c.radius });
-      cutLengthMm += 2 * Math.PI * c.radius;
-      cutoutAreaMm2 += Math.PI * c.radius * c.radius;
       entities.push({
         kind: 'text',
         layer: 'DIMENSIONS',
         x: c.cx,
         y: c.cz - 2.0,
-        text: `DIA ${fmt(c.radius * 2)}`,
+        text: `DIA ${fmt(c.radius * 2)}${arrayTag}`,
         size: 3.0,
         align: 'center',
       });
@@ -1029,16 +1614,6 @@ export function buildFoamTechnicalDieline(
         align: 'center',
       });
     } else {
-      for (const loop of c.contours) {
-        for (let i = 0; i < loop.length; i++) {
-          const a = loop[i];
-          const b = loop[(i + 1) % loop.length];
-          entities.push({ kind: 'line', layer: 'CUT', x1: a[0], y1: a[1], x2: b[0], y2: b[1] });
-          cutLengthMm += Math.hypot(b[0] - a[0], b[1] - a[1]);
-        }
-        cutoutAreaMm2 += Math.abs(polygonArea(loop));
-      }
-      // Label centroid of primary SDF contour
       const first = c.contours[0];
       if (first && first.length > 0) {
         let sx = 0;
@@ -1054,7 +1629,7 @@ export function buildFoamTechnicalDieline(
           layer: 'DIMENSIONS',
           x: sx,
           y: sz - 2.2,
-          text: `${c.label} (+${c.toleranceMm.toFixed(1)}mm)`,
+          text: `${c.label} (+${c.toleranceMm.toFixed(1)}mm)${arrayTag}`,
           size: 2.9,
           align: 'center',
         });
@@ -1137,7 +1712,7 @@ export function buildFoamTechnicalDieline(
         cutLengthMm,
         creaseLengthMm: 0,
         areaSqM: Math.max(0, innerL * innerW - cutoutAreaMm2) / 1_000_000,
-        notes: `${foamState.cutouts.length} boolean cutouts · Block H ${fmt(foamState.foamHeight)}`,
+        notes: `${totalInstanceCount} boolean cavities (${foamState.cutouts.length} features) · Block H ${fmt(foamState.foamHeight)}`,
       },
     ],
     wrapPlacements: [],

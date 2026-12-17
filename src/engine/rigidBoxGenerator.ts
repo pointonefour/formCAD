@@ -959,11 +959,12 @@ function buildMagneticOuterCase(
   const wT = params.wrapThickness;
   const turnIn = params.wrapTurnIn;
 
-  // Standard luxury magnetic clamshell overhang beyond inner tray
-  const lipOverhang = Math.max(2.5, T * 1.25);
+  // Standard luxury magnetic clamshell overhang beyond inner tray (clears front flap board thickness)
+  const clear = params.fitClearance;
+  const lipOverhang = Math.max(4.0, T + 2 * wT + clear + 1.2);
   const coverL = trayOuterL + 2 * lipOverhang;
-  const coverW = trayOuterW + lipOverhang; // spine edge aligns flush, 3 other edges overhang
-  const spineW = trayOuterH + 2 * wT + T * 0.5;
+  const coverW = trayOuterW + lipOverhang; // spine edge aligns flush, front edge clears magnetic flap
+  const spineW = trayOuterH + 2 * T + 2 * wT + clear;
   const flapW = Math.max(25, params.magneticFlap);
 
   // Automatic hinge gutter width between rigid boards so 90° folds don't bind or tear wrap

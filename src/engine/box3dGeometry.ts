@@ -582,6 +582,28 @@ export function buildFoldingTray(opts: {
   return { slabs, hinges };
 }
 
+function stagedPickPlace(
+  progress: number,
+  tStart: number,
+  tUpEnd: number,
+  tTravelEnd: number,
+  tDownEnd: number,
+  flatPos: { x: number; y: number; z: number },
+  targetPos: { x: number; y: number; z: number },
+  clearY: number
+): { x: number; y: number; z: number; pUp: number; pTravel: number; pDown: number } {
+  const pUp = easeInOut((progress - tStart) / Math.max(1e-4, tUpEnd - tStart));
+  const pTravel = easeInOut((progress - tUpEnd) / Math.max(1e-4, tTravelEnd - tUpEnd));
+  const pDown = easeInOut((progress - tTravelEnd) / Math.max(1e-4, tDownEnd - tTravelEnd));
+
+  const x = flatPos.x + (targetPos.x - flatPos.x) * pTravel;
+  const z = flatPos.z + (targetPos.z - flatPos.z) * pTravel;
+  const yBeforeDown = flatPos.y + (clearY - flatPos.y) * pUp;
+  const y = yBeforeDown + (targetPos.y - clearY) * pDown;
+
+  return { x, y, z, pUp, pTravel, pDown };
+}
+
 export function buildBox3DScene(
   params: BoxParams,
   simProgress: number,
@@ -600,14 +622,13 @@ export function buildBox3DScene(
   const clear = params.fitClearance;
   const isVGroove = params.creaseMethod === 'v-groove';
 
-  // Longest-chain-first rigid tray fold progression:
+  // Longest-chain-first rigid tray fold progression (0..54%):
   // 1) Flap-carrying walls (longer chain: wall -> 2 glue flaps) fold 90°
   // 2) Corner glue flaps tuck inward 90°
   // 3) Plain walls (shorter chain) close 90° cleanly over tucked glue flaps
-  const pLongWalls = easeInOut(simProgress / 24);
-  const pFlaps = easeInOut((simProgress - 24) / 22);
-  const pShortWalls = easeInOut((simProgress - 46) / 22);
-  const pAssemble = easeInOut((simProgress - 68) / 32);
+  const pLongWalls = easeInOut(simProgress / 20);
+  const pFlaps = easeInOut((simProgress - 18) / 18);
+  const pShortWalls = easeInOut((simProgress - 36) / 18);
 
   const longWallFoldRad = pLongWalls * (Math.PI / 2);
   const shortWallFoldRad = pShortWalls * (Math.PI / 2);
@@ -620,8 +641,6 @@ export function buildBox3DScene(
 
   if (params.style === 'rte') {
     const m = computeRteMetrics(params);
-    // Longer-chain / inner-tucking side (LeftSide -> SideGlueFlap + 2 dust flaps) folds first
-    // so Back Panel closes cleanly over the tucked SideGlueFlap
     const pLeft = easeInOut(simProgress / 16);
     const pSideGlue = easeInOut((simProgress - 14) / 14);
     const pRight = easeInOut((simProgress - 20) / 12);
@@ -630,14 +649,12 @@ export function buildBox3DScene(
     const pBotDust = easeInOut((simProgress - 42) / 14);
     const pTopDust = easeInOut((simProgress - 44) / 14);
 
-    // Bottom end closes first (child Glue Flap / Tongue pre-folds cleanly before Cover finishes)
     const pBotTip = easeInOut((simProgress - 58) / 10);
     const pBotCover = easeInOut((simProgress - 62) / 14);
 
-    // Top end closes last (Top Tongue pre-folds cleanly before Top Cover finishes)
-    const pTopTip = easeInOut((simProgress - 76) / 9);
-    const pTopCover = easeInOut((simProgress - 80) / 12);
-    const pStand = easeInOut((simProgress - 72) / 28);
+    const pTopTip = easeInOut((simProgress - 82) / 8);
+    const pTopCover = easeInOut((simProgress - 86) / 14);
+    const pStand = easeInOut((simProgress - 68) / 22);
 
     const leftRad = pLeft * (Math.PI / 2);
     const sideGlueRad = pSideGlue * (Math.PI / 2);
@@ -655,7 +672,7 @@ export function buildBox3DScene(
     const bodyZ1 = m.bodyH / 2;
 
     const cartonCol = '#F1F5F9';
-    const cartonEdge = '#334155';
+    const cartonEdge = '#475569';
     const rootTransform = matRotX(standRad);
 
     const toCartonUv = (xMm: number, yMm: number): [number, number] => [
@@ -679,7 +696,7 @@ export function buildBox3DScene(
       },
     });
 
-    // 1. Front Panel (centered flat at origin, stands up to face +Z)
+    // 1. Front Panel
     allSlabs.push({
       x0: -m.pMain / 2,
       x1: m.pMain / 2,
@@ -695,7 +712,7 @@ export function buildBox3DScene(
       uvFaces: makeCartonUv(m.x2, m.x3, m.y0, m.y1),
     });
 
-    // 2. Left Side Panel (carries SideGlueFlap + 2 dust flaps -> folds first)
+    // 2. Left Side Panel
     const leftMat = matMul(
       rootTransform,
       matMul(matTranslate(-m.pMain / 2, 0, 0), matRotZ(leftRad))
@@ -721,7 +738,7 @@ export function buildBox3DScene(
       color: '#2563EB',
     });
 
-    // 3. Side Glue Flap (tucks cleanly inward before Back Panel closes over it)
+    // 3. Side Glue Flap
     const glueMat = matMul(
       leftMat,
       matMul(matTranslate(-m.pSide + T * pSideGlue, -T * pSideGlue, 0), matRotZ(sideGlueRad))
@@ -772,7 +789,7 @@ export function buildBox3DScene(
       color: '#2563EB',
     });
 
-    // 5. Back Panel (closes over SideGlueFlap)
+    // 5. Back Panel
     const backMat = matMul(
       rightMat,
       matMul(matTranslate(m.pSide, 0, 0), matRotZ(-backRad))
@@ -798,7 +815,7 @@ export function buildBox3DScene(
       color: '#2563EB',
     });
 
-    // 6. Four Dust Flaps (inset by T inside ends so top & bottom covers seat flush outside)
+    // 6. Four Dust Flaps
     const leftTopDustMat = matMul(
       leftMat,
       matMul(matTranslate(0, -T * pTopDust, bodyZ0 + T * pTopDust), matRotX(-topDustRad))
@@ -875,7 +892,7 @@ export function buildBox3DScene(
       uvFaces: makeCartonUv(m.x3 + m.dustRelief, m.x4 - m.dustRelief, m.y1, m.yBotDust),
     });
 
-    // 7. Top Tuck Cover & Tongue (hinged off Back Panel top edge)
+    // 7. Top Tuck Cover & Tongue
     const topCoverMat = matMul(
       backMat,
       matMul(matTranslate(0, 0, bodyZ0), matRotX(-topCoverRad))
@@ -920,7 +937,7 @@ export function buildBox3DScene(
       uvFaces: makeCartonUv(m.x4 + m.tongueInset, m.x5 - m.tongueInset, m.yTopTip, m.yTopCover),
     });
 
-    // 8. Bottom Closure (Front Panel bottom): Cover + Converted Tapered Bottom Glue Flap OR Bottom Tuck Tongue
+    // 8. Bottom Closure
     const botCoverMat = matMul(
       rootTransform,
       matMul(matTranslate(-m.pMain / 2, 0, bodyZ1), matRotX(botCoverRad))
@@ -965,23 +982,27 @@ export function buildBox3DScene(
       uvFaces: makeCartonUv(m.x2 + m.tongueInset, m.x3 - m.tongueInset, m.yBotCover, m.yBotTip),
     });
 
-    const pInsert = easeInOut((simProgress - 48) / 24);
-    const rteCavityMat = matMul(
-      rootTransform,
-      matMul(
-        matTranslate(0, -T - m.pSide / 2, m.bodyH / 2 - T - (1 - pInsert) * 45),
-        matRotX(-Math.PI / 2)
-      )
+    // Compartment sits flat on review pad at (compPadX, 0, 0), lifts 90° up, travels over open top, drops 90° into bottom
+    const compPadX = -(m.totalW * 0.5 + params.length * 0.5 + 32);
+    const compPos = stagedPickPlace(
+      simProgress,
+      58,
+      66,
+      74,
+      82,
+      { x: compPadX, y: 0, z: 0 },
+      { x: 0, y: -m.bodyH / 2 + T, z: -T - m.pSide / 2 },
+      m.bodyH / 2 + 32
     );
 
     return {
       slabs: allSlabs,
       hinges: allHinges,
-      sceneScaleRef: Math.max(m.totalW * 0.72, m.bodyH + m.tuckCoverH * 1.4, 180),
+      sceneScaleRef: Math.max(m.totalW * 0.85, m.bodyH + m.tuckCoverH * 1.4, 220),
       wallFoldRad: easeInOut(simProgress / 42) * (Math.PI / 2),
       flapFoldRad: topDustRad,
-      cavityRootTransform: rteCavityMat,
-      compartmentSeatProgress: pInsert,
+      cavityRootTransform: matTranslate(compPos.x, compPos.y, compPos.z),
+      compartmentSeatProgress: compPos.pDown,
     };
   }
 
@@ -994,18 +1015,16 @@ export function buildBox3DScene(
     const lidInnerL = params.length + 2 * lidInnerOffset + 2 * T;
     const lidInnerW = params.width + 2 * lidInnerOffset;
     const lidOuterL = lidInnerL + 2 * T;
+    const lidOuterH = params.lidHeight + T;
 
-    const flatSpacing = (baseOuterL + lidOuterL) * 0.5 + baseOuterH + params.lidHeight + 40;
-    const baseX = -flatSpacing * 0.5 * (1 - pAssemble);
-    const lidX = flatSpacing * 0.5 * (1 - pAssemble);
-
-    const lidFlipRad = pAssemble * Math.PI;
-    const lidHoverY = Math.sin(pAssemble * Math.PI) * (baseOuterH + params.lidHeight + 35);
-    const lidTargetY = baseOuterH + wT + clear;
-    const lidY = pAssemble * lidTargetY + lidHoverY;
+    // Review layout on Y=0: Base centered at (0,0,0), Compartment on left (-X), Lid on right (+X)
+    const baseFlatHalfL = baseOuterL * 0.5 + baseOuterH;
+    const lidFlatHalfL = lidOuterL * 0.5 + lidOuterH;
+    const lidFlatX = baseFlatHalfL + lidFlatHalfL + 36;
+    const compFlatX = -(baseFlatHalfL + params.length * 0.5 + 36);
 
     const baseTray = buildFoldingTray({
-      rootTransform: matTranslate(baseX, 0, 0),
+      rootTransform: matTranslate(0, 0, 0),
       innerL: params.length,
       innerW: params.width,
       innerH: params.height,
@@ -1020,7 +1039,7 @@ export function buildBox3DScene(
       flapFoldRad,
       boardColor: '#E2E8F0',
       flapColor: flapCol,
-      edgeColor: '#334155',
+      edgeColor: '#475569',
       partGroup: 'base',
       objectPrefix: 'BASE_01',
       wrapTarget: 'base',
@@ -1031,7 +1050,35 @@ export function buildBox3DScene(
     allSlabs.push(...baseTray.slabs);
     allHinges.push(...baseTray.hinges);
 
-    const lidRoot = matMul(matTranslate(lidX, lidY, 0), matRotX(lidFlipRad));
+    // Compartment: lifts 90° UP -> travels horizontally along +X -> drops 90° DOWN into base
+    const compClearY = baseOuterH + 22;
+    const compPos = stagedPickPlace(
+      simProgress,
+      52,
+      58,
+      67,
+      74,
+      { x: compFlatX, y: 0, z: 0 },
+      { x: 0, y: T, z: 0 },
+      compClearY
+    );
+
+    // Lid: lifts 90° UP -> travels horizontally along -X (flipping 180° upright cleanly clear of base) -> drops 90° DOWN onto box
+    const lidClearY = baseOuterH + lidOuterH + 30;
+    const lidTargetY = baseOuterH + wT + clear;
+    const lidPos = stagedPickPlace(
+      simProgress,
+      72,
+      78,
+      90,
+      100,
+      { x: lidFlatX, y: 0, z: 0 },
+      { x: 0, y: lidTargetY, z: 0 },
+      lidClearY
+    );
+    const lidFlipRad = lidPos.pTravel * Math.PI;
+    const lidRoot = matMul(matTranslate(lidPos.x, lidPos.y, lidPos.z), matRotX(lidFlipRad));
+
     const lidTray = buildFoldingTray({
       rootTransform: lidRoot,
       innerL: lidInnerL,
@@ -1059,15 +1106,18 @@ export function buildBox3DScene(
     allSlabs.push(...lidTray.slabs);
     allHinges.push(...lidTray.hinges);
 
-    const pInsert = easeInOut((simProgress - 48) / 22);
     return {
       slabs: allSlabs,
       hinges: allHinges,
-      sceneScaleRef: Math.max(baseOuterL + baseOuterH * 2, baseOuterW + baseOuterH * 2, 220),
+      sceneScaleRef: Math.max(
+        baseOuterL + lidOuterL + baseOuterH * 2 + 60,
+        baseOuterW + baseOuterH * 2 + 40,
+        280
+      ),
       wallFoldRad,
       flapFoldRad,
-      cavityRootTransform: matTranslate(baseX, T + (1 - pInsert) * 38, 0),
-      compartmentSeatProgress: pInsert,
+      cavityRootTransform: matTranslate(compPos.x, compPos.y, compPos.z),
+      compartmentSeatProgress: compPos.pDown,
     };
   }
 
@@ -1076,16 +1126,20 @@ export function buildBox3DScene(
     const baseInnerL = params.length + 2 * T + 2 * neckWrapClear + 2 * T;
     const baseInnerW = params.width + 2 * T + 2 * neckWrapClear + 2 * T;
     const baseOuterL = baseInnerL + 2 * T;
+    const baseOuterW = baseInnerW + 2 * T;
     const baseOuterH = params.height + T;
     const lidOuterH = params.lidHeight + T;
     const neckH = Math.max(15, params.height + params.shoulderReveal + params.lidHeight - 2.5);
 
-    const pNeckSeat = easeInOut((simProgress - 68) / 18);
-    const pLidSeat = easeInOut((simProgress - 76) / 24);
-    const spreadBase = (baseOuterL + baseOuterH * 2 + 45) * (1 - pNeckSeat);
+    const baseFlatHalfL = baseOuterL * 0.5 + baseOuterH;
+    const baseFlatHalfW = baseOuterW * 0.5 + baseOuterH;
+    const neckFlatX = -(baseFlatHalfL + params.length * 0.5 + neckH + 34);
+    const lidFlatX = +(baseFlatHalfL + baseOuterL * 0.5 + lidOuterH + 34);
+    const compFlatZ = +(baseFlatHalfW + params.width * 0.5 + 34);
 
+    // Base stays grounded at origin
     const baseTray = buildFoldingTray({
-      rootTransform: matTranslate(-spreadBase, 0, 0),
+      rootTransform: matTranslate(0, 0, 0),
       innerL: baseInnerL,
       innerW: baseInnerW,
       innerH: params.height,
@@ -1100,7 +1154,7 @@ export function buildBox3DScene(
       flapFoldRad,
       boardColor: '#E2E8F0',
       flapColor: flapCol,
-      edgeColor: '#334155',
+      edgeColor: '#475569',
       partGroup: 'base',
       objectPrefix: 'BASE_01',
       wrapTarget: 'base',
@@ -1111,9 +1165,19 @@ export function buildBox3DScene(
     allSlabs.push(...baseTray.slabs);
     allHinges.push(...baseTray.hinges);
 
-    const neckY = pNeckSeat * T + Math.sin(pNeckSeat * Math.PI) * (baseOuterH + 25);
+    // Neck: lifts 90° UP -> travels horizontally from -X to 0 -> drops 90° DOWN into Base
+    const neckPos = stagedPickPlace(
+      simProgress,
+      50,
+      55,
+      62,
+      68,
+      { x: neckFlatX, y: 0, z: 0 },
+      { x: 0, y: T, z: 0 },
+      baseOuterH + 24
+    );
     const neckTray = buildFoldingTray({
-      rootTransform: matTranslate(spreadBase, neckY, 0),
+      rootTransform: matTranslate(neckPos.x, neckPos.y, neckPos.z),
       innerL: params.length,
       innerW: params.width,
       innerH: neckH,
@@ -1139,13 +1203,33 @@ export function buildBox3DScene(
     allSlabs.push(...neckTray.slabs);
     allHinges.push(...neckTray.hinges);
 
-    const lidFlipRad = pLidSeat * Math.PI;
-    const lidY =
-      pLidSeat * (baseOuterH + params.shoulderReveal + lidOuterH) +
-      Math.sin(pLidSeat * Math.PI) * 55;
-    const lidZ = (1 - pLidSeat) * -(baseOuterL + lidOuterH * 2 + 40);
+    // Compartment / Foam: lifts 90° UP -> travels along -Z over Neck -> drops 90° DOWN inside Neck
+    const compPos = stagedPickPlace(
+      simProgress,
+      66,
+      71,
+      77,
+      82,
+      { x: 0, y: 0, z: compFlatZ },
+      { x: 0, y: 2 * T, z: 0 },
+      T + neckH + 26
+    );
+
+    // Lid: lifts 90° UP -> travels horizontally while flipping 180° -> drops 90° DOWN onto Shoulder
+    const lidTargetY = baseOuterH + params.shoulderReveal + lidOuterH;
+    const lidPos = stagedPickPlace(
+      simProgress,
+      80,
+      85,
+      93,
+      100,
+      { x: lidFlatX, y: 0, z: 0 },
+      { x: 0, y: lidTargetY, z: 0 },
+      lidTargetY + 32
+    );
+    const lidFlipRad = lidPos.pTravel * Math.PI;
     const lidTray = buildFoldingTray({
-      rootTransform: matMul(matTranslate(0, lidY, lidZ), matRotX(lidFlipRad)),
+      rootTransform: matMul(matTranslate(lidPos.x, lidPos.y, lidPos.z), matRotX(lidFlipRad)),
       innerL: baseInnerL,
       innerW: baseInnerW,
       innerH: params.lidHeight,
@@ -1171,15 +1255,14 @@ export function buildBox3DScene(
     allSlabs.push(...lidTray.slabs);
     allHinges.push(...lidTray.hinges);
 
-    const pInsert = easeInOut((simProgress - 48) / 22);
     return {
       slabs: allSlabs,
       hinges: allHinges,
-      sceneScaleRef: Math.max(baseOuterL + baseOuterH * 2, 260),
+      sceneScaleRef: Math.max(baseOuterL * 2.6 + baseOuterH * 2, baseOuterW * 2.2, 320),
       wallFoldRad,
       flapFoldRad,
-      cavityRootTransform: matTranslate(spreadBase, neckY + T + (1 - pInsert) * 38, 0),
-      compartmentSeatProgress: pInsert,
+      cavityRootTransform: matTranslate(compPos.x, compPos.y, compPos.z),
+      compartmentSeatProgress: compPos.pDown,
     };
   }
 
@@ -1187,24 +1270,37 @@ export function buildBox3DScene(
     const trayOuterL = params.length + 2 * T;
     const trayOuterW = params.width + 2 * T;
     const trayOuterH = params.height + T;
-    const lip = Math.max(2.5, T * 1.25);
+    const lip = Math.max(4.0, T + 2 * wT + clear + 1.2);
     const coverL = trayOuterL + 2 * lip;
     const coverW = trayOuterW + lip;
-    const spineW = trayOuterH + 2 * wT + T * 0.5;
+    const spineW = trayOuterH + 2 * T + 2 * wT + clear;
     const flapW = Math.max(25, params.magneticFlap);
-    const hingeGutter = 2 * T + 0.6;
+    const hingeGutter = Math.max(3.2, 2 * T + 0.6);
+    const wrapBridgeT = Math.max(0.4, wT * 2.4);
 
-    const pTrayLong = easeInOut(simProgress / 22);
-    const pTrayFlap = easeInOut((simProgress - 22) / 20);
-    const pTrayShort = easeInOut((simProgress - 42) / 18);
-    const pTraySeat = easeInOut((simProgress - 58) / 18);
+    // Book Case panels stay anchored at X = 0, flat along -Z at 0%
+    const trayFlatX = coverL * 0.5 + trayOuterL * 0.5 + trayOuterH + 34;
+    const compFlatX = -(coverL * 0.5 + params.length * 0.5 + 34);
+    const seatedTrayZ = -coverW * 0.5 + trayOuterW * 0.5 + wT;
 
-    const traySpreadX = (trayOuterL + trayOuterH * 2 + 50) * (1 - pTraySeat);
-    const trayLiftY = pTraySeat * T + Math.sin(pTraySeat * Math.PI) * 35;
-    const trayZ = pTraySeat * (lip * 0.5);
+    const pTrayLong = easeInOut(simProgress / 18);
+    const pTrayFlap = easeInOut((simProgress - 16) / 16);
+    const pTrayShort = easeInOut((simProgress - 32) / 18);
+
+    // Inner Tray: lifts 90° UP from +X pad -> travels over BackCover (flush to Spine) -> drops 90° DOWN onto BackCover
+    const trayPos = stagedPickPlace(
+      simProgress,
+      50,
+      54,
+      61,
+      66,
+      { x: trayFlatX, y: 0, z: 0 },
+      { x: 0, y: T, z: seatedTrayZ },
+      trayOuterH + 24
+    );
 
     const innerTray = buildFoldingTray({
-      rootTransform: matTranslate(traySpreadX, trayLiftY, trayZ),
+      rootTransform: matTranslate(trayPos.x, trayPos.y, trayPos.z),
       innerL: params.length,
       innerW: params.width,
       innerH: params.height,
@@ -1218,7 +1314,7 @@ export function buildBox3DScene(
       flapFoldRad: pTrayFlap * (Math.PI / 2),
       boardColor: '#E2E8F0',
       flapColor: flapCol,
-      edgeColor: '#334155',
+      edgeColor: '#475569',
       partGroup: 'base',
       objectPrefix: 'TRAY_01',
       wrapTarget: 'base',
@@ -1228,6 +1324,18 @@ export function buildBox3DScene(
     });
     allSlabs.push(...innerTray.slabs);
     allHinges.push(...innerTray.hinges);
+
+    // Compartment / Foam: lifts 90° UP from -X pad -> travels over seated Inner Tray -> drops 90° inside
+    const compPos = stagedPickPlace(
+      simProgress,
+      64,
+      68,
+      73,
+      78,
+      { x: compFlatX, y: 0, z: 0 },
+      { x: 0, y: 2 * T, z: seatedTrayZ },
+      trayOuterH + 30
+    );
 
     const turnIn = params.wrapTurnIn;
     const totalCaseBoardH =
@@ -1250,9 +1358,9 @@ export function buildBox3DScene(
       (yMm + caseSheetH / 2) / caseSheetH,
     ];
 
-    const caseX = -traySpreadX * 0.35;
-    const caseRoot = matTranslate(caseX, 0, 0);
+    const caseRoot = matTranslate(0, 0, 0);
 
+    // 1. Back Cover
     allSlabs.push({
       x0: -coverL / 2,
       x1: coverL / 2,
@@ -1262,7 +1370,7 @@ export function buildBox3DScene(
       z1: coverW / 2,
       m: caseRoot,
       color: '#CBD5E1',
-      edgeColor: '#334155',
+      edgeColor: '#475569',
       partGroup: 'case',
       objectName: 'CASE_01_BookCover',
       uvFaces: {
@@ -1278,16 +1386,42 @@ export function buildBox3DScene(
       },
     });
 
-    // Book Case chain (longest downstream chain folds first): Spine -> FrontCover -> MagneticFlap
-    const pSpine = easeInOut(simProgress / 35);
-    const pFrontCover = easeInOut((simProgress - 76) / 14);
+    // Joined Hinge Liner #1 (BackCover <-> Spine): bridges gutter smoothly with zero floating gap
+    const pSpine = easeInOut((simProgress - 28) / 28);
+    const pFrontCover = easeInOut((simProgress - 78) / 12);
     const pMagFlap = easeInOut((simProgress - 90) / 10);
 
     const spineAngle = pSpine * (Math.PI / 2);
-    const spineHingeZ = -coverW / 2 - hingeGutter * (1 - pSpine * 0.6);
+    const hinge1Span = hingeGutter * (1 - pSpine) + T * pSpine;
+    allSlabs.push({
+      x0: -coverL / 2,
+      x1: coverL / 2,
+      y0: 0,
+      y1: wrapBridgeT,
+      z0: -coverW / 2 - hinge1Span,
+      z1: -coverW / 2,
+      m: caseRoot,
+      color: '#94A3B8',
+      edgeColor: '#64748B',
+      partGroup: 'case',
+      objectName: 'CASE_01_HingeLiner',
+      uvFaces: {
+        0: {
+          target: 'case',
+          corners: [
+            toCaseUv(cBx0, backY1),
+            toCaseUv(cBx1, backY1),
+            toCaseUv(cBx1, spineY0),
+            toCaseUv(cBx0, spineY0),
+          ],
+        },
+      },
+    });
+
+    // 2. Spine (flush against BackCover -Z edge at p=1)
     const spineMat = matMul(
       caseRoot,
-      matMul(matTranslate(0, pSpine * T, spineHingeZ), matRotX(spineAngle))
+      matMul(matTranslate(0, 0, -coverW / 2 - hinge1Span), matRotX(spineAngle))
     );
     allSlabs.push({
       x0: -coverL / 2,
@@ -1298,7 +1432,7 @@ export function buildBox3DScene(
       z1: 0,
       m: spineMat,
       color: '#94A3B8',
-      edgeColor: '#1E293B',
+      edgeColor: '#334155',
       partGroup: 'case',
       objectName: 'CASE_01_BookCover',
       uvFaces: {
@@ -1314,11 +1448,42 @@ export function buildBox3DScene(
       },
     });
 
+    // Joined Hinge Liner #2 (Spine <-> FrontCover): tracks exact vector from Spine outer edge to FrontCover hinge
     const frontAngle = pFrontCover * (Math.PI / 2);
-    const frontHingeZ = -spineW - hingeGutter * (1 - pFrontCover * 0.6) - pFrontCover * T;
+    const h2Dy = pFrontCover * T;
+    const h2Dz = hingeGutter * (1 - pFrontCover);
+    const h2Len = Math.max(0.4, Math.hypot(h2Dy, h2Dz));
+    const h2Pitch = Math.atan2(h2Dy, h2Dz);
+    const h2Mat = matMul(spineMat, matMul(matTranslate(0, 0, -spineW), matRotX(h2Pitch)));
+    allSlabs.push({
+      x0: -coverL / 2,
+      x1: coverL / 2,
+      y0: 0,
+      y1: wrapBridgeT,
+      z0: -h2Len,
+      z1: 0,
+      m: h2Mat,
+      color: '#94A3B8',
+      edgeColor: '#64748B',
+      partGroup: 'case',
+      objectName: 'CASE_01_HingeLiner',
+      uvFaces: {
+        0: {
+          target: 'case',
+          corners: [
+            toCaseUv(cBx0, frontY0),
+            toCaseUv(cBx1, frontY0),
+            toCaseUv(cBx1, spineY1),
+            toCaseUv(cBx0, spineY1),
+          ],
+        },
+      },
+    });
+
+    // 3. Front Cover
     const frontMat = matMul(
       spineMat,
-      matMul(matTranslate(0, 0, frontHingeZ), matRotX(frontAngle))
+      matMul(matTranslate(0, h2Dy, -spineW - h2Dz), matRotX(frontAngle))
     );
     allSlabs.push({
       x0: -coverL / 2,
@@ -1345,11 +1510,42 @@ export function buildBox3DScene(
       },
     });
 
+    // Joined Hinge Liner #3 (FrontCover <-> MagneticFlap)
     const flapAngle = pMagFlap * (Math.PI / 2);
-    const flapHingeZ = -coverW - hingeGutter * (1 - pMagFlap * 0.6);
+    const h3Dy = pMagFlap * T;
+    const h3Dz = hingeGutter * (1 - pMagFlap);
+    const h3Len = Math.max(0.4, Math.hypot(h3Dy, h3Dz));
+    const h3Pitch = Math.atan2(h3Dy, h3Dz);
+    const h3Mat = matMul(frontMat, matMul(matTranslate(0, 0, -coverW), matRotX(h3Pitch)));
+    allSlabs.push({
+      x0: -coverL / 2,
+      x1: coverL / 2,
+      y0: 0,
+      y1: wrapBridgeT,
+      z0: -h3Len,
+      z1: 0,
+      m: h3Mat,
+      color: '#94A3B8',
+      edgeColor: '#64748B',
+      partGroup: 'case',
+      objectName: 'CASE_01_HingeLiner',
+      uvFaces: {
+        0: {
+          target: 'case',
+          corners: [
+            toCaseUv(cBx0, flapY0),
+            toCaseUv(cBx1, flapY0),
+            toCaseUv(cBx1, frontY1),
+            toCaseUv(cBx0, frontY1),
+          ],
+        },
+      },
+    });
+
+    // 4. Magnetic Flap
     const flapMat = matMul(
       frontMat,
-      matMul(matTranslate(0, 0, flapHingeZ), matRotX(flapAngle))
+      matMul(matTranslate(0, h3Dy, -coverW - h3Dz), matRotX(flapAngle))
     );
     allSlabs.push({
       x0: -coverL / 2,
@@ -1376,19 +1572,19 @@ export function buildBox3DScene(
       },
     });
 
-    const pInsert = easeInOut((simProgress - 44) / 22);
     return {
       slabs: allSlabs,
       hinges: allHinges,
-      sceneScaleRef: Math.max(coverL + trayOuterH * 2, coverW * 2 + spineW, 280),
+      sceneScaleRef: Math.max(coverL + trayOuterL + trayOuterH * 2 + 60, totalCaseBoardH + 40, 320),
       wallFoldRad: ((pTrayLong + pTrayShort) * 0.5) * (Math.PI / 2),
       flapFoldRad: pTrayFlap * (Math.PI / 2),
-      cavityRootTransform: matTranslate(traySpreadX, trayLiftY + T + (1 - pInsert) * 36, trayZ),
-      compartmentSeatProgress: pInsert,
+      cavityRootTransform: matTranslate(compPos.x, compPos.y, compPos.z),
+      compartmentSeatProgress: compPos.pDown,
     };
   }
 
-  // Drawer & Rigid Sleeve
+  // Drawer & Rigid Sleeve:
+  // Unfolded sleeve spans X from -(panelTopW/2 + panelSideW + glueLapW) to +(panelTopW/2 + panelSideW + panelTopW)
   const trayOuterL = params.length + 2 * T;
   const trayOuterW = params.width + 2 * T;
   const trayOuterH = params.height + T;
@@ -1402,15 +1598,41 @@ export function buildBox3DScene(
   const gap = isVGroove ? 0 : T;
   const glueLapW = Math.max(4, params.glueFlapLength);
 
-  const pDrLong = easeInOut(simProgress / 22);
-  const pDrFlap = easeInOut((simProgress - 22) / 20);
-  const pDrShort = easeInOut((simProgress - 42) / 18);
-  const pDrSlide = easeInOut((simProgress - 68) / 32);
+  // Sleeve stays grounded at X=0, Z=0; Drawer flat-folds on left (-X); Compartment sits flat on right (+X)
+  const drawerFlatX = -(panelTopW * 0.5 + panelSideW + glueLapW + trayOuterL * 0.5 + trayOuterH + 34);
+  const compFlatX = +(panelTopW * 0.5 + panelSideW + panelTopW + params.length * 0.5 + 34);
 
-  const drawerSlideZ = (1 - pDrSlide) * (trayOuterW + 30);
-  const drawerX = (1 - pDrSlide) * -(trayOuterL + 40);
+  const pDrLong = easeInOut(simProgress / 18);
+  const pDrFlap = easeInOut((simProgress - 16) / 16);
+  const pDrShort = easeInOut((simProgress - 32) / 18);
+
+  // Compartment: lifts 90° UP from +X pad -> travels horizontally over folded Drawer -> drops 90° DOWN inside Drawer
+  const compPos = stagedPickPlace(
+    simProgress,
+    48,
+    53,
+    59,
+    64,
+    { x: compFlatX, y: 0, z: 0 },
+    { x: drawerFlatX, y: T, z: 0 },
+    Math.max(trayOuterH, sleeveInnerH) + 28
+  );
+
+  // Drawer + Compartment staged entry/exit:
+  // 64..73%: Drawer pulls straight forward +Z (0 -> sleeveClearZ) clearing sleeve opening lane
+  // 73..82%: Drawer aligns horizontally along X (drawerFlatX -> 0) and rises slightly to sleeve floor Y = T + wT + clear
+  // 82..100%: Drawer slides strictly -Z (90° normal to the sleeve's +Z opening facet, zero X/Y drift!) into sleeve
+  const sleeveClearZ = sleeveLength + 26;
+  const pOutLane = easeInOut((simProgress - 64) / 9);
+  const pAlignX = easeInOut((simProgress - 73) / 9);
+  const pAxialSlideIn = easeInOut((simProgress - 82) / 18);
+
+  const drawerX = drawerFlatX * (1 - pAlignX);
+  const drawerY = (T + wT + clear) * pAlignX;
+  const drawerZ = sleeveClearZ * pOutLane * (1 - pAxialSlideIn);
+
   const drawerTray = buildFoldingTray({
-    rootTransform: matTranslate(drawerX, T + wT + clear, drawerSlideZ),
+    rootTransform: matTranslate(drawerX, drawerY, drawerZ),
     innerL: params.length,
     innerW: params.width,
     innerH: params.height,
@@ -1425,7 +1647,7 @@ export function buildBox3DScene(
     flapFoldRad: pDrFlap * (Math.PI / 2),
     boardColor: '#E2E8F0',
     flapColor: flapCol,
-    edgeColor: '#334155',
+    edgeColor: '#475569',
     partGroup: 'base',
     objectPrefix: 'DRAWER_01',
     wrapTarget: 'base',
@@ -1454,13 +1676,12 @@ export function buildBox3DScene(
     (yMm + sSheetH / 2) / sSheetH,
   ];
 
-  // Sleeve folds LeftSide -> GlueLap first, then RightSide -> SleeveTop closes over GlueLap
-  const sleeveLeftFold = easeInOut(simProgress / 22) * (Math.PI / 2);
-  const sleeveFlapFold = easeInOut((simProgress - 22) / 20) * (Math.PI / 2);
-  const sleeveRightFold = easeInOut((simProgress - 42) / 14) * (Math.PI / 2);
-  const sleeveTopFold = easeInOut((simProgress - 54) / 14) * (Math.PI / 2);
-  const sleeveX = (1 - pDrSlide) * 40;
-  const sleeveRoot = matTranslate(sleeveX - panelTopW / 2, 0, 0);
+  // Sleeve folds at X=0, Y=0, Z=0 before Drawer enters (0..54%)
+  const sleeveLeftFold = easeInOut(simProgress / 18) * (Math.PI / 2);
+  const sleeveFlapFold = easeInOut((simProgress - 16) / 16) * (Math.PI / 2);
+  const sleeveRightFold = easeInOut((simProgress - 30) / 12) * (Math.PI / 2);
+  const sleeveTopFold = easeInOut((simProgress - 40) / 14) * (Math.PI / 2);
+  const sleeveRoot = matTranslate(-panelTopW / 2, 0, 0);
 
   allSlabs.push({
     x0: 0,
@@ -1584,14 +1805,18 @@ export function buildBox3DScene(
     objectName: 'SLEEVE_01_GlueLap',
   });
 
-  const pInsert = easeInOut((simProgress - 44) / 22);
+  // Once Drawer is aligned & sliding in (pOutLane > 0), Compartment follows Drawer directly along (drawerX, drawerY + T, drawerZ)
+  const activeCompX = compPos.pDown < 1 ? compPos.x : drawerX;
+  const activeCompY = compPos.pDown < 1 ? compPos.y : drawerY + T;
+  const activeCompZ = drawerZ;
+
   return {
     slabs: allSlabs,
     hinges: allHinges,
-    sceneScaleRef: Math.max(trayOuterL * 2.5, sleeveLength * 1.8, 260),
+    sceneScaleRef: Math.max(sCoreW + trayOuterL * 2 + 120, sleeveLength * 2.2, 340),
     wallFoldRad: ((pDrLong + pDrShort) * 0.5) * (Math.PI / 2),
     flapFoldRad: pDrFlap * (Math.PI / 2),
-    cavityRootTransform: matTranslate(drawerX, T + wT + clear + T + (1 - pInsert) * 34, drawerSlideZ),
-    compartmentSeatProgress: pInsert,
+    cavityRootTransform: matTranslate(activeCompX, activeCompY, activeCompZ),
+    compartmentSeatProgress: compPos.pDown,
   };
 }

@@ -569,10 +569,10 @@ export function getWrapTemplateLayout(
     const trayOuterL = params.length + 2 * T;
     const trayOuterW = params.width + 2 * T;
     const trayOuterH = params.height + T;
-    const lip = Math.max(2.5, T * 1.25);
+    const lip = Math.max(4.0, T + 2 * wT + params.fitClearance + 1.2);
     const coverL = trayOuterL + 2 * lip;
     const coverW = trayOuterW + lip;
-    const spineW = trayOuterH + 2 * wT + T * 0.5;
+    const spineW = trayOuterH + 2 * T + 2 * wT + params.fitClearance;
     const flapW = Math.max(25, params.magneticFlap);
     const hingeGutter = 2 * T + 0.6;
 

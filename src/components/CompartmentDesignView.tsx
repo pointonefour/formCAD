@@ -11,9 +11,13 @@ import {
   Box as BoxIcon,
   CheckCircle2,
   Circle,
+  Copy,
   Download,
+  FlipHorizontal2,
+  Grid3X3,
   Layers,
   Lock,
+  Maximize2,
   MousePointer,
   Move,
   Plus,
@@ -35,18 +39,27 @@ import {
   CompartmentMode,
   CompartmentTool,
   CompartmentUnfoldResult,
+  CreaseMethod,
+  FoamArrayModifier,
   FoamCutout,
   FoamDesignState,
   GeneratedDieline,
   ImportedMeshMeta,
   MeshPolygonCutout,
+  PaperRectCutout,
 } from '../types/dieline';
 import {
   addCircleCutout,
-  applyLoopCut,
+  addPaperRectCutout,
+  applyMultiLoopCut,
+  buildOrthonormalFrameFromNormal,
+  buildRoundedRectLoop2D,
   cloneCompartmentState,
   computeFaceBasis3D,
+  computeLoopCutPreviewSegments,
+  computePaperSeamSpec,
   createInitialCompartmentMesh,
+  CutoutProjectionFrameInput,
   deleteEdgesBatch,
   deleteFacesBatch,
   extrudeEdgesBatch,
@@ -54,25 +67,50 @@ import {
   getActualDeckY,
   getCavityInteriorBounds,
   getFaceCutoutsInLocal2D,
+  getLoopCutTargetFaceIds,
+  getPaperCutoutProjectionFrame,
   getSelectionCentroid,
   getSelectionVertexIds,
   getSmallestEnclosingLoopIndex2D,
+  LoopCutAxis,
+  LoopCutScope,
   moveSelectionVertices,
   removeCircleCutout,
   removeMeshPolygonCutout,
+  removePaperRectCutout,
+  repeatEdgesArray,
+  resolveUncutLoops,
+  scaleSelectionVertices,
   setCompartmentConfirmed,
   setDeckElevation,
+  setPaperThicknessSettings,
+  symmetrizeCompartmentMesh,
+  SymmetrizeDirection,
   toggleCutEdge,
   toggleCutEdgesBatch,
   updateCircleCutout,
+  updatePaperRectCutout,
   upsertMeshPolygonCutout,
 } from '../engine/compartmentMeshEngine';
 import {
-  buildCircleContour,
-  buildRoundedRectContour,
+  AxisViewDirection,
+  CameraOrientationGizmo,
+  CameraOrientationGizmoHandle,
+} from './CameraOrientationGizmo';
+import {
+  AA_MODE_OPTIONS,
+  AaMode,
+  AaPipelineController,
+  AaPipelineInfo,
+  createAaPipeline,
+} from '../utils/threeAaComposer';
+import {
+  bakeFoamCutoutArray,
+  buildFoamBooleanTiers,
   extractExactPlaneIntersectionContours,
   extractMeshSdfCutouts,
   extractSdfContoursFromTriangles,
+  getFoamCutoutBaseSize,
 } from '../engine/foamBooleanEngine';
 
 interface CompartmentDesignViewProps {
@@ -100,6 +138,7 @@ type Selection =
   | { kind: 'face'; ids: string[] }
   | { kind: 'edge'; ids: string[] }
   | { kind: 'circle'; id: string }
+  | { kind: 'rect'; id: string }
   | { kind: 'mesh'; id: string }
   | null;
 
@@ -116,6 +155,33 @@ interface LoadedMeshRecord {
   group: THREE.Group;
 }
 
+type SnapKind = 'vertex' | 'midpoint' | 'quarter' | 'three-quarter' | 'face-center' | 'grid';
+
+interface SnapTargetsState {
+  grid: boolean;
+  vertex: boolean;
+  midpoint: boolean;
+  quarter: boolean;
+  faceCenter: boolean;
+}
+
+interface SnapCandidate {
+  point: THREE.Vector3;
+  kind: SnapKind;
+  label: string;
+}
+
+const SYMMETRIZE_DIRECTIONS: Array<{
+  id: SymmetrizeDirection;
+  label: string;
+  desc: string;
+}> = [
+  { id: '+x-to--x', label: '+X → -X', desc: 'Keep Right (+X), clip at X=0 & mirror to Left (-X)' },
+  { id: '-x-to-+x', label: '-X → +X', desc: 'Keep Left (-X), clip at X=0 & mirror to Right (+X)' },
+  { id: '+z-to--z', label: '+Z → -Z', desc: 'Keep Front (+Z), clip at Z=0 & mirror to Back (-Z)' },
+  { id: '-z-to-+z', label: '-Z → +Z', desc: 'Keep Back (-Z), clip at Z=0 & mirror to Front (+Z)' },
+];
+
 const PAPER_TOOLS: Array<{
   id: CompartmentTool;
   label: string;
@@ -124,10 +190,13 @@ const PAPER_TOOLS: Array<{
   { id: 'select', label: 'Select', shortHint: 'Click face/edge/hole (Shift+Click for multi-select), right-click for menu' },
   { id: 'loop-cut', label: 'Loop Cut (Auto)', shortHint: 'Hover edge to preview complementary cut, left-click confirms' },
   { id: 'move', label: 'Move 3D', shortHint: 'Select one or more faces/edges (Shift+Click) & drag gizmo' },
+  { id: 'scale', label: 'Scale 3D', shortHint: 'Select face/edge (Shift+Click) & drag scale gizmo or enter XYZ factors' },
   { id: 'extrude-face', label: 'Extrude Face', shortHint: 'Select one or more faces (Shift+Click) to push/pull unified pocket' },
   { id: 'extrude-edge', label: 'Extrude Edge', shortHint: 'Select one or more edges (Shift+Click) to pull skirt/flange' },
   { id: 'cut-edge', label: 'Cut Here', shortHint: 'Click interior edge to toggle CUT seam (or multi-select & batch)' },
-  { id: 'circle-cut', label: 'Circle Cut', shortHint: 'Click deck to place movable circular cutout' },
+  { id: 'circle-cut', label: 'Circle Cut (Proj)', shortHint: 'Click any face or fold crease edge to project circular cut across faces' },
+  { id: 'rect-cut', label: 'Rect Cut (Proj)', shortHint: 'Click any face or fold crease edge to project rectangular cut across faces' },
+  { id: 'symmetrize', label: 'Symmetrize', shortHint: 'Hover & click a highlighted +/- X or Z axis to clip, mirror & weld mesh' },
 ];
 
 export function CompartmentDesignView({
@@ -156,6 +225,14 @@ export function CompartmentDesignView({
   const [tool, setTool] = useState<CompartmentTool>('select');
   const [selection, setSelection] = useState<Selection>(null);
   const [snapMm, setSnapMm] = useState<number>(1);
+  const [snapTargets, setSnapTargets] = useState<SnapTargetsState>({
+    grid: true,
+    vertex: true,
+    midpoint: true,
+    quarter: true,
+    faceCenter: true,
+  });
+  const [activeSnapLabel, setActiveSnapLabel] = useState<string>('');
   const [extrudeDepthMm, setExtrudeDepthMm] = useState<number>(-14);
   const [extrudeOpenBottom, setExtrudeOpenBottom] = useState<boolean>(false);
   const [edgeExtrudeDelta, setEdgeExtrudeDelta] = useState<{ x: number; y: number; z: number }>({
@@ -164,12 +241,56 @@ export function CompartmentDesignView({
     z: 0,
   });
   const [circleDiameterMm, setCircleDiameterMm] = useState<number>(28);
+  const [rectCutSize, setRectCutSize] = useState<{
+    width: number;
+    depth: number;
+    cornerRadius: number;
+  }>({ width: 28, depth: 18, cornerRadius: 3 });
+  const [cutoutProjMode, setCutoutProjMode] = useState<'auto' | 'top' | 'camera'>('auto');
+  const [scaleFactors, setScaleFactors] = useState<{ x: number; y: number; z: number }>({
+    x: 1,
+    y: 1,
+    z: 1,
+  });
+  const [openPaperRepeatIds, setOpenPaperRepeatIds] = useState<Record<string, boolean>>({});
   const [hoverInfo, setHoverInfo] = useState<string>('');
   const [importError, setImportError] = useState<string | null>(null);
-  const [gizmoMode, setGizmoMode] = useState<'translate' | 'rotate'>('translate');
+  const [gizmoMode, setGizmoMode] = useState<'translate' | 'rotate' | 'scale'>('translate');
   const [showCavityGhost, setShowCavityGhost] = useState<boolean>(true);
   const [cameraMode, setCameraMode] = useState<'perspective' | 'orthographic'>('perspective');
-  const [loopAxisOverride, setLoopAxisOverride] = useState<'auto' | 'x' | 'z'>('auto');
+  const [cameraPresetState, setCameraPresetState] = useState<{
+    active: 'iso' | '+y' | '-y' | '+z' | '-z' | '+x' | '-x';
+    topDir: '+y' | '-y';
+    frontDir: '+z' | '-z';
+    sideDir: '+x' | '-x';
+  }>({
+    active: 'iso',
+    topDir: '+y',
+    frontDir: '+z',
+    sideDir: '+x',
+  });
+  const [loopAxisOverride, setLoopAxisOverride] = useState<'auto' | LoopCutAxis>('auto');
+  const [loopCutScope, setLoopCutScope] = useState<LoopCutScope>('loop');
+  const [loopCutCount, setLoopCutCount] = useState<number>(1);
+  const [loopCutMode, setLoopCutMode] = useState<'span' | 'offset'>('span');
+  const [loopCutOffsetMm, setLoopCutOffsetMm] = useState<number>(15);
+  const [loopCutOffsetScale, setLoopCutOffsetScale] = useState<number>(1.0);
+  const [edgeArrayCfg, setEdgeArrayCfg] = useState<{
+    countX: number;
+    offsetX: number;
+    countZ: number;
+    offsetZ: number;
+    offsetScale: number;
+    centered: boolean;
+  }>({
+    countX: 3,
+    offsetX: 20,
+    countZ: 1,
+    offsetZ: 20,
+    offsetScale: 1.0,
+    centered: false,
+  });
+  const [openFoamRepeatIds, setOpenFoamRepeatIds] = useState<Record<string, boolean>>({});
   const [meshBoolMode, setMeshBoolMode] = useState<'slice' | 'silhouette'>('slice');
   const [meshBoolTolMm, setMeshBoolTolMm] = useState<number>(0.8);
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
@@ -180,6 +301,13 @@ export function CompartmentDesignView({
   );
   const [lockRefMeshes, setLockRefMeshes] = useState<boolean>(false);
   const [webglLost, setWebglLost] = useState<boolean>(false);
+  const [aaMode, setAaMode] = useState<AaMode>('msaa-8x');
+  const [aaInfo, setAaInfo] = useState<AaPipelineInfo>({
+    requested: 'msaa-8x',
+    effectiveSamples: 8,
+    maxSamples: 8,
+    activeLabel: '8× MSAA',
+  });
 
   const isConfirmed = Boolean(paperMesh.isConfirmed);
 
@@ -231,15 +359,34 @@ export function CompartmentDesignView({
   const paperMeshRef = useRef(paperMesh);
   const foamStateRef = useRef(foamState);
   const snapMmRef = useRef(snapMm);
+  const snapTargetsRef = useRef(snapTargets);
+  const lastSnapLabelRef = useRef<string>('');
+  const hoveredSymDirRef = useRef<SymmetrizeDirection | null>(null);
   const circleDiameterRef = useRef(circleDiameterMm);
+  const rectCutSizeRef = useRef(rectCutSize);
+  const cutoutProjModeRef = useRef(cutoutProjMode);
   const cavityRef = useRef(cavity);
   const gizmoModeRef = useRef(gizmoMode);
   const loopAxisOverrideRef = useRef(loopAxisOverride);
+  const loopCutScopeRef = useRef(loopCutScope);
+  const loopCutCountRef = useRef(loopCutCount);
+  const loopCutModeRef = useRef(loopCutMode);
+  const loopCutOffsetMmRef = useRef(loopCutOffsetMm);
+  const loopCutOffsetScaleRef = useRef(loopCutOffsetScale);
   const cameraModeRef = useRef(cameraMode);
   const multiSelectModeRef = useRef(multiSelectMode);
   const lockRefMeshesRef = useRef(lockRefMeshes);
+  const aaModeRef = useRef<AaMode>(aaMode);
+  const boardThicknessRef = useRef<number>(params.boardThickness);
+  const gizmoRef = useRef<CameraOrientationGizmoHandle | null>(null);
   const didTransformDragRef = useRef(false);
-  const lastLoopPreviewRef = useRef<{ axis: 'x' | 'z'; coord: number; edgeId?: string } | null>(null);
+  const lastLoopPreviewRef = useRef<{
+    axis: LoopCutAxis;
+    coord: number;
+    coords: number[];
+    edgeId?: string;
+    faceId?: string;
+  } | null>(null);
   const lastHoverInfoRef = useRef<string>('');
   const lastHoverSigRef = useRef<string>('');
   const liveSliceUpdateRef = useRef<(() => void) | null>(null);
@@ -267,19 +414,36 @@ export function CompartmentDesignView({
     }
   };
 
+  const setActiveSnapLabelSafe = (label: string) => {
+    if (lastSnapLabelRef.current !== label) {
+      lastSnapLabelRef.current = label;
+      setActiveSnapLabel(label);
+    }
+  };
+
   toolRef.current = tool;
   modeRef.current = mode;
   selectionRef.current = selection;
   paperMeshRef.current = paperMesh;
   foamStateRef.current = foamState;
   snapMmRef.current = snapMm;
+  snapTargetsRef.current = snapTargets;
   circleDiameterRef.current = circleDiameterMm;
+  rectCutSizeRef.current = rectCutSize;
+  cutoutProjModeRef.current = cutoutProjMode;
   cavityRef.current = cavity;
   gizmoModeRef.current = gizmoMode;
   loopAxisOverrideRef.current = loopAxisOverride;
+  loopCutScopeRef.current = loopCutScope;
+  loopCutCountRef.current = loopCutCount;
+  loopCutModeRef.current = loopCutMode;
+  loopCutOffsetMmRef.current = loopCutOffsetMm;
+  loopCutOffsetScaleRef.current = loopCutOffsetScale;
   cameraModeRef.current = cameraMode;
   multiSelectModeRef.current = multiSelectMode;
   lockRefMeshesRef.current = lockRefMeshes;
+  aaModeRef.current = aaMode;
+  boardThicknessRef.current = params.boardThickness;
 
   const importedMeshesRef = useRef(importedMeshes);
   importedMeshesRef.current = importedMeshes;
@@ -298,6 +462,7 @@ export function CompartmentDesignView({
     orthoCamera: THREE.OrthographicCamera;
     activeCamera: THREE.Camera;
     renderer: THREE.WebGLRenderer;
+    aaPipeline: AaPipelineController;
     orbit: OrbitControls;
     transform: TransformControls;
     isSoftwareGl: boolean;
@@ -307,8 +472,11 @@ export function CompartmentDesignView({
     importedGroup: THREE.Group;
     previewGroup: THREE.Group;
     slicePreviewGroup: THREE.Group;
+    extrudeGizmoGroup: THREE.Group;
+    snapMarkerGroup: THREE.Group;
     movePivot: THREE.Object3D;
     circlePivot: THREE.Object3D;
+    extrudeTipPivot: THREE.Object3D;
     loadedMeshes: Map<string, LoadedMeshRecord>;
     paperMaterials: {
       faceDefault: THREE.MeshStandardMaterial;
@@ -317,8 +485,8 @@ export function CompartmentDesignView({
       edgeCrease: THREE.LineDashedMaterial;
       edgeUncutLoop: THREE.LineBasicMaterial;
       edgeSelected: THREE.LineBasicMaterial;
-      circleDefault: THREE.MeshBasicMaterial;
-      circleSelected: THREE.MeshBasicMaterial;
+      circleDefault: THREE.MeshStandardMaterial;
+      circleSelected: THREE.MeshStandardMaterial;
     };
     requestRender: () => void;
     invalidateShadows: () => void;
@@ -336,14 +504,33 @@ export function CompartmentDesignView({
     vertexIds: string[];
     startPos: THREE.Vector3;
   } | null>(null);
+  const scaleStartSnapshotRef = useRef<{
+    baseSnapshot: CompartmentHistorySnapshot;
+    vertexIds: string[];
+    pivot: THREE.Vector3;
+  } | null>(null);
   const circleStartSnapshotRef = useRef<{
     baseSnapshot: CompartmentHistorySnapshot;
-    circleId: string;
+    cutoutId: string;
+    kind: 'circle' | 'rect';
+    startPivotPos: THREE.Vector3;
+    startCenter: [number, number, number];
   } | null>(null);
   const meshStartSnapshotRef = useRef<{
     baseSnapshot: CompartmentHistorySnapshot;
     meshId: string;
+    startUniformScale: number;
   } | null>(null);
+  const extrudeDragRef = useRef<{
+    kind: 'face' | 'edge';
+    origin: THREE.Vector3;
+  } | null>(null);
+  const extrudeDepthRef = useRef(extrudeDepthMm);
+  extrudeDepthRef.current = extrudeDepthMm;
+  const edgeExtrudeDeltaRef = useRef(edgeExtrudeDelta);
+  edgeExtrudeDeltaRef.current = edgeExtrudeDelta;
+  const contextMenuRef = useRef(contextMenu);
+  contextMenuRef.current = contextMenu;
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -403,6 +590,26 @@ export function CompartmentDesignView({
           setSelection(null);
           return;
         }
+        if (curSel.kind === 'rect') {
+          commitPaperMeshRef.current(removePaperRectCutout(paperMeshRef.current, curSel.id));
+          setSelection(null);
+          return;
+        }
+      }
+
+      if (!inInput && modeRef.current === 'paper' && toolRef.current === 'loop-cut') {
+        if (e.key === '[' || e.key === '-') {
+          e.preventDefault();
+          setLoopCutCount((n) => Math.max(1, n - 1));
+          lastHoverSigRef.current = '';
+          return;
+        }
+        if (e.key === ']' || e.key === '=' || e.key === '+') {
+          e.preventDefault();
+          setLoopCutCount((n) => Math.min(24, n + 1));
+          lastHoverSigRef.current = '';
+          return;
+        }
       }
 
       if (e.key === 'Escape') {
@@ -425,7 +632,7 @@ export function CompartmentDesignView({
     if (!container) return;
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0xf1f5f9);
+    scene.background = new THREE.Color(0x94a3b8);
 
     const width = container.clientWidth || 800;
     const height = container.clientHeight || 540;
@@ -449,7 +656,7 @@ export function CompartmentDesignView({
     const camera = perspCamera;
 
     const renderer = new THREE.WebGLRenderer({
-      antialias: true,
+      antialias: false,
       powerPreference: 'high-performance',
     });
     const gl = renderer.getContext();
@@ -465,6 +672,17 @@ export function CompartmentDesignView({
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.shadowMap.autoUpdate = false;
     renderer.shadowMap.needsUpdate = true;
+
+    const aaPipeline = createAaPipeline(
+      renderer,
+      scene,
+      camera,
+      width,
+      height,
+      isSoftwareGl,
+      aaModeRef.current
+    );
+    setAaInfo(aaPipeline.getInfo());
 
     renderer.domElement.style.display = 'block';
     renderer.domElement.style.width = '100%';
@@ -487,6 +705,7 @@ export function CompartmentDesignView({
     const roomEnv = new RoomEnvironment();
     const envTarget = pmrem.fromScene(roomEnv, 0.04);
     scene.environment = envTarget.texture;
+    scene.environmentIntensity = 0.56;
     roomEnv.dispose();
     pmrem.dispose();
 
@@ -514,8 +733,8 @@ export function CompartmentDesignView({
     rimLight.position.set(-140, 120, -160);
     scene.add(rimLight);
 
-    // Subtle CAD floor grid
-    const grid = new THREE.GridHelper(600, 30, 0x94a3b8, 0xcbd5e1);
+    // Dimmer CAD floor grid with crisp cursor contrast
+    const grid = new THREE.GridHelper(600, 30, 0x475569, 0x7c8ea3);
     grid.position.y = -0.25;
     scene.add(grid);
 
@@ -525,8 +744,11 @@ export function CompartmentDesignView({
     const importedGroup = new THREE.Group();
     const previewGroup = new THREE.Group();
     const slicePreviewGroup = new THREE.Group();
+    const extrudeGizmoGroup = new THREE.Group();
+    const snapMarkerGroup = new THREE.Group();
     const movePivot = new THREE.Object3D();
     const circlePivot = new THREE.Object3D();
+    const extrudeTipPivot = new THREE.Object3D();
 
     scene.add(
       boxGroup,
@@ -535,8 +757,11 @@ export function CompartmentDesignView({
       importedGroup,
       previewGroup,
       slicePreviewGroup,
+      extrudeGizmoGroup,
+      snapMarkerGroup,
       movePivot,
-      circlePivot
+      circlePivot,
+      extrudeTipPivot
     );
 
     const orbit = new OrbitControls(camera, renderer.domElement);
@@ -576,7 +801,9 @@ export function CompartmentDesignView({
         updatingOrbit = false;
         if (moved) requestRender();
       }
-      renderer.render(scene, getActiveCam());
+      const activeCam = getActiveCam();
+      aaPipeline.render(activeCam);
+      gizmoRef.current?.syncQuaternion(activeCam.quaternion);
       if (isSoftwareGl && 'fenceSync' in gl) {
         const wgl2 = gl as WebGL2RenderingContext;
         const sync = wgl2.fenceSync(wgl2.SYNC_GPU_COMMANDS_COMPLETE, 0);
@@ -601,9 +828,14 @@ export function CompartmentDesignView({
             (obj as THREE.Mesh).geometry.dispose();
           }
           if (obj.userData?.sharedMat) return;
-          const mat = (obj as THREE.Mesh).material;
-          if (Array.isArray(mat)) mat.forEach((m) => m.dispose());
-          else if (mat) mat.dispose();
+          const mat = (obj as THREE.Mesh).material as THREE.Material | THREE.Material[] | undefined;
+          const disposeSingleMat = (m: THREE.Material) => {
+            const withMap = m as THREE.Material & { map?: THREE.Texture | null };
+            if (withMap.map) withMap.map.dispose();
+            m.dispose();
+          };
+          if (Array.isArray(mat)) mat.forEach(disposeSingleMat);
+          else if (mat) disposeSingleMat(mat);
         });
       }
     };
@@ -627,20 +859,46 @@ export function CompartmentDesignView({
         polygonOffsetFactor: 1,
         polygonOffsetUnits: 1,
       }),
-      edgeCut: new THREE.LineBasicMaterial({ color: 0xdc2626 }),
-      edgeCrease: new THREE.LineDashedMaterial({ color: 0x2563eb, dashSize: 3, gapSize: 2 }),
-      edgeUncutLoop: new THREE.LineBasicMaterial({ color: 0xf97316 }),
-      edgeSelected: new THREE.LineBasicMaterial({ color: 0x10b981 }),
-      circleDefault: new THREE.MeshBasicMaterial({
-        color: 0xef4444,
+      edgeCut: new THREE.LineBasicMaterial({
+        color: 0xdc2626,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2,
+      }),
+      edgeCrease: new THREE.LineDashedMaterial({
+        color: 0x2563eb,
+        dashSize: 3,
+        gapSize: 2,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2,
+      }),
+      edgeUncutLoop: new THREE.LineBasicMaterial({
+        color: 0xf97316,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2,
+      }),
+      edgeSelected: new THREE.LineBasicMaterial({
+        color: 0x10b981,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2,
+      }),
+      circleDefault: new THREE.MeshStandardMaterial({
+        color: 0xdc2626,
+        roughness: 0.72,
+        metalness: 0.0,
         transparent: true,
-        opacity: 0.45,
+        opacity: 0.55,
         side: THREE.DoubleSide,
       }),
-      circleSelected: new THREE.MeshBasicMaterial({
-        color: 0x4f46e5,
+      circleSelected: new THREE.MeshStandardMaterial({
+        color: 0x4338ca,
+        roughness: 0.65,
+        metalness: 0.0,
         transparent: true,
-        opacity: 0.9,
+        opacity: 0.88,
         side: THREE.DoubleSide,
       }),
     };
@@ -651,6 +909,7 @@ export function CompartmentDesignView({
       orthoCamera,
       activeCamera: perspCamera,
       renderer,
+      aaPipeline,
       orbit,
       transform,
       isSoftwareGl,
@@ -660,8 +919,11 @@ export function CompartmentDesignView({
       importedGroup,
       previewGroup,
       slicePreviewGroup,
+      extrudeGizmoGroup,
+      snapMarkerGroup,
       movePivot,
       circlePivot,
+      extrudeTipPivot,
       loadedMeshes,
       paperMaterials,
       requestRender,
@@ -733,6 +995,26 @@ export function CompartmentDesignView({
 
       if (!dragging) {
         flushPendingPaperCommit();
+        disposeGroup(snapMarkerGroup);
+        setActiveSnapLabelSafe('');
+      }
+
+      if (
+        dragging &&
+        sel &&
+        ((sel.kind === 'face' && toolRef.current === 'extrude-face') ||
+          (sel.kind === 'edge' && toolRef.current === 'extrude-edge'))
+      ) {
+        const vids = getSelectionVertexIds(paperMeshRef.current, sel);
+        const cent = getSelectionCentroid(paperMeshRef.current, vids);
+        if (cent) {
+          extrudeDragRef.current = {
+            kind: sel.kind,
+            origin: new THREE.Vector3(cent.x, cent.y, cent.z),
+          };
+        }
+      } else if (!dragging && extrudeDragRef.current) {
+        extrudeDragRef.current = null;
       }
 
       if (dragging && sel && (sel.kind === 'face' || sel.kind === 'edge') && toolRef.current === 'move') {
@@ -749,21 +1031,59 @@ export function CompartmentDesignView({
         invalidateShadows();
       }
 
+      if (dragging && sel && (sel.kind === 'face' || sel.kind === 'edge') && toolRef.current === 'scale') {
+        const vids = getSelectionVertexIds(paperMeshRef.current, sel);
+        movePivot.scale.set(1, 1, 1);
+        scaleStartSnapshotRef.current = {
+          baseSnapshot: captureCurrentSnapshot(),
+          vertexIds: vids,
+          pivot: movePivot.position.clone(),
+        };
+      } else if (!dragging && scaleStartSnapshotRef.current) {
+        const snap = scaleStartSnapshotRef.current;
+        scaleStartSnapshotRef.current = null;
+        movePivot.scale.set(1, 1, 1);
+        onPushHistoryRef.current(snap.baseSnapshot);
+        invalidateShadows();
+      }
+
       if (dragging && sel?.kind === 'circle') {
+        const curC = paperMeshRef.current.cutouts.find((c) => c.id === sel.id);
+        const startCenter: [number, number, number] = curC?.center
+          ? [...curC.center]
+          : [curC?.cx ?? 0, getActualDeckY(paperMeshRef.current), curC?.cz ?? 0];
         circleStartSnapshotRef.current = {
           baseSnapshot: captureCurrentSnapshot(),
-          circleId: sel.id,
+          cutoutId: sel.id,
+          kind: 'circle',
+          startPivotPos: circlePivot.position.clone(),
+          startCenter,
+        };
+      } else if (dragging && sel?.kind === 'rect') {
+        const curR = (paperMeshRef.current.rectCutouts ?? []).find((r) => r.id === sel.id);
+        const startCenter: [number, number, number] = curR?.center
+          ? [...curR.center]
+          : [curR?.cx ?? 0, getActualDeckY(paperMeshRef.current), curR?.cz ?? 0];
+        circleStartSnapshotRef.current = {
+          baseSnapshot: captureCurrentSnapshot(),
+          cutoutId: sel.id,
+          kind: 'rect',
+          startPivotPos: circlePivot.position.clone(),
+          startCenter,
         };
       } else if (!dragging && circleStartSnapshotRef.current) {
         const snap = circleStartSnapshotRef.current;
         circleStartSnapshotRef.current = null;
         onPushHistoryRef.current(snap.baseSnapshot);
+        invalidateShadows();
       }
 
       if (dragging && sel?.kind === 'mesh') {
+        const rec = loadedMeshes.get(sel.id);
         meshStartSnapshotRef.current = {
           baseSnapshot: captureCurrentSnapshot(),
           meshId: sel.id,
+          startUniformScale: rec?.meta.scale ?? 1,
         };
       } else if (!dragging && sel?.kind === 'mesh') {
         if (sliceDragTimer) {
@@ -775,6 +1095,10 @@ export function CompartmentDesignView({
         if (snap) onPushHistoryRef.current(snap.baseSnapshot);
         const rec = loadedMeshes.get(sel.id);
         if (rec) {
+          const avgScale = Number(
+            ((rec.group.scale.x + rec.group.scale.y + rec.group.scale.z) / 3).toFixed(4)
+          );
+          rec.group.scale.setScalar(avgScale);
           const nextMeta: ImportedMeshMeta = {
             ...rec.meta,
             position: [
@@ -787,6 +1111,7 @@ export function CompartmentDesignView({
               Number(THREE.MathUtils.radToDeg(rec.group.rotation.y).toFixed(1)),
               Number(THREE.MathUtils.radToDeg(rec.group.rotation.z).toFixed(1)),
             ],
+            scale: Math.max(0.001, avgScale),
           };
           rec.meta = nextMeta;
           onChangeImportedMeshesRef.current(
@@ -800,6 +1125,23 @@ export function CompartmentDesignView({
 
     transform.addEventListener('objectChange', () => {
       const sel = selectionRef.current;
+      if (extrudeDragRef.current) {
+        const { kind, origin } = extrudeDragRef.current;
+        const step = snapMmRef.current > 0 ? snapMmRef.current : 0.5;
+        const snapVal = (v: number) => Number((Math.round(v / step) * step).toFixed(1));
+        const dx = snapVal(extrudeTipPivot.position.x - origin.x);
+        const dy = snapVal(extrudeTipPivot.position.y - origin.y);
+        const dz = snapVal(extrudeTipPivot.position.z - origin.z);
+        if (kind === 'face') {
+          extrudeTipPivot.position.x = origin.x;
+          extrudeTipPivot.position.z = origin.z;
+          setExtrudeDepthMm(dy);
+        } else {
+          setEdgeExtrudeDelta({ x: dx, y: dy, z: dz });
+        }
+        requestRender();
+        return;
+      }
       if (
         sel &&
         (sel.kind === 'face' || sel.kind === 'edge') &&
@@ -807,9 +1149,21 @@ export function CompartmentDesignView({
         moveStartSnapshotRef.current
       ) {
         const snap = moveStartSnapshotRef.current;
-        const dx = movePivot.position.x - snap.startPos.x;
-        const dy = movePivot.position.y - snap.startPos.y;
-        const dz = movePivot.position.z - snap.startPos.z;
+        const targetCent = movePivot.position.clone();
+        const cand = resolveSnapCandidate3D(targetCent, snap.baseSnapshot.paperMesh, {
+          excludeVertexIds: snap.vertexIds,
+        });
+        if (cand) {
+          targetCent.copy(cand.point);
+          renderSnapMarker3D(cand);
+          setActiveSnapLabelSafe(cand.label);
+        } else {
+          disposeGroup(snapMarkerGroup);
+          setActiveSnapLabelSafe('');
+        }
+        const dx = targetCent.x - snap.startPos.x;
+        const dy = targetCent.y - snap.startPos.y;
+        const dz = targetCent.z - snap.startPos.z;
         const next = moveSelectionVertices(
           snap.baseSnapshot.paperMesh,
           snap.vertexIds,
@@ -818,17 +1172,66 @@ export function CompartmentDesignView({
         );
         schedulePaperCommit(next);
         requestRender();
-      } else if (sel?.kind === 'circle' && circleStartSnapshotRef.current) {
+      } else if (
+        sel &&
+        (sel.kind === 'face' || sel.kind === 'edge') &&
+        toolRef.current === 'scale' &&
+        scaleStartSnapshotRef.current
+      ) {
+        const snap = scaleStartSnapshotRef.current;
+        const next = scaleSelectionVertices(
+          snap.baseSnapshot.paperMesh,
+          snap.vertexIds,
+          { x: movePivot.scale.x, y: movePivot.scale.y, z: movePivot.scale.z },
+          { x: snap.pivot.x, y: snap.pivot.y, z: snap.pivot.z },
+          cavityRef.current.cavityH
+        );
+        schedulePaperCommit(next);
+        requestRender();
+      } else if ((sel?.kind === 'circle' || sel?.kind === 'rect') && circleStartSnapshotRef.current) {
         const snap = circleStartSnapshotRef.current;
-        const next = updateCircleCutout(snap.baseSnapshot.paperMesh, snap.circleId, {
-          cx: Number(circlePivot.position.x.toFixed(2)),
-          cz: Number(circlePivot.position.z.toFixed(2)),
-        });
+        const targetPos = circlePivot.position.clone();
+        const cand = resolveSnapCandidate3D(targetPos, snap.baseSnapshot.paperMesh);
+        if (cand) {
+          targetPos.copy(cand.point);
+          renderSnapMarker3D(cand);
+          setActiveSnapLabelSafe(cand.label);
+        } else {
+          disposeGroup(snapMarkerGroup);
+          setActiveSnapLabelSafe('');
+        }
+        const dx = targetPos.x - snap.startPivotPos.x;
+        const dy = targetPos.y - snap.startPivotPos.y;
+        const dz = targetPos.z - snap.startPivotPos.z;
+        const nx = Number((snap.startCenter[0] + dx).toFixed(2));
+        const ny = Number((snap.startCenter[1] + dy).toFixed(2));
+        const nz = Number((snap.startCenter[2] + dz).toFixed(2));
+        const next =
+          snap.kind === 'circle'
+            ? updateCircleCutout(snap.baseSnapshot.paperMesh, snap.cutoutId, {
+                cx: nx,
+                cz: nz,
+                ...(snap.baseSnapshot.paperMesh.cutouts.find((c) => c.id === snap.cutoutId)?.center
+                  ? { center: [nx, ny, nz] as [number, number, number] }
+                  : {}),
+              })
+            : updatePaperRectCutout(snap.baseSnapshot.paperMesh, snap.cutoutId, {
+                cx: nx,
+                cz: nz,
+                ...(snap.baseSnapshot.paperMesh.rectCutouts?.find((r) => r.id === snap.cutoutId)
+                  ?.center
+                  ? { center: [nx, ny, nz] as [number, number, number] }
+                  : {}),
+              });
         schedulePaperCommit(next);
         requestRender();
       } else if (sel?.kind === 'mesh') {
         const rec = loadedMeshes.get(sel.id);
         if (rec) {
+          const avgScale = Math.max(
+            0.001,
+            Number(((rec.group.scale.x + rec.group.scale.y + rec.group.scale.z) / 3).toFixed(4))
+          );
           rec.meta = {
             ...rec.meta,
             position: [
@@ -841,6 +1244,7 @@ export function CompartmentDesignView({
               Number(THREE.MathUtils.radToDeg(rec.group.rotation.y).toFixed(1)),
               Number(THREE.MathUtils.radToDeg(rec.group.rotation.z).toFixed(1)),
             ],
+            scale: avgScale,
           };
           const now = performance.now();
           if (now - lastSliceDragTick >= 110) {
@@ -876,38 +1280,226 @@ export function CompartmentDesignView({
       pointer.y = -((ev.clientY - rect.top) / rect.height) * 2 + 1;
     };
 
-    const updateLineThresholdForCamera = () => {
+    const getCameraSpanScale = () => {
       const cam = getActiveCam();
-      let spanScale = 180;
       if ((cam as THREE.PerspectiveCamera).isPerspectiveCamera) {
-        spanScale = Math.max(25, cam.position.distanceTo(orbit.target));
-      } else {
-        const oc = cam as THREE.OrthographicCamera;
-        spanScale = Math.max(25, Math.abs(oc.top - oc.bottom) / Math.max(0.1, oc.zoom));
+        return Math.max(25, cam.position.distanceTo(orbit.target));
       }
+      const oc = cam as THREE.OrthographicCamera;
+      return Math.max(25, Math.abs(oc.top - oc.bottom) / Math.max(0.1, oc.zoom));
+    };
+
+    const updateLineThresholdForCamera = () => {
+      const spanScale = getCameraSpanScale();
       raycaster.params.Line.threshold = Math.max(2.0, Math.min(8.0, spanScale * 0.02));
     };
 
     const snapCoord = (val: number) => {
       const step = snapMmRef.current;
-      if (!step || step <= 0) return Number(val.toFixed(2));
+      if (!snapTargetsRef.current.grid || !step || step <= 0) return Number(val.toFixed(2));
       return Number((Math.round(val / step) * step).toFixed(2));
     };
 
-    const distPointToSegXZ = (
+    const resolveSnapCandidate3D = (
+      rawPt: THREE.Vector3,
+      state: CompartmentMeshState,
+      options?: { excludeVertexIds?: string[]; edgeOnlyId?: string }
+    ): SnapCandidate | null => {
+      const targets = snapTargetsRef.current;
+      const excludeSet = new Set(options?.excludeVertexIds ?? []);
+      const spanScale = getCameraSpanScale();
+      const snapRadius = Math.max(2.2, Math.min(8.5, spanScale * 0.032));
+
+      let best: { cand: SnapCandidate; score: number } | null = null;
+      const consider = (
+        px: number,
+        py: number,
+        pz: number,
+        kind: SnapKind,
+        label: string,
+        priorityBias: number
+      ) => {
+        const d = Math.hypot(px - rawPt.x, py - rawPt.y, pz - rawPt.z);
+        if (d > snapRadius) return;
+        const score = d - priorityBias;
+        if (!best || score < best.score) {
+          best = {
+            cand: { point: new THREE.Vector3(px, py, pz), kind, label },
+            score,
+          };
+        }
+      };
+
+      const edgeList = options?.edgeOnlyId
+        ? state.edges[options.edgeOnlyId]
+          ? [state.edges[options.edgeOnlyId]]
+          : []
+        : Object.values(state.edges);
+
+      if (targets.vertex) {
+        if (options?.edgeOnlyId) {
+          for (const e of edgeList) {
+            for (const vid of [e.v0, e.v1]) {
+              if (excludeSet.has(vid)) continue;
+              const v = state.vertices[vid];
+              if (v) consider(v.x, v.y, v.z, 'vertex', 'Vertex Endpoint', 0.45);
+            }
+          }
+        } else {
+          for (const v of Object.values(state.vertices)) {
+            if (excludeSet.has(v.id)) continue;
+            consider(v.x, v.y, v.z, 'vertex', 'Vertex Endpoint', 0.45);
+          }
+        }
+      }
+
+      if (targets.midpoint || targets.quarter) {
+        for (const e of edgeList) {
+          if (excludeSet.has(e.v0) || excludeSet.has(e.v1)) continue;
+          const va = state.vertices[e.v0];
+          const vb = state.vertices[e.v1];
+          if (!va || !vb) continue;
+          if (targets.midpoint) {
+            consider(
+              (va.x + vb.x) * 0.5,
+              (va.y + vb.y) * 0.5,
+              (va.z + vb.z) * 0.5,
+              'midpoint',
+              'Edge Midpoint (1/2)',
+              0.32
+            );
+          }
+          if (targets.quarter) {
+            consider(
+              va.x + (vb.x - va.x) * 0.25,
+              va.y + (vb.y - va.y) * 0.25,
+              va.z + (vb.z - va.z) * 0.25,
+              'quarter',
+              'Edge Quarter (1/4)',
+              0.18
+            );
+            consider(
+              va.x + (vb.x - va.x) * 0.75,
+              va.y + (vb.y - va.y) * 0.75,
+              va.z + (vb.z - va.z) * 0.75,
+              'three-quarter',
+              'Edge 3/4 Point',
+              0.18
+            );
+          }
+        }
+      }
+
+      if (targets.faceCenter && !options?.edgeOnlyId) {
+        for (const f of Object.values(state.faces)) {
+          if (f.vertexIds.some((vid) => excludeSet.has(vid))) continue;
+          const pts = f.vertexIds.map((vid) => state.vertices[vid]).filter(Boolean);
+          if (pts.length < 3) continue;
+          const cx = pts.reduce((s, p) => s + p.x, 0) / pts.length;
+          const cy = pts.reduce((s, p) => s + p.y, 0) / pts.length;
+          const cz = pts.reduce((s, p) => s + p.z, 0) / pts.length;
+          consider(cx, cy, cz, 'face-center', 'Face Center', 0.25);
+        }
+      }
+
+      if (best) return (best as { cand: SnapCandidate; score: number }).cand;
+
+      if (targets.grid && snapMmRef.current > 0) {
+        return {
+          point: new THREE.Vector3(snapCoord(rawPt.x), snapCoord(rawPt.y), snapCoord(rawPt.z)),
+          kind: 'grid',
+          label: `Grid ${snapMmRef.current} mm`,
+        };
+      }
+
+      return null;
+    };
+
+    const renderSnapMarker3D = (cand: SnapCandidate | null) => {
+      disposeGroup(snapMarkerGroup);
+      if (!cand) return;
+      const p = cand.point;
+      const s = Math.max(1.2, Math.min(3.5, getCameraSpanScale() * 0.011));
+      const colorMap: Record<SnapKind, number> = {
+        vertex: 0x059669,
+        midpoint: 0x0284c7,
+        quarter: 0x7c3aed,
+        'three-quarter': 0x7c3aed,
+        'face-center': 0xd97706,
+        grid: 0x475569,
+      };
+      const col = colorMap[cand.kind];
+
+      if (cand.kind === 'grid') {
+        const g = new THREE.BufferGeometry().setFromPoints([
+          new THREE.Vector3(p.x - s, p.y, p.z),
+          new THREE.Vector3(p.x + s, p.y, p.z),
+          new THREE.Vector3(p.x, p.y - s, p.z),
+          new THREE.Vector3(p.x, p.y + s, p.z),
+          new THREE.Vector3(p.x, p.y, p.z - s),
+          new THREE.Vector3(p.x, p.y, p.z + s),
+        ]);
+        const l = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: col, depthTest: false }));
+        l.renderOrder = 40;
+        snapMarkerGroup.add(l);
+        return;
+      }
+
+      const geo =
+        cand.kind === 'vertex'
+          ? new THREE.BoxGeometry(s * 1.15, s * 1.15, s * 1.15)
+          : new THREE.OctahedronGeometry(s * 0.85, 0);
+      const mesh = new THREE.Mesh(
+        geo,
+        new THREE.MeshStandardMaterial({
+          color: col,
+          roughness: 0.45,
+          metalness: 0.1,
+          depthTest: false,
+        })
+      );
+      mesh.position.copy(p);
+      mesh.renderOrder = 41;
+      snapMarkerGroup.add(mesh);
+
+      const arm = s * 1.65;
+      const crossGeo = new THREE.BufferGeometry().setFromPoints([
+        new THREE.Vector3(p.x - arm, p.y, p.z),
+        new THREE.Vector3(p.x + arm, p.y, p.z),
+        new THREE.Vector3(p.x, p.y - arm, p.z),
+        new THREE.Vector3(p.x, p.y + arm, p.z),
+        new THREE.Vector3(p.x, p.y, p.z - arm),
+        new THREE.Vector3(p.x, p.y, p.z + arm),
+      ]);
+      const cross = new THREE.LineSegments(
+        crossGeo,
+        new THREE.LineBasicMaterial({ color: col, depthTest: false })
+      );
+      cross.renderOrder = 40;
+      snapMarkerGroup.add(cross);
+    };
+
+    const distPointToSeg3D = (
       px: number,
+      py: number,
       pz: number,
       ax: number,
+      ay: number,
       az: number,
       bx: number,
+      by: number,
       bz: number
     ) => {
       const vx = bx - ax;
+      const vy = by - ay;
       const vz = bz - az;
-      const len2 = vx * vx + vz * vz;
-      if (len2 < 1e-8) return Math.hypot(px - ax, pz - az);
-      const t = Math.max(0, Math.min(1, ((px - ax) * vx + (pz - az) * vz) / len2));
-      return Math.hypot(px - (ax + t * vx), pz - (az + t * vz));
+      const len2 = vx * vx + vy * vy + vz * vz;
+      if (len2 < 1e-8) return Math.hypot(px - ax, py - ay, pz - az);
+      const t = Math.max(
+        0,
+        Math.min(1, ((px - ax) * vx + (py - ay) * vy + (pz - az) * vz) / len2)
+      );
+      return Math.hypot(px - (ax + t * vx), py - (ay + t * vy), pz - (az + t * vz));
     };
 
     const isEdgePreferred = (
@@ -918,11 +1510,17 @@ export function CompartmentDesignView({
       (faceHits.length === 0 || edgeHits[0].distance <= faceHits[0].distance + 1.15);
 
     const computeLoopCutFromRay = (): {
-      axis: 'x' | 'z';
+      axis: LoopCutAxis;
       coord: number;
+      coords: number[];
       edgeId?: string;
+      faceId?: string;
+      targetFaceIds: string[];
       hitPt: THREE.Vector3;
+      snapCandidate: SnapCandidate | null;
     } | null => {
+      const state = paperMeshRef.current;
+      const cam = getActiveCam();
       const edgeHits = raycaster.intersectObjects(
         paperGroup.children.filter((c) => c.userData.kind === 'edge'),
         false
@@ -934,26 +1532,46 @@ export function CompartmentDesignView({
 
       let hitPt: THREE.Vector3 | null = null;
       let targetEdgeId: string | undefined;
+      let targetFaceId: string | undefined;
 
-      if (isEdgePreferred(edgeHits, faceHits)) {
-        hitPt = edgeHits[0].point;
-        targetEdgeId = edgeHits[0].object.userData.id as string;
-      } else if (faceHits.length > 0) {
+      // Always prefer the actual face surface directly under the ray so side walls never snap to an adjacent top facet
+      if (faceHits.length > 0) {
         hitPt = faceHits[0].point;
-        const fid = faceHits[0].object.userData.id as string;
-        const face = paperMeshRef.current.faces[fid];
+        targetFaceId = faceHits[0].object.userData.id as string;
+        const face = state.faces[targetFaceId];
         if (face) {
           let bestD = Infinity;
           for (let i = 0; i < face.vertexIds.length; i++) {
             const aId = face.vertexIds[i];
             const bId = face.vertexIds[(i + 1) % face.vertexIds.length];
-            const va = paperMeshRef.current.vertices[aId];
-            const vb = paperMeshRef.current.vertices[bId];
+            const va = state.vertices[aId];
+            const vb = state.vertices[bId];
             if (!va || !vb) continue;
-            const d = distPointToSegXZ(hitPt.x, hitPt.z, va.x, va.z, vb.x, vb.z);
+            const d = distPointToSeg3D(hitPt.x, hitPt.y, hitPt.z, va.x, va.y, va.z, vb.x, vb.y, vb.z);
             if (d < bestD) {
               bestD = d;
               targetEdgeId = `e_${aId < bId ? aId : bId}_${aId < bId ? bId : aId}`;
+            }
+          }
+        }
+      } else if (edgeHits.length > 0) {
+        hitPt = edgeHits[0].point;
+        targetEdgeId = edgeHits[0].object.userData.id as string;
+        const eObj = targetEdgeId ? state.edges[targetEdgeId] : undefined;
+        if (eObj && eObj.faceIds.length > 0) {
+          // Pick the adjacent face most aligned toward the active camera
+          const viewDir = new THREE.Vector3().subVectors(cam.position, hitPt).normalize();
+          let bestScore = -Infinity;
+          for (const fid of eObj.faceIds) {
+            const f = state.faces[fid];
+            if (!f) continue;
+            const b = computeFaceBasis3D(state, f);
+            const score = Math.abs(
+              b.normal.x * viewDir.x + b.normal.y * viewDir.y + b.normal.z * viewDir.z
+            );
+            if (score > bestScore) {
+              bestScore = score;
+              targetFaceId = fid;
             }
           }
         }
@@ -961,23 +1579,111 @@ export function CompartmentDesignView({
 
       if (!hitPt) return null;
 
-      let axis: 'x' | 'z' = 'x';
-      const edgeObj = targetEdgeId ? paperMeshRef.current.edges[targetEdgeId] : undefined;
+      let axis: LoopCutAxis = 'x';
+      const edgeObj = targetEdgeId ? state.edges[targetEdgeId] : undefined;
 
       if (loopAxisOverrideRef.current !== 'auto') {
         axis = loopAxisOverrideRef.current;
       } else if (edgeObj) {
-        const va = paperMeshRef.current.vertices[edgeObj.v0];
-        const vb = paperMeshRef.current.vertices[edgeObj.v1];
+        const va = state.vertices[edgeObj.v0];
+        const vb = state.vertices[edgeObj.v1];
         if (va && vb) {
           const edgeDx = Math.abs(vb.x - va.x);
+          const edgeDy = Math.abs(vb.y - va.y);
           const edgeDz = Math.abs(vb.z - va.z);
-          axis = edgeDx >= edgeDz ? 'x' : 'z';
+          if (edgeDx >= edgeDy && edgeDx >= edgeDz) {
+            axis = 'x';
+          } else if (edgeDy >= edgeDx && edgeDy >= edgeDz) {
+            axis = 'y';
+          } else {
+            axis = 'z';
+          }
         }
       }
 
-      const coord = snapCoord(axis === 'x' ? hitPt.x : hitPt.z);
-      return { axis, coord, edgeId: targetEdgeId, hitPt };
+      const valOfAxis = (v: { x: number; y: number; z: number }, ax: LoopCutAxis) =>
+        ax === 'x' ? v.x : ax === 'y' ? v.y : v.z;
+
+      const snapCand = resolveSnapCandidate3D(hitPt, state);
+      const effPt = snapCand ? snapCand.point : hitPt;
+      const rawCoord = axis === 'x' ? effPt.x : axis === 'y' ? effPt.y : effPt.z;
+      const coord = snapCand ? Number(rawCoord.toFixed(2)) : snapCoord(rawCoord);
+      const cutCount = Math.max(1, Math.min(24, Math.round(loopCutCountRef.current || 1)));
+      const cutMode = loopCutModeRef.current;
+      let coords: number[];
+
+      if (cutCount === 1) {
+        coords = [coord];
+      } else if (cutMode === 'offset') {
+        const effStep =
+          (Number.isFinite(loopCutOffsetMmRef.current) ? loopCutOffsetMmRef.current : 15) *
+          Math.max(0.05, loopCutOffsetScaleRef.current || 1);
+        coords = Array.from({ length: cutCount }, (_, k) => Number((coord + k * effStep).toFixed(2)));
+      } else {
+        // Equal Span subdivision across hovered edge or owning face
+        const { innerL, innerW, innerH } = cavityRef.current;
+        let minSpan = axis === 'x' ? -innerL / 2 : axis === 'y' ? 0 : -innerW / 2;
+        let maxSpan = axis === 'x' ? innerL / 2 : axis === 'y' ? innerH : innerW / 2;
+
+        const faceForSpan =
+          (targetFaceId ? state.faces[targetFaceId] : undefined) ??
+          (edgeObj?.faceIds[0] ? state.faces[edgeObj.faceIds[0]] : undefined);
+
+        if (edgeObj) {
+          const va = state.vertices[edgeObj.v0];
+          const vb = state.vertices[edgeObj.v1];
+          if (va && vb) {
+            const aV = valOfAxis(va, axis);
+            const bV = valOfAxis(vb, axis);
+            if (Math.abs(bV - aV) > 2) {
+              minSpan = Math.min(aV, bV);
+              maxSpan = Math.max(aV, bV);
+            } else if (faceForSpan) {
+              const fVals = faceForSpan.vertexIds
+                .map((vid) => state.vertices[vid])
+                .filter(Boolean)
+                .map((v) => valOfAxis(v, axis));
+              if (fVals.length >= 3) {
+                minSpan = Math.min(...fVals);
+                maxSpan = Math.max(...fVals);
+              }
+            }
+          }
+        } else if (faceForSpan) {
+          const fVals = faceForSpan.vertexIds
+            .map((vid) => state.vertices[vid])
+            .filter(Boolean)
+            .map((v) => valOfAxis(v, axis));
+          if (fVals.length >= 3) {
+            minSpan = Math.min(...fVals);
+            maxSpan = Math.max(...fVals);
+          }
+        }
+
+        const span = maxSpan - minSpan;
+        coords =
+          span > 1
+            ? Array.from({ length: cutCount }, (_, k) =>
+                Number((minSpan + ((k + 1) / (cutCount + 1)) * span).toFixed(2))
+              )
+            : [coord];
+      }
+
+      const targetFaceIds = getLoopCutTargetFaceIds(state, axis, coord, {
+        seedFaceId: targetFaceId,
+        scope: loopCutScopeRef.current,
+      });
+
+      return {
+        axis,
+        coord,
+        coords,
+        edgeId: targetEdgeId,
+        faceId: targetFaceId,
+        targetFaceIds,
+        hitPt: effPt,
+        snapCandidate: snapCand,
+      };
     };
 
     const toggleMultiIdSelection = (
@@ -993,6 +1699,197 @@ export function CompartmentDesignView({
         return nextIds.length > 0 ? { kind, ids: nextIds } : null;
       }
       return { kind, ids: [id] };
+    };
+
+    const computeProjectedCutTargetFromRay = (): {
+      frame: CutoutProjectionFrameInput;
+      isFoldEdge: boolean;
+      targetDesc: string;
+      snapCandidate: SnapCandidate | null;
+    } | null => {
+      const state = paperMeshRef.current;
+      const cam = getActiveCam();
+      const projMode = cutoutProjModeRef.current;
+
+      const edgeHits = raycaster.intersectObjects(
+        paperGroup.children.filter((c) => c.userData.kind === 'edge'),
+        false
+      );
+      const faceHits = raycaster.intersectObjects(
+        paperGroup.children.filter((c) => c.userData.kind === 'face'),
+        false
+      );
+
+      if (edgeHits.length === 0 && faceHits.length === 0) return null;
+
+      // Detect interior fold crease edge if cursor hit an edge directly OR landed within 4.5 mm of a 2-face crease
+      let foldEdgeId: string | undefined;
+      let foldRefPt: THREE.Vector3 | undefined;
+
+      if (projMode === 'auto') {
+        if (isEdgePreferred(edgeHits, faceHits)) {
+          const eid = edgeHits[0].object.userData.id as string;
+          const eObj = state.edges[eid];
+          if (eObj && !eObj.isCut && eObj.faceIds.length === 2) {
+            foldEdgeId = eid;
+            foldRefPt = edgeHits[0].point;
+          }
+        }
+        if (!foldEdgeId && faceHits.length > 0) {
+          const fid = faceHits[0].object.userData.id as string;
+          const face = state.faces[fid];
+          const hitPt = faceHits[0].point;
+          if (face) {
+            let bestDist = 4.5;
+            for (let i = 0; i < face.vertexIds.length; i++) {
+              const aId = face.vertexIds[i];
+              const bId = face.vertexIds[(i + 1) % face.vertexIds.length];
+              const eid = `e_${aId < bId ? aId : bId}_${aId < bId ? bId : aId}`;
+              const eObj = state.edges[eid];
+              if (!eObj || eObj.isCut || eObj.faceIds.length !== 2) continue;
+              const va = state.vertices[eObj.v0];
+              const vb = state.vertices[eObj.v1];
+              if (!va || !vb) continue;
+              const aV = new THREE.Vector3(va.x, va.y, va.z);
+              const bV = new THREE.Vector3(vb.x, vb.y, vb.z);
+              const seg = bV.clone().sub(aV);
+              const len2 = seg.lengthSq();
+              if (len2 < 1e-6) continue;
+              const t = Math.max(0, Math.min(1, hitPt.clone().sub(aV).dot(seg) / len2));
+              const closest = aV.clone().addScaledVector(seg, t);
+              const dist = hitPt.distanceTo(closest);
+              if (dist < bestDist) {
+                bestDist = dist;
+                foldEdgeId = eid;
+                foldRefPt = closest;
+              }
+            }
+          }
+        }
+      }
+
+      if (foldEdgeId && foldRefPt) {
+        const eObj = state.edges[foldEdgeId];
+        const va = state.vertices[eObj.v0];
+        const vb = state.vertices[eObj.v1];
+        const fA = state.faces[eObj.faceIds[0]];
+        const fB = state.faces[eObj.faceIds[1]];
+        if (va && vb && fA && fB) {
+          const aV = new THREE.Vector3(va.x, va.y, va.z);
+          const bV = new THREE.Vector3(vb.x, vb.y, vb.z);
+          const eVec = bV.clone().sub(aV);
+          const eLen = eVec.length() || 1;
+          const eDir = eVec.clone().divideScalar(eLen);
+          const edgeSnap = resolveSnapCandidate3D(foldRefPt, state, { edgeOnlyId: foldEdgeId });
+          let centerV: THREE.Vector3;
+          let finalSnap: SnapCandidate | null = edgeSnap;
+          if (edgeSnap && edgeSnap.kind !== 'grid') {
+            centerV = edgeSnap.point.clone();
+          } else {
+            const rawAlong = foldRefPt.clone().sub(aV).dot(eDir);
+            const snappedAlong = Math.max(0, Math.min(eLen, snapCoord(rawAlong)));
+            centerV = aV.clone().addScaledVector(eDir, snappedAlong);
+            finalSnap =
+              snapTargetsRef.current.grid && snapMmRef.current > 0
+                ? { point: centerV.clone(), kind: 'grid', label: `Grid ${snapMmRef.current} mm` }
+                : null;
+          }
+
+          const toCam = cam.position.clone().sub(centerV).normalize();
+          const bA = computeFaceBasis3D(state, fA);
+          const bB = computeFaceBasis3D(state, fB);
+          const nA = new THREE.Vector3(bA.normal.x, bA.normal.y, bA.normal.z);
+          const nB = new THREE.Vector3(bB.normal.x, bB.normal.y, bB.normal.z);
+          if (nA.dot(toCam) < 0) nA.negate();
+          if (nB.dot(toCam) < 0) nB.negate();
+
+          let bisector = nA.clone().add(nB);
+          if (bisector.lengthSq() < 1e-4) bisector = toCam.clone();
+          else bisector.normalize();
+
+          const frame = buildOrthonormalFrameFromNormal(
+            { x: bisector.x, y: bisector.y, z: bisector.z },
+            { x: eDir.x, y: eDir.y, z: eDir.z }
+          );
+          return {
+            frame: {
+              center: [centerV.x, centerV.y, centerV.z],
+              normal: [frame.normal.x, frame.normal.y, frame.normal.z],
+              uAxis: [frame.uAxis.x, frame.uAxis.y, frame.uAxis.z],
+              vAxis: [frame.vAxis.x, frame.vAxis.y, frame.vAxis.z],
+              throughAll: false,
+              foldEdgeId,
+            },
+            isFoldEdge: true,
+            targetDesc: `Fold Edge (${fA.id} & ${fB.id})`,
+            snapCandidate: finalSnap,
+          };
+        }
+      }
+
+      if (faceHits.length === 0) return null;
+      const fHit = faceHits[0];
+      const fid = fHit.object.userData.id as string;
+      const face = state.faces[fid];
+      if (!face) return null;
+
+      const basis = computeFaceBasis3D(state, face);
+      const hitPt = fHit.point;
+      const toCam = cam.position.clone().sub(hitPt).normalize();
+
+      const faceNormal = new THREE.Vector3(basis.normal.x, basis.normal.y, basis.normal.z);
+      if (faceNormal.dot(toCam) < 0) faceNormal.negate();
+
+      const geoSnap = resolveSnapCandidate3D(hitPt, state);
+      let snappedPt: THREE.Vector3;
+      let finalSnap: SnapCandidate | null = geoSnap;
+
+      if (geoSnap && geoSnap.kind !== 'grid') {
+        snappedPt = geoSnap.point.clone();
+      } else {
+        const rel = hitPt
+          .clone()
+          .sub(new THREE.Vector3(basis.origin.x, basis.origin.y, basis.origin.z));
+        const uVec = new THREE.Vector3(basis.uAxis.x, basis.uAxis.y, basis.uAxis.z);
+        const vVec = new THREE.Vector3(basis.vAxis.x, basis.vAxis.y, basis.vAxis.z);
+        const uVal = snapCoord(rel.dot(uVec));
+        const vVal = snapCoord(rel.dot(vVec));
+        snappedPt = new THREE.Vector3(basis.origin.x, basis.origin.y, basis.origin.z)
+          .addScaledVector(uVec, uVal)
+          .addScaledVector(vVec, vVal);
+        if (projMode === 'top') {
+          snappedPt.set(snapCoord(hitPt.x), hitPt.y, snapCoord(hitPt.z));
+        }
+        finalSnap =
+          snapTargetsRef.current.grid && snapMmRef.current > 0
+            ? { point: snappedPt.clone(), kind: 'grid', label: `Grid ${snapMmRef.current} mm` }
+            : null;
+      }
+
+      let projN = { x: faceNormal.x, y: faceNormal.y, z: faceNormal.z };
+      let uHint = basis.uAxis;
+      if (projMode === 'top') {
+        projN = { x: 0, y: 1, z: 0 };
+        uHint = { x: 1, y: 0, z: 0 };
+      } else if (projMode === 'camera') {
+        projN = { x: toCam.x, y: toCam.y, z: toCam.z };
+        const camRight = new THREE.Vector3(1, 0, 0).applyQuaternion(cam.quaternion);
+        uHint = { x: camRight.x, y: camRight.y, z: camRight.z };
+      }
+
+      const frame = buildOrthonormalFrameFromNormal(projN, uHint);
+      return {
+        frame: {
+          center: [snappedPt.x, snappedPt.y, snappedPt.z],
+          normal: [frame.normal.x, frame.normal.y, frame.normal.z],
+          uAxis: [frame.uAxis.x, frame.uAxis.y, frame.uAxis.z],
+          vAxis: [frame.vAxis.x, frame.vAxis.y, frame.vAxis.z],
+          throughAll: projMode === 'top',
+        },
+        isFoldEdge: false,
+        targetDesc: `Face ${fid}`,
+        snapCandidate: finalSnap,
+      };
     };
 
     const handlePointerMove = (ev: PointerEvent) => {
@@ -1015,59 +1912,515 @@ export function CompartmentDesignView({
           lastHoverSigRef.current = '';
           requestRender();
         }
+        if (snapMarkerGroup.children.length > 0) {
+          disposeGroup(snapMarkerGroup);
+          requestRender();
+        }
+        setActiveSnapLabelSafe('');
+      };
+
+      const resolveSymmetrizeDirFromRay = (): {
+        dir: SymmetrizeDirection;
+        minX: number;
+        maxX: number;
+        minY: number;
+        maxY: number;
+        minZ: number;
+        maxZ: number;
+      } | null => {
+        const state = paperMeshRef.current;
+        const verts = Object.values(state.vertices);
+        const { innerL, innerW, cavityH } = cavityRef.current;
+        let minX = -innerL * 0.5;
+        let maxX = innerL * 0.5;
+        let minY = 0;
+        let maxY = Math.max(20, cavityH * 0.6);
+        let minZ = -innerW * 0.5;
+        let maxZ = innerW * 0.5;
+        if (verts.length > 0) {
+          minX = Math.min(...verts.map((v) => v.x));
+          maxX = Math.max(...verts.map((v) => v.x));
+          minY = Math.min(...verts.map((v) => v.y));
+          maxY = Math.max(...verts.map((v) => v.y));
+          minZ = Math.min(...verts.map((v) => v.z));
+          maxZ = Math.max(...verts.map((v) => v.z));
+        }
+        const planeY = getActualDeckY(state);
+        const floorPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -planeY);
+        const hit = new THREE.Vector3();
+        const didHit = raycaster.ray.intersectPlane(floorPlane, hit);
+        if (!didHit) {
+          // Fallback: sample point at target distance along camera ray
+          const dist = Math.max(40, getActiveCam().position.distanceTo(orbit.target));
+          hit.copy(raycaster.ray.origin).addScaledVector(raycaster.ray.direction, dist);
+        }
+        const dir: SymmetrizeDirection =
+          Math.abs(hit.x) <= Math.abs(hit.z)
+            ? hit.x >= 0
+              ? '+x-to--x'
+              : '-x-to-+x'
+            : hit.z >= 0
+              ? '+z-to--z'
+              : '-z-to-+z';
+        return { dir, minX, maxX, minY, maxY, minZ, maxZ };
       };
 
       if (modeRef.current === 'paper' && !paperMeshRef.current.isConfirmed) {
         const currentTool = toolRef.current;
+
+        if (currentTool === 'symmetrize') {
+          lastLoopPreviewRef.current = null;
+          disposeGroup(snapMarkerGroup);
+          setActiveSnapLabelSafe('');
+          const symInfo = resolveSymmetrizeDirFromRay();
+          if (symInfo) {
+            const { dir, minX, maxX, minY, maxY, minZ, maxZ } = symInfo;
+            hoveredSymDirRef.current = dir;
+            const spanX = Math.max(cavityRef.current.innerL, maxX - minX, 80);
+            const spanZ = Math.max(cavityRef.current.innerW, maxZ - minZ, 80);
+            const pMinY = Math.min(0, minY) - 4;
+            const pMaxY = Math.max(maxY + 14, getActualDeckY(paperMeshRef.current) + 18, 28);
+            const padX = Math.max(spanX * 0.65, 55);
+            const padZ = Math.max(spanZ * 0.65, 55);
+            const sig = `sym:${dir}:${padX.toFixed(0)}:${padZ.toFixed(0)}:${pMaxY.toFixed(0)}`;
+
+            if (sig !== lastHoverSigRef.current) {
+              disposeGroup(previewGroup);
+              lastHoverSigRef.current = sig;
+
+              const isXPlane = dir === '+x-to--x' || dir === '-x-to-+x';
+              const keepSign = dir === '+x-to--x' || dir === '+z-to--z' ? 1 : -1;
+
+              // Draw both X=0 (YZ) and Z=0 (XY) reference planes; highlight active mirror plane
+              const buildPlaneQuad = (axis: 'x' | 'z', isActive: boolean) => {
+                const pts =
+                  axis === 'x'
+                    ? [
+                        new THREE.Vector3(0, pMinY, -padZ),
+                        new THREE.Vector3(0, pMinY, padZ),
+                        new THREE.Vector3(0, pMaxY, padZ),
+                        new THREE.Vector3(0, pMaxY, -padZ),
+                      ]
+                    : [
+                        new THREE.Vector3(-padX, pMinY, 0),
+                        new THREE.Vector3(padX, pMinY, 0),
+                        new THREE.Vector3(padX, pMaxY, 0),
+                        new THREE.Vector3(-padX, pMaxY, 0),
+                      ];
+
+                const lineGeom = new THREE.BufferGeometry().setFromPoints(pts);
+                const line = new THREE.LineLoop(
+                  lineGeom,
+                  new THREE.LineBasicMaterial({
+                    color: isActive ? 0x0284c7 : 0x64748b,
+                    transparent: !isActive,
+                    opacity: isActive ? 1 : 0.45,
+                  })
+                );
+                line.renderOrder = isActive ? 32 : 20;
+                previewGroup.add(line);
+
+                if (isActive) {
+                  const posArr = new Float32Array([
+                    pts[0].x, pts[0].y, pts[0].z,
+                    pts[1].x, pts[1].y, pts[1].z,
+                    pts[2].x, pts[2].y, pts[2].z,
+                    pts[0].x, pts[0].y, pts[0].z,
+                    pts[2].x, pts[2].y, pts[2].z,
+                    pts[3].x, pts[3].y, pts[3].z,
+                  ]);
+                  const planeGeo = new THREE.BufferGeometry();
+                  planeGeo.setAttribute('position', new THREE.BufferAttribute(posArr, 3));
+                  planeGeo.computeVertexNormals();
+                  const planeMesh = new THREE.Mesh(
+                    planeGeo,
+                    new THREE.MeshStandardMaterial({
+                      color: 0x0284c7,
+                      roughness: 0.72,
+                      metalness: 0.0,
+                      transparent: true,
+                      opacity: 0.16,
+                      side: THREE.DoubleSide,
+                      depthWrite: false,
+                    })
+                  );
+                  planeMesh.renderOrder = 28;
+                  previewGroup.add(planeMesh);
+                }
+              };
+
+              buildPlaneQuad('x', isXPlane);
+              buildPlaneQuad('z', !isXPlane);
+
+              // Source keep-side shaded region on floor plane
+              const deckY = getActualDeckY(paperMeshRef.current) + 0.35;
+              const srcPts = isXPlane
+                ? [
+                    new THREE.Vector3(0, deckY, -padZ * 0.85),
+                    new THREE.Vector3(keepSign * padX * 0.85, deckY, -padZ * 0.85),
+                    new THREE.Vector3(keepSign * padX * 0.85, deckY, padZ * 0.85),
+                    new THREE.Vector3(0, deckY, padZ * 0.85),
+                  ]
+                : [
+                    new THREE.Vector3(-padX * 0.85, deckY, 0),
+                    new THREE.Vector3(padX * 0.85, deckY, 0),
+                    new THREE.Vector3(padX * 0.85, deckY, keepSign * padZ * 0.85),
+                    new THREE.Vector3(-padX * 0.85, deckY, keepSign * padZ * 0.85),
+                  ];
+              const srcGeo = new THREE.BufferGeometry();
+              srcGeo.setAttribute(
+                'position',
+                new THREE.Float32BufferAttribute(
+                  [
+                    srcPts[0].x, srcPts[0].y, srcPts[0].z,
+                    srcPts[1].x, srcPts[1].y, srcPts[1].z,
+                    srcPts[2].x, srcPts[2].y, srcPts[2].z,
+                    srcPts[0].x, srcPts[0].y, srcPts[0].z,
+                    srcPts[2].x, srcPts[2].y, srcPts[2].z,
+                    srcPts[3].x, srcPts[3].y, srcPts[3].z,
+                  ],
+                  3
+                )
+              );
+              srcGeo.computeVertexNormals();
+              const srcMesh = new THREE.Mesh(
+                srcGeo,
+                new THREE.MeshStandardMaterial({
+                  color: 0x059669,
+                  roughness: 0.78,
+                  metalness: 0.0,
+                  transparent: true,
+                  opacity: 0.11,
+                  side: THREE.DoubleSide,
+                  depthWrite: false,
+                })
+              );
+              srcMesh.renderOrder = 25;
+              previewGroup.add(srcMesh);
+
+              // 3D Arrow from Keep Source Half across Mirror Plane into Target Half
+              const arrowY = Math.max(deckY + 8, pMaxY * 0.55);
+              const arrowHalf = Math.min(34, (isXPlane ? padX : padZ) * 0.45);
+              const dirVec = isXPlane
+                ? new THREE.Vector3(-keepSign, 0, 0)
+                : new THREE.Vector3(0, 0, -keepSign);
+              const arrowStart = dirVec.clone().multiplyScalar(-arrowHalf).add(new THREE.Vector3(0, arrowY, 0));
+              const arrowLen = arrowHalf * 2;
+              const headLen = 6.5;
+              const shaftLen = Math.max(4, arrowLen - headLen);
+              const quat = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), dirVec);
+              const arrowMat = new THREE.MeshStandardMaterial({
+                color: 0x0284c7,
+                roughness: 0.48,
+                metalness: 0.08,
+                depthTest: false,
+              });
+              const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.9, 0.9, shaftLen, 12), arrowMat);
+              shaft.quaternion.copy(quat);
+              shaft.position.copy(arrowStart).addScaledVector(dirVec, shaftLen * 0.5);
+              shaft.renderOrder = 35;
+              previewGroup.add(shaft);
+
+              const cone = new THREE.Mesh(new THREE.ConeGeometry(2.6, headLen, 16), arrowMat);
+              cone.quaternion.copy(quat);
+              cone.position.copy(arrowStart).addScaledVector(dirVec, shaftLen + headLen * 0.5);
+              cone.renderOrder = 36;
+              previewGroup.add(cone);
+
+              requestRender();
+            }
+
+            const meta = SYMMETRIZE_DIRECTIONS.find((d) => d.id === dir);
+            renderer.domElement.style.cursor = 'pointer';
+            setHoverInfoSafe(
+              `Symmetrize ${meta?.label ?? dir}: ${meta?.desc ?? ''} — Left-click to mirror & weld`
+            );
+            return;
+          }
+          clearHoverPreviewIfNeeded();
+          renderer.domElement.style.cursor = '';
+          setHoverInfoSafe('');
+          return;
+        }
 
         if (currentTool === 'loop-cut') {
           lastLoopPreviewRef.current = null;
           const target = computeLoopCutFromRay();
 
           if (target) {
-            const { innerL, innerW } = cavityRef.current;
-            const { axis, coord, edgeId: targetEdgeId, hitPt } = target;
-            const edgeObj = targetEdgeId ? paperMeshRef.current.edges[targetEdgeId] : undefined;
-            lastLoopPreviewRef.current = { axis, coord, edgeId: targetEdgeId };
-            const sig = `loop:${axis}:${coord.toFixed(2)}:${targetEdgeId ?? ''}`;
+            const { axis, coord, coords, edgeId: targetEdgeId, faceId: targetFaceId, snapCandidate } = target;
+            renderSnapMarker3D(snapCandidate);
+            setActiveSnapLabelSafe(snapCandidate?.label ?? '');
+            const state = paperMeshRef.current;
+            const edgeObj = targetEdgeId ? state.edges[targetEdgeId] : undefined;
+            const targetFace = targetFaceId ? state.faces[targetFaceId] : undefined;
+            const scope = loopCutScopeRef.current;
+            lastLoopPreviewRef.current = { axis, coord, coords, edgeId: targetEdgeId, faceId: targetFaceId };
+            const paperT = Math.max(
+              0.2,
+              Math.min(6.0, state.paperThicknessMm ?? Math.min(boardThicknessRef.current, 3.0))
+            );
+            const halfT = paperT >= 0.35 ? paperT * 0.5 : 0;
+            const ribbonLift = halfT + 0.42;
+            const liftSigns = paperT >= 0.35 ? [1, -1] : [1];
+            const sig = `loop:${scope}:${axis}:${targetFaceId ?? ''}:${paperT.toFixed(2)}:${coords.map((c) => c.toFixed(2)).join(',')}:${targetEdgeId ?? ''}`;
 
             if (sig !== lastHoverSigRef.current) {
               disposeGroup(previewGroup);
               lastHoverSigRef.current = sig;
 
+              const pushRibbonQuad = (
+                outPos: number[],
+                ax: number,
+                ay: number,
+                az: number,
+                bx: number,
+                by: number,
+                bz: number,
+                nx: number,
+                ny: number,
+                nz: number,
+                halfW: number
+              ) => {
+                const dx = bx - ax;
+                const dy = by - ay;
+                const dz = bz - az;
+                const len = Math.hypot(dx, dy, dz);
+                if (len < 1e-4) return;
+                const ux = dx / len;
+                const uy = dy / len;
+                const uz = dz / len;
+                let sx = ny * uz - nz * uy;
+                let sy = nz * ux - nx * uz;
+                let sz = nx * uy - ny * ux;
+                const sLen = Math.hypot(sx, sy, sz);
+                if (sLen < 1e-4) return;
+                sx = (sx / sLen) * halfW;
+                sy = (sy / sLen) * halfW;
+                sz = (sz / sLen) * halfW;
+                const p0x = ax - sx;
+                const p0y = ay - sy;
+                const p0z = az - sz;
+                const p1x = ax + sx;
+                const p1y = ay + sy;
+                const p1z = az + sz;
+                const p2x = bx + sx;
+                const p2y = by + sy;
+                const p2z = bz + sz;
+                const p3x = bx - sx;
+                const p3y = by - sy;
+                const p3z = bz - sz;
+                outPos.push(
+                  p0x, p0y, p0z, p2x, p2y, p2z, p1x, p1y, p1z,
+                  p0x, p0y, p0z, p3x, p3y, p3z, p2x, p2y, p2z
+                );
+              };
+
               if (edgeObj) {
-                const va = paperMeshRef.current.vertices[edgeObj.v0];
-                const vb = paperMeshRef.current.vertices[edgeObj.v1];
+                const va = state.vertices[edgeObj.v0];
+                const vb = state.vertices[edgeObj.v1];
                 if (va && vb) {
-                  const edgeGeom = new THREE.BufferGeometry().setFromPoints([
-                    new THREE.Vector3(va.x, va.y + 0.35, va.z),
-                    new THREE.Vector3(vb.x, vb.y + 0.35, vb.z),
-                  ]);
-                  previewGroup.add(
-                    new THREE.Line(edgeGeom, new THREE.LineBasicMaterial({ color: 0xf59e0b }))
-                  );
+                  let enx = 0;
+                  let eny = 0;
+                  let enz = 0;
+                  for (const fid of edgeObj.faceIds) {
+                    const f = state.faces[fid];
+                    if (!f) continue;
+                    const bn = computeFaceBasis3D(state, f).normal;
+                    enx += bn.x;
+                    eny += bn.y;
+                    enz += bn.z;
+                  }
+                  const enLen = Math.hypot(enx, eny, enz);
+                  if (enLen > 0.1) {
+                    enx /= enLen;
+                    eny /= enLen;
+                    enz /= enLen;
+                  } else if (targetFace) {
+                    const bn = computeFaceBasis3D(state, targetFace).normal;
+                    enx = bn.x;
+                    eny = bn.y;
+                    enz = bn.z;
+                  } else {
+                    enx = 0;
+                    eny = 1;
+                    enz = 0;
+                  }
+                  let maxDot = 1.0;
+                  for (const fid of edgeObj.faceIds) {
+                    const f = state.faces[fid];
+                    if (!f) continue;
+                    const bn = computeFaceBasis3D(state, f).normal;
+                    const d = Math.abs(enx * bn.x + eny * bn.y + enz * bn.z);
+                    if (d > 0.25 && d < maxDot) maxDot = d;
+                  }
+                  const edgeLift = halfT / maxDot + 0.42;
+                  const edgeFillPos: number[] = [];
+                  const edgeCorePos: number[] = [];
+                  for (const sign of liftSigns) {
+                    const l = sign * edgeLift;
+                    const ax = va.x + enx * l;
+                    const ay = va.y + eny * l;
+                    const az = va.z + enz * l;
+                    const bx = vb.x + enx * l;
+                    const by = vb.y + eny * l;
+                    const bz = vb.z + enz * l;
+                    pushRibbonQuad(edgeFillPos, ax, ay, az, bx, by, bz, enx * sign, eny * sign, enz * sign, 0.52);
+                    edgeCorePos.push(ax, ay, az, bx, by, bz);
+                  }
+                  if (edgeFillPos.length > 0) {
+                    const fg = new THREE.BufferGeometry();
+                    fg.setAttribute('position', new THREE.Float32BufferAttribute(edgeFillPos, 3));
+                    fg.computeVertexNormals();
+                    const fm = new THREE.Mesh(
+                      fg,
+                      new THREE.MeshStandardMaterial({
+                        color: 0xd97706,
+                        roughness: 0.72,
+                        metalness: 0.0,
+                        side: paperT >= 0.35 ? THREE.FrontSide : THREE.DoubleSide,
+                        depthWrite: false,
+                        polygonOffset: true,
+                        polygonOffsetFactor: -3,
+                        polygonOffsetUnits: -3,
+                      })
+                    );
+                    fm.renderOrder = 32;
+                    previewGroup.add(fm);
+                  }
+                  if (edgeCorePos.length > 0) {
+                    const cg = new THREE.BufferGeometry();
+                    cg.setAttribute('position', new THREE.Float32BufferAttribute(edgeCorePos, 3));
+                    const cl = new THREE.LineSegments(
+                      cg,
+                      new THREE.LineBasicMaterial({
+                        color: 0x92400e,
+                        polygonOffset: true,
+                        polygonOffsetFactor: -4,
+                        polygonOffsetUnits: -4,
+                      })
+                    );
+                    cl.renderOrder = 33;
+                    previewGroup.add(cl);
+                  }
                 }
               }
 
-              const cutPts =
-                axis === 'x'
-                  ? [
-                      new THREE.Vector3(coord, hitPt.y + 0.45, -innerW / 2 - 4),
-                      new THREE.Vector3(coord, hitPt.y + 0.45, innerW / 2 + 4),
-                    ]
-                  : [
-                      new THREE.Vector3(-innerL / 2 - 4, hitPt.y + 0.45, coord),
-                      new THREE.Vector3(innerL / 2 + 4, hitPt.y + 0.45, coord),
-                    ];
-              const cutGeom = new THREE.BufferGeometry().setFromPoints(cutPts);
-              previewGroup.add(
-                new THREE.Line(cutGeom, new THREE.LineBasicMaterial({ color: 0x06b6d4 }))
-              );
+              const segs = computeLoopCutPreviewSegments(state, axis, coords, {
+                seedFaceId: targetFaceId,
+                scope,
+                normalOffsetMm: 0,
+              });
+              if (segs.length > 0) {
+                const ribbonPos: number[] = [];
+                const corePos: number[] = [];
+                for (const s of segs) {
+                  for (const sign of liftSigns) {
+                    const l = sign * ribbonLift;
+                    const ax = s.a.x + s.normal.x * l;
+                    const ay = s.a.y + s.normal.y * l;
+                    const az = s.a.z + s.normal.z * l;
+                    const bx = s.b.x + s.normal.x * l;
+                    const by = s.b.y + s.normal.y * l;
+                    const bz = s.b.z + s.normal.z * l;
+                    pushRibbonQuad(
+                      ribbonPos,
+                      ax, ay, az,
+                      bx, by, bz,
+                      s.normal.x * sign, s.normal.y * sign, s.normal.z * sign,
+                      0.45
+                    );
+                    corePos.push(ax, ay, az, bx, by, bz);
+                  }
+                }
+                if (ribbonPos.length > 0) {
+                  const ribGeom = new THREE.BufferGeometry();
+                  ribGeom.setAttribute('position', new THREE.Float32BufferAttribute(ribbonPos, 3));
+                  ribGeom.computeVertexNormals();
+                  const ribMesh = new THREE.Mesh(
+                    ribGeom,
+                    new THREE.MeshStandardMaterial({
+                      color: 0x0284c7,
+                      roughness: 0.7,
+                      metalness: 0.0,
+                      side: paperT >= 0.35 ? THREE.FrontSide : THREE.DoubleSide,
+                      depthWrite: false,
+                      polygonOffset: true,
+                      polygonOffsetFactor: -3,
+                      polygonOffsetUnits: -3,
+                    })
+                  );
+                  ribMesh.renderOrder = 30;
+                  previewGroup.add(ribMesh);
+                }
+                if (corePos.length > 0) {
+                  const segGeom = new THREE.BufferGeometry();
+                  segGeom.setAttribute('position', new THREE.Float32BufferAttribute(corePos, 3));
+                  const coreLine = new THREE.LineSegments(
+                    segGeom,
+                    new THREE.LineBasicMaterial({
+                      color: 0x0c4a6e,
+                      polygonOffset: true,
+                      polygonOffsetFactor: -4,
+                      polygonOffsetUnits: -4,
+                    })
+                  );
+                  coreLine.renderOrder = 31;
+                  previewGroup.add(coreLine);
+                }
+              }
+
+              // Crisp blueprint outline of target faces (no glowing polygon fill)
+              const affectedFaceIds = Array.from(new Set(segs.map((s) => s.faceId)));
+              if (affectedFaceIds.length > 0) {
+                const ringPos: number[] = [];
+                const borderLift = halfT + 0.24;
+                for (const fid of affectedFaceIds) {
+                  const f = state.faces[fid];
+                  if (!f || f.vertexIds.length < 3) continue;
+                  const b = computeFaceBasis3D(state, f);
+                  const pts = f.vertexIds.map((vid) => state.vertices[vid]).filter(Boolean);
+                  if (pts.length < 3) continue;
+                  for (const sign of liftSigns) {
+                    const bl = sign * borderLift;
+                    for (let i = 0; i < pts.length; i++) {
+                      const va = pts[i];
+                      const vb = pts[(i + 1) % pts.length];
+                      ringPos.push(
+                        va.x + b.normal.x * bl, va.y + b.normal.y * bl, va.z + b.normal.z * bl,
+                        vb.x + b.normal.x * bl, vb.y + b.normal.y * bl, vb.z + b.normal.z * bl
+                      );
+                    }
+                  }
+                }
+                if (ringPos.length > 0) {
+                  const rGeom = new THREE.BufferGeometry();
+                  rGeom.setAttribute('position', new THREE.Float32BufferAttribute(ringPos, 3));
+                  const rLines = new THREE.LineSegments(
+                    rGeom,
+                    new THREE.LineBasicMaterial({
+                      color: 0x0369a1,
+                      transparent: true,
+                      opacity: 0.78,
+                      polygonOffset: true,
+                      polygonOffsetFactor: -3,
+                      polygonOffsetUnits: -3,
+                    })
+                  );
+                  rLines.renderOrder = 24;
+                  previewGroup.add(rLines);
+                }
+              }
+
               requestRender();
             }
+            const scopeTag =
+              scope === 'face' ? 'Single Face' : scope === 'global' ? 'Whole Body' : 'Loop Ring';
             renderer.domElement.style.cursor = 'crosshair';
             setHoverInfoSafe(
-              `Auto Loop Cut (${axis === 'x' ? 'across X-edge' : 'across Y/Z-edge'}): ${axis.toUpperCase()} = ${coord.toFixed(1)} mm — Left-click to split`
+              coords.length > 1
+                ? `${scopeTag} Loop Cut ×${coords.length} (${axis.toUpperCase()} ${loopCutModeRef.current === 'span' ? 'Equal Span' : 'Offset Array'}) — Left-click to split · [ / ] adjust cuts`
+                : `${scopeTag} Loop Cut (${axis.toUpperCase()} = ${coord.toFixed(1)} mm) — Left-click to split · [ / ] adjust cuts`
             );
             return;
           }
@@ -1078,39 +2431,144 @@ export function CompartmentDesignView({
           return;
         }
 
-        if (currentTool === 'circle-cut') {
+        if (currentTool === 'circle-cut' || currentTool === 'rect-cut') {
           lastLoopPreviewRef.current = null;
-          const faceHits = raycaster.intersectObjects(
-            paperGroup.children.filter((c) => c.userData.kind === 'face'),
-            false
-          );
-          if (faceHits.length > 0) {
-            const pt = faceHits[0].point;
-            const sx = snapCoord(pt.x);
-            const sz = snapCoord(pt.z);
+          const target = computeProjectedCutTargetFromRay();
+          if (target) {
+            const { frame, isFoldEdge, targetDesc, snapCandidate } = target;
+            renderSnapMarker3D(snapCandidate);
+            setActiveSnapLabelSafe(snapCandidate?.label ?? '');
+            const cVec = new THREE.Vector3(...frame.center);
+            const nVec = new THREE.Vector3(...frame.normal);
+            const uVec = new THREE.Vector3(...frame.uAxis);
+            const vVec = new THREE.Vector3(...frame.vAxis);
+
+            const isCircle = currentTool === 'circle-cut';
             const r = circleDiameterRef.current / 2;
-            const sig = `circ:${sx.toFixed(2)}:${sz.toFixed(2)}:${r.toFixed(2)}`;
+            const rs = rectCutSizeRef.current;
+            const sig = isCircle
+              ? `pcirc:${frame.center.map((n) => n.toFixed(1)).join(',')}:${frame.normal.map((n) => n.toFixed(2)).join(',')}:${frame.foldEdgeId ?? ''}:${r.toFixed(1)}`
+              : `prect:${frame.center.map((n) => n.toFixed(1)).join(',')}:${frame.normal.map((n) => n.toFixed(2)).join(',')}:${rs.width.toFixed(1)}:${rs.depth.toFixed(1)}`;
+
             if (sig !== lastHoverSigRef.current) {
               disposeGroup(previewGroup);
               lastHoverSigRef.current = sig;
-              const ringPts: THREE.Vector3[] = [];
-              for (let i = 0; i <= 40; i++) {
-                const a = (i / 40) * Math.PI * 2;
-                ringPts.push(new THREE.Vector3(sx + Math.cos(a) * r, pt.y + 0.4, sz + Math.sin(a) * r));
+
+              if (isCircle && isFoldEdge && frame.foldEdgeId) {
+                // Draw true 2D-circle semicircular arcs wrapped cleanly onto BOTH adjacent faces
+                const fe = paperMeshRef.current.edges[frame.foldEdgeId];
+                const fA = fe ? paperMeshRef.current.faces[fe.faceIds[0]] : undefined;
+                const fB = fe ? paperMeshRef.current.faces[fe.faceIds[1]] : undefined;
+                const va = fe ? paperMeshRef.current.vertices[fe.v0] : undefined;
+                const vb = fe ? paperMeshRef.current.vertices[fe.v1] : undefined;
+                if (fe && fA && fB && va && vb) {
+                  const eDir = new THREE.Vector3(vb.x - va.x, vb.y - va.y, vb.z - va.z).normalize();
+                  if (eDir.dot(uVec) < 0) eDir.negate();
+                  const arcMat = new THREE.LineBasicMaterial({ color: 0x0891b2 });
+                  for (const faceItem of [fA, fB]) {
+                    const b = computeFaceBasis3D(paperMeshRef.current, faceItem);
+                    const fNorm = new THREE.Vector3(b.normal.x, b.normal.y, b.normal.z);
+                    if (fNorm.dot(nVec) < 0) fNorm.negate();
+                    const fPts = faceItem.vertexIds
+                      .map((vid) => paperMeshRef.current.vertices[vid])
+                      .filter(Boolean);
+                    const fCent = new THREE.Vector3(
+                      fPts.reduce((s, p) => s + p.x, 0) / Math.max(1, fPts.length),
+                      fPts.reduce((s, p) => s + p.y, 0) / Math.max(1, fPts.length),
+                      fPts.reduce((s, p) => s + p.z, 0) / Math.max(1, fPts.length)
+                    );
+                    const intoFace = new THREE.Vector3().crossVectors(fNorm, eDir).normalize();
+                    if (intoFace.dot(fCent.clone().sub(cVec)) < 0) intoFace.negate();
+                    const arcPts: THREE.Vector3[] = [];
+                    const segs = 28;
+                    for (let i = 0; i <= segs; i++) {
+                      const ang = (i / segs) * Math.PI;
+                      arcPts.push(
+                        cVec
+                          .clone()
+                          .addScaledVector(eDir, Math.cos(ang) * r)
+                          .addScaledVector(intoFace, Math.sin(ang) * r)
+                          .addScaledVector(fNorm, 0.48)
+                      );
+                    }
+                    previewGroup.add(
+                      new THREE.Line(new THREE.BufferGeometry().setFromPoints(arcPts), arcMat)
+                    );
+                  }
+                }
+              } else {
+                const lift = cVec.clone().addScaledVector(nVec, 0.5);
+                let loopPts2D: Array<{ x: number; y: number }>;
+                if (isCircle) {
+                  loopPts2D = Array.from({ length: 40 }, (_, i) => {
+                    const a = (i / 40) * Math.PI * 2;
+                    return { x: Math.cos(a) * r, y: Math.sin(a) * r };
+                  });
+                } else {
+                  loopPts2D = buildRoundedRectLoop2D(rs.width, rs.depth, rs.cornerRadius, 5);
+                }
+
+                const pts3D = loopPts2D.map((p) =>
+                  lift.clone().addScaledVector(uVec, p.x).addScaledVector(vVec, p.y)
+                );
+                const geom = new THREE.BufferGeometry().setFromPoints(pts3D);
+                const mat = new THREE.LineBasicMaterial({
+                  color: isFoldEdge ? 0x0891b2 : 0xdc2626,
+                });
+                previewGroup.add(new THREE.LineLoop(geom, mat));
               }
-              const geom = new THREE.BufferGeometry().setFromPoints(ringPts);
-              const mat = new THREE.LineBasicMaterial({ color: 0xdc2626 });
-              previewGroup.add(new THREE.LineLoop(geom, mat));
+
+              // Draw projection axis ray indicator
+              const rayGeom = new THREE.BufferGeometry().setFromPoints([
+                cVec.clone().addScaledVector(nVec, -6),
+                cVec.clone().addScaledVector(nVec, 10),
+              ]);
+              previewGroup.add(
+                new THREE.Line(rayGeom, new THREE.LineBasicMaterial({ color: 0x0284c7 }))
+              );
+
+              // Highlight fold edge when sharing across perpendicular faces
+              if (frame.foldEdgeId) {
+                const fe = paperMeshRef.current.edges[frame.foldEdgeId];
+                if (fe) {
+                  const va = paperMeshRef.current.vertices[fe.v0];
+                  const vb = paperMeshRef.current.vertices[fe.v1];
+                  if (va && vb) {
+                    const eGeo = new THREE.BufferGeometry().setFromPoints([
+                      new THREE.Vector3(va.x, va.y, va.z).addScaledVector(nVec, 0.4),
+                      new THREE.Vector3(vb.x, vb.y, vb.z).addScaledVector(nVec, 0.4),
+                    ]);
+                    previewGroup.add(
+                      new THREE.Line(eGeo, new THREE.LineBasicMaterial({ color: 0xf59e0b }))
+                    );
+                  }
+                }
+              }
               requestRender();
             }
+
             renderer.domElement.style.cursor = 'crosshair';
-            setHoverInfoSafe(`Place Circle @ (${sx.toFixed(1)}, ${sz.toFixed(1)}) · Ø${(r * 2).toFixed(1)} mm`);
+            setHoverInfoSafe(
+              isCircle
+                ? `${isFoldEdge ? 'True-2D Fold Circle' : 'Projected Circle'} on ${targetDesc} · Ø${(r * 2).toFixed(1)} mm${
+                    snapCandidate ? ` · Snap: ${snapCandidate.label}` : ''
+                  }`
+                : `${isFoldEdge ? 'Projected 45° Fold Share' : 'Projected Rect'} on ${targetDesc} · ${rs.width.toFixed(0)}×${rs.depth.toFixed(0)} mm${
+                    snapCandidate ? ` · Snap: ${snapCandidate.label}` : ''
+                  }`
+            );
             return;
           }
           clearHoverPreviewIfNeeded();
           renderer.domElement.style.cursor = '';
           setHoverInfoSafe('');
           return;
+        }
+
+        // Clear snap marker when hovering non-snap selection tools
+        if (snapMarkerGroup.children.length > 0) {
+          disposeGroup(snapMarkerGroup);
+          setActiveSnapLabelSafe('');
         }
 
         // Crisp hover feedback for Select / Move / Extrude / Cut-Edge without wasted rebuilds
@@ -1258,14 +2716,27 @@ export function CompartmentDesignView({
 
       const additive = ev.shiftKey || multiSelectModeRef.current;
 
-      // Check circle cutout handles first so users can freely pick & drag cutouts in draft mode
+      // Check circle & rect cutout handles first so users can freely pick & drag cutouts in draft mode
       if (modeRef.current === 'paper' && !paperMeshRef.current.isConfirmed) {
-        const circleHits = raycaster.intersectObjects(
-          paperGroup.children.filter((c) => c.userData.kind === 'circle-cutout'),
+        const cutoutHits = raycaster.intersectObjects(
+          paperGroup.children.filter(
+            (c) => c.userData.kind === 'circle-cutout' || c.userData.kind === 'rect-cutout'
+          ),
           false
         );
-        if (circleHits.length > 0 && toolRef.current !== 'loop-cut' && toolRef.current !== 'cut-edge') {
-          setSelection({ kind: 'circle', id: circleHits[0].object.userData.id as string });
+        if (
+          cutoutHits.length > 0 &&
+          toolRef.current !== 'loop-cut' &&
+          toolRef.current !== 'cut-edge' &&
+          toolRef.current !== 'circle-cut' &&
+          toolRef.current !== 'rect-cut' &&
+          toolRef.current !== 'symmetrize'
+        ) {
+          const hitKind = cutoutHits[0].object.userData.kind;
+          setSelection({
+            kind: hitKind === 'rect-cutout' ? 'rect' : 'circle',
+            id: cutoutHits[0].object.userData.id as string,
+          });
           return;
         }
       }
@@ -1322,11 +2793,45 @@ export function CompartmentDesignView({
 
       const curTool = toolRef.current;
 
+      if (curTool === 'symmetrize') {
+        const planeY = getActualDeckY(paperMeshRef.current);
+        const floorPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -planeY);
+        const hit = new THREE.Vector3();
+        if (!raycaster.ray.intersectPlane(floorPlane, hit)) {
+          const dist = Math.max(40, getActiveCam().position.distanceTo(orbit.target));
+          hit.copy(raycaster.ray.origin).addScaledVector(raycaster.ray.direction, dist);
+        }
+        const dir: SymmetrizeDirection =
+          hoveredSymDirRef.current ??
+          (Math.abs(hit.x) <= Math.abs(hit.z)
+            ? hit.x >= 0
+              ? '+x-to--x'
+              : '-x-to-+x'
+            : hit.z >= 0
+              ? '+z-to--z'
+              : '-z-to-+z');
+        const next = symmetrizeCompartmentMesh(paperMeshRef.current, dir, 0);
+        lastHoverSigRef.current = '';
+        disposeGroup(previewGroup);
+        commitPaperMeshRef.current(next);
+        setSelection(null);
+        return;
+      }
+
       if (curTool === 'loop-cut') {
         const target = computeLoopCutFromRay() ?? lastLoopPreviewRef.current;
         if (target) {
-          const { axis, coord } = target;
-          const { state, splitCount } = applyLoopCut(paperMeshRef.current, axis, coord);
+          const { axis, coords, faceId } = target;
+          const { state, splitCount } = applyMultiLoopCut(
+            paperMeshRef.current,
+            axis,
+            coords,
+            undefined,
+            {
+              seedFaceId: faceId,
+              scope: loopCutScopeRef.current,
+            }
+          );
           if (splitCount > 0) {
             lastHoverSigRef.current = '';
             commitPaperMeshRef.current(state);
@@ -1336,15 +2841,42 @@ export function CompartmentDesignView({
       }
 
       if (curTool === 'circle-cut') {
-        if (faceHitsAll.length > 0) {
-          const pt = faceHitsAll[0].point;
-          const sx = snapCoord(pt.x);
-          const sz = snapCoord(pt.z);
+        const target = computeProjectedCutTargetFromRay();
+        if (target) {
           const r = circleDiameterRef.current / 2;
-          const next = addCircleCutout(paperMeshRef.current, sx, sz, r);
+          const next = addCircleCutout(
+            paperMeshRef.current,
+            target.frame.center[0],
+            target.frame.center[2],
+            r,
+            undefined,
+            target.frame
+          );
           const added = next.cutouts[next.cutouts.length - 1];
           commitPaperMeshRef.current(next);
           if (added) setSelection({ kind: 'circle', id: added.id });
+        }
+        return;
+      }
+
+      if (curTool === 'rect-cut') {
+        const target = computeProjectedCutTargetFromRay();
+        if (target) {
+          const rs = rectCutSizeRef.current;
+          const next = addPaperRectCutout(
+            paperMeshRef.current,
+            target.frame.center[0],
+            target.frame.center[2],
+            rs.width,
+            rs.depth,
+            rs.cornerRadius,
+            undefined,
+            target.frame
+          );
+          const list = next.rectCutouts ?? [];
+          const added = list[list.length - 1];
+          commitPaperMeshRef.current(next);
+          if (added) setSelection({ kind: 'rect', id: added.id });
         }
         return;
       }
@@ -1421,6 +2953,7 @@ export function CompartmentDesignView({
         orthoCamera.updateProjectionMatrix();
 
         renderer.setSize(w, h, false);
+        aaPipeline.resize(w, h);
         requestRender();
       });
     });
@@ -1459,7 +2992,10 @@ export function CompartmentDesignView({
       loadedMeshes.clear();
       disposeGroup(previewGroup);
       disposeGroup(slicePreviewGroup);
+      disposeGroup(extrudeGizmoGroup);
+      disposeGroup(snapMarkerGroup);
       Object.values(paperMaterials).forEach((m) => m.dispose());
+      aaPipeline.dispose();
       envTarget.dispose();
       renderer.dispose();
       if (renderer.domElement.parentNode === container) {
@@ -1468,6 +3004,14 @@ export function CompartmentDesignView({
       sceneRefs.current = null;
     };
   }, []);
+
+  // Runtime Anti-Aliasing mode switcher (MSAA 8x / 4x / 2x / FXAA / Off)
+  useEffect(() => {
+    const refs = sceneRefs.current;
+    if (!refs) return;
+    setAaInfo(refs.aaPipeline.setMode(aaMode));
+    refs.requestRender();
+  }, [aaMode]);
 
   /* ======================================================================== */
   /* Sync Persistent Imported Reference Meshes Into Scene (Survives BenchNav) */
@@ -1524,6 +3068,9 @@ export function CompartmentDesignView({
         color: 0x475569,
         transparent: true,
         opacity: 0.65,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2,
       });
       const wire = new THREE.LineSegments(edgesGeom, wireMat);
       wire.position.set(0, cavityH / 2, 0);
@@ -1559,6 +3106,20 @@ export function CompartmentDesignView({
     }
 
     const uncutSet = new Set(unfoldResult.uncutLoopEdgeIds);
+    const paperT = Math.max(
+      0.2,
+      Math.min(6.0, paperMesh.paperThicknessMm ?? Math.min(params.boardThickness, 3.0))
+    );
+    const targetSide = paperT >= 0.35 ? THREE.FrontSide : THREE.DoubleSide;
+    if (refs.paperMaterials.faceDefault.side !== targetSide) {
+      refs.paperMaterials.faceDefault.side = targetSide;
+      refs.paperMaterials.faceDefault.needsUpdate = true;
+    }
+    if (refs.paperMaterials.faceSelected.side !== targetSide) {
+      refs.paperMaterials.faceSelected.side = targetSide;
+      refs.paperMaterials.faceSelected.needsUpdate = true;
+    }
+    const edgeLift = paperT >= 0.35 ? paperT * 0.5 + 0.1 : 0.08;
 
     for (const face of Object.values(paperMesh.faces)) {
       const { basis, clipped } = getFaceCutoutsInLocal2D(paperMesh, face);
@@ -1598,9 +3159,18 @@ export function CompartmentDesignView({
       }
 
       if (shapes.length === 0) continue;
-      let geom: THREE.ShapeGeometry;
+      let geom: THREE.BufferGeometry;
       try {
-        geom = new THREE.ShapeGeometry(shapes, 20);
+        if (paperT >= 0.35) {
+          geom = new THREE.ExtrudeGeometry(shapes, {
+            depth: paperT,
+            bevelEnabled: false,
+            curveSegments: 16,
+          });
+          geom.translate(0, 0, -paperT * 0.5);
+        } else {
+          geom = new THREE.ShapeGeometry(shapes, 20);
+        }
       } catch {
         continue;
       }
@@ -1609,7 +3179,7 @@ export function CompartmentDesignView({
       mesh.castShadow = true;
       mesh.receiveShadow = true;
 
-      // Orient ShapeGeometry (XY plane) into face's exact 3D basis (origin, uAxis, vAxis, normal)
+      // Orient geometry (XY plane) into face's exact 3D basis (origin, uAxis, vAxis, normal)
       const basisMat = new THREE.Matrix4().makeBasis(
         new THREE.Vector3(basis.uAxis.x, basis.uAxis.y, basis.uAxis.z),
         new THREE.Vector3(basis.vAxis.x, basis.vAxis.y, basis.vAxis.z),
@@ -1621,51 +3191,134 @@ export function CompartmentDesignView({
       refs.paperGroup.add(mesh);
     }
 
-    // Render edges cleanly with shared materials
+    // Render edges cleanly on BOTH faces + corner-compensated fold offset so lines never clip or vanish during orbit rotation
+    const halfT = paperT >= 0.35 ? paperT * 0.5 : 0;
+    const edgeLiftSigns = paperT >= 0.35 ? [1, -1] : [1];
     for (const edge of Object.values(paperMesh.edges)) {
       const va = paperMesh.vertices[edge.v0];
       const vb = paperMesh.vertices[edge.v1];
       if (!va || !vb) continue;
 
-      const isUncutLoop = uncutSet.has(edge.id);
-      const lineGeom = new THREE.BufferGeometry().setFromPoints([
-        new THREE.Vector3(va.x, va.y + 0.08, va.z),
-        new THREE.Vector3(vb.x, vb.y + 0.08, vb.z),
-      ]);
+      let nx = 0;
+      let ny = 0;
+      let nz = 0;
+      for (const fid of edge.faceIds) {
+        const f = paperMesh.faces[fid];
+        if (!f) continue;
+        const b = computeFaceBasis3D(paperMesh, f);
+        nx += b.normal.x;
+        ny += b.normal.y;
+        nz += b.normal.z;
+      }
+      const nLen = Math.hypot(nx, ny, nz);
+      if (nLen > 0.1) {
+        nx /= nLen;
+        ny /= nLen;
+        nz /= nLen;
+      } else {
+        nx = 0;
+        ny = 1;
+        nz = 0;
+      }
 
+      let minDot = 1.0;
+      for (const fid of edge.faceIds) {
+        const f = paperMesh.faces[fid];
+        if (!f) continue;
+        const b = computeFaceBasis3D(paperMesh, f);
+        const d = Math.abs(nx * b.normal.x + ny * b.normal.y + nz * b.normal.z);
+        if (d > 0.25 && d < minDot) minDot = d;
+      }
+      const cornerLift = paperT >= 0.35 ? halfT / minDot + 0.16 : 0.18;
+
+      const isUncutLoop = uncutSet.has(edge.id);
       const lineMat = isUncutLoop
         ? refs.paperMaterials.edgeUncutLoop
         : edge.isCut
           ? refs.paperMaterials.edgeCut
           : refs.paperMaterials.edgeCrease;
 
-      const line = new THREE.Line(lineGeom, lineMat);
-      line.computeLineDistances();
-      line.userData = {
-        kind: 'edge',
-        id: edge.id,
-        isCut: edge.isCut,
-        isUncutLoop,
-        sharedMat: true,
-      };
-      refs.paperGroup.add(line);
+      for (const sign of edgeLiftSigns) {
+        const l = sign * cornerLift;
+        const lineGeom = new THREE.BufferGeometry().setFromPoints([
+          new THREE.Vector3(va.x + nx * l, va.y + ny * l, va.z + nz * l),
+          new THREE.Vector3(vb.x + nx * l, vb.y + ny * l, vb.z + nz * l),
+        ]);
+
+        const line = new THREE.Line(lineGeom, lineMat);
+        line.renderOrder = 10;
+        line.computeLineDistances();
+        line.userData = {
+          kind: 'edge',
+          id: edge.id,
+          isCut: edge.isCut,
+          isUncutLoop,
+          sharedMat: true,
+        };
+        refs.paperGroup.add(line);
+      }
     }
 
-    // Render interactive handles for non-destructive Circular Cutouts in Draft mode
+    // Render interactive handles for non-destructive Circular & Rectangular Cutouts in Draft mode
     if (!paperMesh.isConfirmed) {
-      const deckYNow = getActualDeckY(paperMesh);
       for (const c of paperMesh.cutouts) {
-        const ringGeom = new THREE.RingGeometry(Math.max(1, c.radius - 1.4), c.radius + 1.4, 36);
-        ringGeom.rotateX(-Math.PI / 2);
+        const frame = getPaperCutoutProjectionFrame(paperMesh, c);
+        const ringGeom = new THREE.RingGeometry(Math.max(1, c.radius - 1.3), c.radius + 1.3, 36);
         const ringMesh = new THREE.Mesh(ringGeom, refs.paperMaterials.circleDefault);
-        ringMesh.position.set(c.cx, deckYNow + 0.35, c.cz);
+        const basisMat = new THREE.Matrix4().makeBasis(
+          new THREE.Vector3(frame.uAxis.x, frame.uAxis.y, frame.uAxis.z),
+          new THREE.Vector3(frame.vAxis.x, frame.vAxis.y, frame.vAxis.z),
+          new THREE.Vector3(frame.normal.x, frame.normal.y, frame.normal.z)
+        );
+        ringMesh.quaternion.setFromRotationMatrix(basisMat);
+        ringMesh.position.set(
+          frame.center.x + frame.normal.x * (edgeLift + 0.2),
+          frame.center.y + frame.normal.y * (edgeLift + 0.2),
+          frame.center.z + frame.normal.z * (edgeLift + 0.2)
+        );
         ringMesh.userData = { kind: 'circle-cutout', id: c.id, sharedMat: true };
         refs.paperGroup.add(ringMesh);
+      }
+
+      for (const rc of paperMesh.rectCutouts ?? []) {
+        const frame = getPaperCutoutProjectionFrame(paperMesh, rc);
+        const outerLoop = buildRoundedRectLoop2D(rc.width + 1.6, rc.depth + 1.6, rc.cornerRadius + 0.8, 5);
+        const innerLoop = buildRoundedRectLoop2D(
+          Math.max(1.5, rc.width - 1.6),
+          Math.max(1.5, rc.depth - 1.6),
+          Math.max(0, rc.cornerRadius - 0.8),
+          5
+        );
+        const shape = new THREE.Shape();
+        shape.moveTo(outerLoop[0].x, outerLoop[0].y);
+        for (let i = 1; i < outerLoop.length; i++) shape.lineTo(outerLoop[i].x, outerLoop[i].y);
+        shape.closePath();
+        const hole = new THREE.Path();
+        hole.moveTo(innerLoop[0].x, innerLoop[0].y);
+        for (let i = innerLoop.length - 1; i >= 0; i--) hole.lineTo(innerLoop[i].x, innerLoop[i].y);
+        hole.closePath();
+        shape.holes.push(hole);
+
+        const rectGeom = new THREE.ShapeGeometry(shape);
+        const rectMesh = new THREE.Mesh(rectGeom, refs.paperMaterials.circleDefault);
+        const basisMat = new THREE.Matrix4().makeBasis(
+          new THREE.Vector3(frame.uAxis.x, frame.uAxis.y, frame.uAxis.z),
+          new THREE.Vector3(frame.vAxis.x, frame.vAxis.y, frame.vAxis.z),
+          new THREE.Vector3(frame.normal.x, frame.normal.y, frame.normal.z)
+        );
+        rectMesh.quaternion.setFromRotationMatrix(basisMat);
+        rectMesh.position.set(
+          frame.center.x + frame.normal.x * (edgeLift + 0.22),
+          frame.center.y + frame.normal.y * (edgeLift + 0.22),
+          frame.center.z + frame.normal.z * (edgeLift + 0.22)
+        );
+        rectMesh.userData = { kind: 'rect-cutout', id: rc.id, sharedMat: true };
+        refs.paperGroup.add(rectMesh);
       }
     }
 
     refs.invalidateShadows();
-  }, [mode, paperMesh, unfoldResult.uncutLoopEdgeIds]);
+  }, [mode, paperMesh, params.boardThickness, unfoldResult.uncutLoopEdgeIds]);
 
   /* ======================================================================== */
   /* Fast In-Place Selection Highlighting (Zero Geometry / Boolean Rebuild)   */
@@ -1677,6 +3330,7 @@ export function CompartmentDesignView({
     const selectedFaceIds = new Set(selection?.kind === 'face' ? selection.ids : []);
     const selectedEdgeIds = new Set(selection?.kind === 'edge' ? selection.ids : []);
     const selectedCircleId = selection?.kind === 'circle' ? selection.id : null;
+    const selectedRectId = selection?.kind === 'rect' ? selection.id : null;
 
     for (const child of refs.paperGroup.children) {
       const kind = child.userData.kind;
@@ -1701,6 +3355,11 @@ export function CompartmentDesignView({
           selectedCircleId === id
             ? refs.paperMaterials.circleSelected
             : refs.paperMaterials.circleDefault;
+      } else if (kind === 'rect-cutout') {
+        (child as THREE.Mesh).material =
+          selectedRectId === id
+            ? refs.paperMaterials.circleSelected
+            : refs.paperMaterials.circleDefault;
       }
     }
 
@@ -1722,114 +3381,397 @@ export function CompartmentDesignView({
 
     const { innerL, innerW } = cavity;
     const foamH = foamState.foamHeight;
-    const hx = innerL / 2;
-    const hz = innerW / 2;
-
-    // Shape in 2D (X, -Z) because ExtrudeGeometry extrudes along +Z, and rotating X by -PI/2 maps (x, y, z) -> (x, z, -y)
-    const outerShape = new THREE.Shape();
-    outerShape.moveTo(-hx, -hz);
-    outerShape.lineTo(hx, -hz);
-    outerShape.lineTo(hx, hz);
-    outerShape.lineTo(-hx, hz);
-    outerShape.closePath();
-
-    const pocketContours: Array<{ contour: Array<[number, number]>; cutDepth: number }> = [];
-
-    for (const c of foamState.cutouts) {
-      if (c.kind === 'rect') {
-        const pts = buildRoundedRectContour(c.cx, c.cz, c.width, c.depth, c.cornerRadius);
-        const hole = new THREE.Path();
-        pts.forEach(([px, pz], idx) => {
-          if (idx === 0) hole.moveTo(px, -pz);
-          else hole.lineTo(px, -pz);
-        });
-        hole.closePath();
-        outerShape.holes.push(hole);
-        pocketContours.push({ contour: pts, cutDepth: c.cutDepth });
-      } else if (c.kind === 'circle') {
-        const pts = buildCircleContour(c.cx, c.cz, c.radius);
-        const hole = new THREE.Path();
-        hole.absarc(c.cx, -c.cz, c.radius, 0, Math.PI * 2, true);
-        outerShape.holes.push(hole);
-        pocketContours.push({ contour: pts, cutDepth: c.cutDepth });
-      } else {
-        for (const loop of c.contours) {
-          if (loop.length < 3) continue;
-          const hole = new THREE.Path();
-          loop.forEach(([px, pz], idx) => {
-            if (idx === 0) hole.moveTo(px, -pz);
-            else hole.lineTo(px, -pz);
-          });
-          hole.closePath();
-          outerShape.holes.push(hole);
-          pocketContours.push({ contour: loop, cutDepth: c.cutDepth });
-        }
-      }
-    }
+    const tiers = buildFoamBooleanTiers(foamState, innerL, innerW);
 
     const foamMat = new THREE.MeshStandardMaterial({
       color: 0x1e293b,
       roughness: 0.88,
       metalness: 0.04,
     });
-
-    let wallGeom: THREE.BufferGeometry;
-    try {
-      wallGeom = new THREE.ExtrudeGeometry(outerShape, {
-        depth: foamH,
-        bevelEnabled: pocketContours.length <= 6,
-        bevelThickness: 0.35,
-        bevelSize: 0.3,
-        bevelSegments: 1,
-        curveSegments: 8,
-      });
-      wallGeom.rotateX(-Math.PI / 2);
-    } catch {
-      wallGeom = new THREE.BoxGeometry(innerL, foamH, innerW);
-      wallGeom.translate(0, foamH / 2, 0);
-    }
-
-    const wallMesh = new THREE.Mesh(wallGeom, foamMat);
-    wallMesh.castShadow = true;
-    wallMesh.receiveShadow = true;
-    refs.foamGroup.add(wallMesh);
-
     const wellFloorMat = new THREE.MeshStandardMaterial({
       color: 0x0f172a,
       roughness: 0.92,
       metalness: 0.02,
     });
+    const foamEdgeMat = new THREE.LineBasicMaterial({
+      color: 0x64748b,
+      transparent: true,
+      opacity: 0.42,
+    });
 
-    for (const p of pocketContours) {
-      const floorH = foamH - p.cutDepth;
-      if (floorH <= 0.4 || p.contour.length < 3) continue;
-      const floorShape = new THREE.Shape();
-      p.contour.forEach(([px, pz], idx) => {
-        if (idx === 0) floorShape.moveTo(px, -pz);
-        else floorShape.lineTo(px, -pz);
-      });
-      floorShape.closePath();
+    let addedAny = false;
+    for (const tier of tiers) {
+      if (tier.elevationY <= 0.2) continue;
+      const mat = tier.cutDepth === 0 ? foamMat : wellFloorMat;
 
-      try {
-        const floorGeom = new THREE.ExtrudeGeometry(floorShape, {
-          depth: floorH,
-          bevelEnabled: false,
-          curveSegments: 8,
+      for (const poly of tier.polygons) {
+        if (poly.outer.length < 3) continue;
+        const shape = new THREE.Shape();
+        poly.outer.forEach(([px, pz], idx) => {
+          if (idx === 0) shape.moveTo(px, -pz);
+          else shape.lineTo(px, -pz);
         });
-        floorGeom.rotateX(-Math.PI / 2);
-        const floorMesh = new THREE.Mesh(floorGeom, wellFloorMat);
-        floorMesh.receiveShadow = true;
-        refs.foamGroup.add(floorMesh);
-      } catch {
-        // Skip malformed floor cutout cleanly
+        shape.closePath();
+
+        for (const holePts of poly.holes) {
+          if (holePts.length < 3) continue;
+          const hole = new THREE.Path();
+          holePts.forEach(([px, pz], idx) => {
+            if (idx === 0) hole.moveTo(px, -pz);
+            else hole.lineTo(px, -pz);
+          });
+          hole.closePath();
+          shape.holes.push(hole);
+        }
+
+        try {
+          const geom = new THREE.ExtrudeGeometry(shape, {
+            depth: tier.elevationY,
+            bevelEnabled: false,
+            curveSegments: 8,
+          });
+          geom.rotateX(-Math.PI / 2);
+          const mesh = new THREE.Mesh(geom, mat);
+          mesh.castShadow = tier.cutDepth === 0;
+          mesh.receiveShadow = true;
+          mesh.userData = { sharedMat: true };
+          refs.foamGroup.add(mesh);
+
+          const edgesGeo = new THREE.EdgesGeometry(geom, 28);
+          const edges = new THREE.LineSegments(edgesGeo, foamEdgeMat);
+          edges.userData = { sharedMat: true };
+          refs.foamGroup.add(edges);
+          addedAny = true;
+        } catch {
+          // Skip malformed tier polygon cleanly
+        }
       }
+    }
+
+    if (!addedAny && tiers.length === 0) {
+      const fallbackGeom = new THREE.BoxGeometry(innerL, foamH, innerW);
+      fallbackGeom.translate(0, foamH / 2, 0);
+      const fallbackMesh = new THREE.Mesh(fallbackGeom, foamMat);
+      fallbackMesh.castShadow = true;
+      fallbackMesh.receiveShadow = true;
+      refs.foamGroup.add(fallbackMesh);
     }
 
     refs.invalidateShadows();
   }, [mode, foamState, cavity]);
 
   /* ======================================================================== */
-  /* Sync TransformControls Attachment (Mesh, Face/Edge Move, Circle Cutout)  */
+  /* Sync 3D Extrude Direction Gizmo (Triad + Arrow + Translucent Ghost)      */
+  /* ======================================================================== */
+  useEffect(() => {
+    const refs = sceneRefs.current;
+    if (!refs) return;
+    refs.disposeGroup(refs.extrudeGizmoGroup);
+
+    if (mode !== 'paper' || paperMesh.isConfirmed || !selection) {
+      refs.requestRender();
+      return;
+    }
+
+    const showFaceExtrude =
+      selection.kind === 'face' &&
+      selection.ids.length > 0 &&
+      (tool === 'extrude-face' || (contextMenu?.kind === 'face' && Boolean(contextMenu?.showExtrude)));
+    const showEdgeExtrude =
+      selection.kind === 'edge' &&
+      selection.ids.length > 0 &&
+      (tool === 'extrude-edge' || (contextMenu?.kind === 'edge' && Boolean(contextMenu?.showExtrude)));
+
+    if (!showFaceExtrude && !showEdgeExtrude) {
+      refs.requestRender();
+      return;
+    }
+
+    const vids = getSelectionVertexIds(paperMesh, selection);
+    const cent = getSelectionCentroid(paperMesh, vids);
+    if (!cent) {
+      refs.requestRender();
+      return;
+    }
+
+    const origin = new THREE.Vector3(cent.x, cent.y, cent.z);
+
+    const addAxisLabel = (label: string, pos: THREE.Vector3, bgHex: string) => {
+      const c = document.createElement('canvas');
+      c.width = 64;
+      c.height = 36;
+      const g2 = c.getContext('2d');
+      if (g2) {
+        g2.fillStyle = bgHex;
+        g2.beginPath();
+        g2.roundRect(4, 4, 56, 28, 7);
+        g2.fill();
+        g2.font = 'bold 18px ui-monospace, SFMono-Regular, monospace';
+        g2.fillStyle = '#ffffff';
+        g2.textAlign = 'center';
+        g2.textBaseline = 'middle';
+        g2.fillText(label, 32, 19);
+      }
+      const tex = new THREE.CanvasTexture(c);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      const spriteMat = new THREE.SpriteMaterial({
+        map: tex,
+        transparent: true,
+        depthTest: false,
+      });
+      const sprite = new THREE.Sprite(spriteMat);
+      sprite.position.copy(pos);
+      sprite.scale.set(9.5, 5.4, 1);
+      sprite.renderOrder = 25;
+      refs.extrudeGizmoGroup.add(sprite);
+    };
+
+    const add3DArrow = (
+      from: THREE.Vector3,
+      delta: THREE.Vector3,
+      colorHex: number,
+      shaftRad: number,
+      headRad: number,
+      headLen: number,
+      opacity = 1.0
+    ) => {
+      const len = delta.length();
+      if (len < 0.25) {
+        const dot = new THREE.Mesh(
+          new THREE.SphereGeometry(headRad * 0.7, 14, 14),
+          new THREE.MeshStandardMaterial({ color: colorHex, roughness: 0.5, metalness: 0.05, depthTest: false })
+        );
+        dot.position.copy(from);
+        dot.renderOrder = 22;
+        refs.extrudeGizmoGroup.add(dot);
+        return;
+      }
+      const dir = delta.clone().divideScalar(len);
+      const quat = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
+      const effHeadLen = Math.min(headLen, len * 0.52);
+      const shaftLen = Math.max(0.1, len - effHeadLen);
+      const mat = new THREE.MeshStandardMaterial({
+        color: colorHex,
+        roughness: 0.5,
+        metalness: 0.05,
+        transparent: opacity < 1,
+        opacity,
+        depthTest: false,
+      });
+
+      const shaftGeo = new THREE.CylinderGeometry(shaftRad, shaftRad, shaftLen, 12);
+      const shaft = new THREE.Mesh(shaftGeo, mat);
+      shaft.quaternion.copy(quat);
+      shaft.position.copy(from).addScaledVector(dir, shaftLen * 0.5);
+      shaft.renderOrder = 20;
+      refs.extrudeGizmoGroup.add(shaft);
+
+      const coneGeo = new THREE.ConeGeometry(headRad, effHeadLen, 16);
+      const cone = new THREE.Mesh(coneGeo, mat);
+      cone.quaternion.copy(quat);
+      cone.position.copy(from).addScaledVector(dir, shaftLen + effHeadLen * 0.5);
+      cone.renderOrder = 21;
+      refs.extrudeGizmoGroup.add(cone);
+    };
+
+    // 1. Mini XYZ Direction Triad right at selection center so X/Y/Z orientation is unmistakable
+    const triadLen = 15;
+    add3DArrow(origin, new THREE.Vector3(triadLen, 0, 0), 0xef4444, 0.35, 1.05, 3.2, 0.85);
+    addAxisLabel('+X', origin.clone().add(new THREE.Vector3(triadLen + 4.5, 0, 0)), '#dc2626');
+
+    add3DArrow(origin, new THREE.Vector3(0, triadLen, 0), 0x22c55e, 0.35, 1.05, 3.2, 0.85);
+    addAxisLabel('+Y', origin.clone().add(new THREE.Vector3(0, triadLen + 4.5, 0)), '#16a34a');
+
+    add3DArrow(origin, new THREE.Vector3(0, 0, triadLen), 0x3b82f6, 0.35, 1.05, 3.2, 0.85);
+    addAxisLabel('+Z', origin.clone().add(new THREE.Vector3(0, 0, triadLen + 4.5)), '#2563eb');
+
+    // Negative dashed reference ticks (-X, -Y, -Z)
+    const negTickMat = new THREE.LineDashedMaterial({
+      color: 0x64748b,
+      dashSize: 1.5,
+      gapSize: 1.2,
+      transparent: true,
+      opacity: 0.45,
+      depthTest: false,
+    });
+    for (const dirVec of [
+      new THREE.Vector3(-10, 0, 0),
+      new THREE.Vector3(0, -10, 0),
+      new THREE.Vector3(0, 0, -10),
+    ]) {
+      const g = new THREE.BufferGeometry().setFromPoints([origin, origin.clone().add(dirVec)]);
+      const l = new THREE.Line(g, negTickMat);
+      l.computeLineDistances();
+      l.renderOrder = 19;
+      refs.extrudeGizmoGroup.add(l);
+    }
+
+    // 2. Active Extrusion Vector Arrow + Translucent Ghost Extrusion Preview
+    if (showFaceExtrude) {
+      const deltaVec = new THREE.Vector3(0, extrudeDepthMm, 0);
+      const isDown = extrudeDepthMm < 0;
+      const arrowCol = isDown ? 0x059669 : 0x0284c7;
+      add3DArrow(origin, deltaVec, arrowCol, 0.72, 2.0, 5.2, 0.95);
+      addAxisLabel(
+        `ΔY ${extrudeDepthMm >= 0 ? '+' : ''}${extrudeDepthMm.toFixed(1)}`,
+        origin.clone().add(deltaVec).add(new THREE.Vector3(0, isDown ? -5.5 : 5.5, 0)),
+        isDown ? '#047857' : '#0369a1'
+      );
+
+      const ghostFillMat = new THREE.MeshStandardMaterial({
+        color: arrowCol,
+        roughness: 0.75,
+        metalness: 0.0,
+        transparent: true,
+        opacity: 0.16,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      const ghostLineMat = new THREE.LineBasicMaterial({
+        color: arrowCol,
+        transparent: true,
+        opacity: 0.65,
+      });
+
+      const linePos: number[] = [];
+      const triPos: number[] = [];
+
+      for (const fid of selection.ids) {
+        const face = paperMesh.faces[fid];
+        if (!face || face.vertexIds.length < 3) continue;
+        const pts = face.vertexIds
+          .map((vid) => paperMesh.vertices[vid])
+          .filter(Boolean)
+          .map((v) => new THREE.Vector3(v.x, v.y, v.z));
+        if (pts.length < 3) continue;
+
+        const capPts = pts.map((p) => p.clone().add(deltaVec));
+        // Cap outline + fan tris
+        for (let i = 0; i < pts.length; i++) {
+          const a = pts[i];
+          const b = pts[(i + 1) % pts.length];
+          const ca = capPts[i];
+          const cb = capPts[(i + 1) % pts.length];
+          linePos.push(ca.x, ca.y, ca.z, cb.x, cb.y, cb.z);
+          linePos.push(a.x, a.y, a.z, ca.x, ca.y, ca.z);
+          // Wall quad (a, b, cb, ca)
+          triPos.push(a.x, a.y, a.z, b.x, b.y, b.z, cb.x, cb.y, cb.z);
+          triPos.push(a.x, a.y, a.z, cb.x, cb.y, cb.z, ca.x, ca.y, ca.z);
+        }
+        if (!extrudeOpenBottom) {
+          for (let i = 1; i + 1 < capPts.length; i++) {
+            const p0 = capPts[0];
+            const p1 = capPts[i];
+            const p2 = capPts[i + 1];
+            triPos.push(p0.x, p0.y, p0.z, p1.x, p1.y, p1.z, p2.x, p2.y, p2.z);
+          }
+        }
+      }
+
+      if (triPos.length > 0) {
+        const tGeo = new THREE.BufferGeometry();
+        tGeo.setAttribute('position', new THREE.Float32BufferAttribute(triPos, 3));
+        tGeo.computeVertexNormals();
+        const tMesh = new THREE.Mesh(tGeo, ghostFillMat);
+        tMesh.renderOrder = 15;
+        refs.extrudeGizmoGroup.add(tMesh);
+      } else {
+        ghostFillMat.dispose();
+      }
+      if (linePos.length > 0) {
+        const lGeo = new THREE.BufferGeometry();
+        lGeo.setAttribute('position', new THREE.Float32BufferAttribute(linePos, 3));
+        const lSeg = new THREE.LineSegments(lGeo, ghostLineMat);
+        lSeg.renderOrder = 16;
+        refs.extrudeGizmoGroup.add(lSeg);
+      } else {
+        ghostLineMat.dispose();
+      }
+    } else if (showEdgeExtrude) {
+      const deltaVec = new THREE.Vector3(edgeExtrudeDelta.x, edgeExtrudeDelta.y, edgeExtrudeDelta.z);
+      const arrowCol = 0x059669;
+      add3DArrow(origin, deltaVec, arrowCol, 0.72, 2.0, 5.2, 0.95);
+      addAxisLabel(
+        `Δ(${edgeExtrudeDelta.x.toFixed(0)},${edgeExtrudeDelta.y.toFixed(0)},${edgeExtrudeDelta.z.toFixed(0)})`,
+        origin.clone().add(deltaVec).add(new THREE.Vector3(0, 5.5, 0)),
+        '#047857'
+      );
+
+      const ghostFillMat = new THREE.MeshStandardMaterial({
+        color: 0x10b981,
+        roughness: 0.75,
+        metalness: 0.0,
+        transparent: true,
+        opacity: 0.2,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      const ghostLineMat = new THREE.LineBasicMaterial({
+        color: 0x047857,
+        transparent: true,
+        opacity: 0.78,
+      });
+
+      const triPos: number[] = [];
+      const linePos: number[] = [];
+
+      for (const eid of selection.ids) {
+        const edge = paperMesh.edges[eid];
+        if (!edge) continue;
+        const va = paperMesh.vertices[edge.v0];
+        const vb = paperMesh.vertices[edge.v1];
+        if (!va || !vb) continue;
+
+        const a = new THREE.Vector3(va.x, va.y, va.z);
+        const b = new THREE.Vector3(vb.x, vb.y, vb.z);
+        const ca = a.clone().add(deltaVec);
+        const cb = b.clone().add(deltaVec);
+
+        linePos.push(a.x, a.y, a.z, ca.x, ca.y, ca.z);
+        linePos.push(b.x, b.y, b.z, cb.x, cb.y, cb.z);
+        linePos.push(ca.x, ca.y, ca.z, cb.x, cb.y, cb.z);
+
+        if (deltaVec.lengthSq() > 0.01) {
+          triPos.push(a.x, a.y, a.z, b.x, b.y, b.z, cb.x, cb.y, cb.z);
+          triPos.push(a.x, a.y, a.z, cb.x, cb.y, cb.z, ca.x, ca.y, ca.z);
+        }
+      }
+
+      if (triPos.length > 0) {
+        const tGeo = new THREE.BufferGeometry();
+        tGeo.setAttribute('position', new THREE.Float32BufferAttribute(triPos, 3));
+        tGeo.computeVertexNormals();
+        const tMesh = new THREE.Mesh(tGeo, ghostFillMat);
+        tMesh.renderOrder = 15;
+        refs.extrudeGizmoGroup.add(tMesh);
+      } else {
+        ghostFillMat.dispose();
+      }
+      if (linePos.length > 0) {
+        const lGeo = new THREE.BufferGeometry();
+        lGeo.setAttribute('position', new THREE.Float32BufferAttribute(linePos, 3));
+        const lSeg = new THREE.LineSegments(lGeo, ghostLineMat);
+        lSeg.renderOrder = 16;
+        refs.extrudeGizmoGroup.add(lSeg);
+      } else {
+        ghostLineMat.dispose();
+      }
+    }
+
+    refs.requestRender();
+  }, [
+    mode,
+    tool,
+    selection,
+    paperMesh,
+    extrudeDepthMm,
+    extrudeOpenBottom,
+    edgeExtrudeDelta,
+    contextMenu,
+  ]);
+
+  /* ======================================================================== */
+  /* Sync TransformControls Attachment (Mesh, Face/Edge Move/Extrude, Circle) */
   /* ======================================================================== */
   useEffect(() => {
     const refs = sceneRefs.current;
@@ -1853,10 +3795,30 @@ export function CompartmentDesignView({
       const circle = paperMesh.cutouts.find((c) => c.id === selection.id);
       if (circle) {
         if (!circleStartSnapshotRef.current) {
-          refs.circlePivot.position.set(circle.cx, getActualDeckY(paperMesh), circle.cz);
+          const cx = circle.center ? circle.center[0] : circle.cx;
+          const cy = circle.center ? circle.center[1] : getActualDeckY(paperMesh);
+          const cz = circle.center ? circle.center[2] : circle.cz;
+          refs.circlePivot.position.set(cx, cy, cz);
         }
         refs.transform.setMode('translate');
-        refs.transform.showY = false; // Free XZ placement on plane
+        refs.transform.showY = Boolean(circle.center);
+        refs.transform.attach(refs.circlePivot);
+        refs.requestRender();
+        return;
+      }
+    }
+
+    if (mode === 'paper' && !paperMesh.isConfirmed && selection?.kind === 'rect') {
+      const rc = (paperMesh.rectCutouts ?? []).find((r) => r.id === selection.id);
+      if (rc) {
+        if (!circleStartSnapshotRef.current) {
+          const cx = rc.center ? rc.center[0] : rc.cx;
+          const cy = rc.center ? rc.center[1] : getActualDeckY(paperMesh);
+          const cz = rc.center ? rc.center[2] : rc.cz;
+          refs.circlePivot.position.set(cx, cy, cz);
+        }
+        refs.transform.setMode('translate');
+        refs.transform.showY = Boolean(rc.center);
         refs.transform.attach(refs.circlePivot);
         refs.requestRender();
         return;
@@ -1866,17 +3828,63 @@ export function CompartmentDesignView({
     if (
       mode === 'paper' &&
       !paperMesh.isConfirmed &&
-      tool === 'move' &&
+      tool === 'extrude-face' &&
+      selection?.kind === 'face'
+    ) {
+      const vids = getSelectionVertexIds(paperMesh, selection);
+      const cent = getSelectionCentroid(paperMesh, vids);
+      if (cent) {
+        if (!extrudeDragRef.current) {
+          refs.extrudeTipPivot.position.set(cent.x, cent.y + extrudeDepthMm, cent.z);
+        }
+        refs.transform.setMode('translate');
+        refs.transform.showX = false;
+        refs.transform.showY = true;
+        refs.transform.showZ = false;
+        refs.transform.attach(refs.extrudeTipPivot);
+        refs.requestRender();
+        return;
+      }
+    }
+
+    if (
+      mode === 'paper' &&
+      !paperMesh.isConfirmed &&
+      tool === 'extrude-edge' &&
+      selection?.kind === 'edge'
+    ) {
+      const vids = getSelectionVertexIds(paperMesh, selection);
+      const cent = getSelectionCentroid(paperMesh, vids);
+      if (cent) {
+        if (!extrudeDragRef.current) {
+          refs.extrudeTipPivot.position.set(
+            cent.x + edgeExtrudeDelta.x,
+            cent.y + edgeExtrudeDelta.y,
+            cent.z + edgeExtrudeDelta.z
+          );
+        }
+        refs.transform.setMode('translate');
+        refs.transform.attach(refs.extrudeTipPivot);
+        refs.requestRender();
+        return;
+      }
+    }
+
+    if (
+      mode === 'paper' &&
+      !paperMesh.isConfirmed &&
+      (tool === 'move' || tool === 'scale') &&
       selection &&
       (selection.kind === 'face' || selection.kind === 'edge')
     ) {
       const vids = getSelectionVertexIds(paperMesh, selection);
       const cent = getSelectionCentroid(paperMesh, vids);
       if (cent) {
-        if (!moveStartSnapshotRef.current) {
+        if (!moveStartSnapshotRef.current && !scaleStartSnapshotRef.current) {
           refs.movePivot.position.set(cent.x, cent.y, cent.z);
+          refs.movePivot.scale.set(1, 1, 1);
         }
-        refs.transform.setMode('translate');
+        refs.transform.setMode(tool === 'scale' ? 'scale' : 'translate');
         refs.transform.attach(refs.movePivot);
         refs.requestRender();
         return;
@@ -1885,7 +3893,7 @@ export function CompartmentDesignView({
 
     refs.transform.detach();
     refs.requestRender();
-  }, [mode, tool, selection, paperMesh, gizmoMode]);
+  }, [mode, tool, selection, paperMesh, gizmoMode, extrudeDepthMm, edgeExtrudeDelta]);
 
   /* ======================================================================== */
   /* Visible Mesh Helpers & Foreign 3D Importer (.GLB / .GLTF / .OBJ / .STL)  */
@@ -2772,24 +4780,41 @@ export function CompartmentDesignView({
     refs.requestRender();
   };
 
-  const setCameraPreset = (preset: 'iso' | 'top' | 'front' | 'side') => {
+  const setCameraAxisView = (view: 'iso' | AxisViewDirection) => {
     const refs = sceneRefs.current;
     if (!refs) return;
     const span = Math.max(cavity.cavityL, cavity.cavityW, 130);
     const centerY =
-      preset === 'front' || preset === 'side'
+      view === '+z' || view === '-z' || view === '+x' || view === '-x'
         ? cavity.cavityH * 0.45
         : Math.min(20, cavity.cavityH * 0.35);
     const target = new THREE.Vector3(0, centerY, 0);
 
-    const pos =
-      preset === 'iso'
-        ? new THREE.Vector3(span * 0.9, span * 0.85, span * 1.1)
-        : preset === 'top'
-          ? new THREE.Vector3(0, span * 1.45, 0.001)
-          : preset === 'front'
-            ? new THREE.Vector3(0, centerY, span * 1.35)
-            : new THREE.Vector3(span * 1.35, centerY, 0);
+    let pos: THREE.Vector3;
+    switch (view) {
+      case '+y':
+        pos = new THREE.Vector3(0, centerY + span * 1.45, span * 0.015);
+        break;
+      case '-y':
+        pos = new THREE.Vector3(0, centerY - span * 1.45, span * 0.015);
+        break;
+      case '+z':
+        pos = new THREE.Vector3(0, centerY, span * 1.35);
+        break;
+      case '-z':
+        pos = new THREE.Vector3(0, centerY, -span * 1.35);
+        break;
+      case '+x':
+        pos = new THREE.Vector3(span * 1.35, centerY, 0);
+        break;
+      case '-x':
+        pos = new THREE.Vector3(-span * 1.35, centerY, 0);
+        break;
+      case 'iso':
+      default:
+        pos = new THREE.Vector3(span * 0.9, span * 0.85, span * 1.1);
+        break;
+    }
 
     const prevDamping = refs.orbit.enableDamping;
     refs.orbit.enableDamping = false;
@@ -2817,7 +4842,48 @@ export function CompartmentDesignView({
     refs.orbit.update();
     refs.orbit.saveState();
     refs.orbit.enableDamping = prevDamping;
+
+    setCameraPresetState((prev) => ({
+      active: view,
+      topDir: view === '+y' || view === '-y' ? view : prev.topDir,
+      frontDir: view === '+z' || view === '-z' ? view : prev.frontDir,
+      sideDir: view === '+x' || view === '-x' ? view : prev.sideDir,
+    }));
     refs.requestRender();
+  };
+
+  const handleTogglePresetGroup = (group: 'iso' | 'top' | 'front' | 'side') => {
+    if (group === 'iso') {
+      setCameraAxisView('iso');
+      return;
+    }
+    if (group === 'top') {
+      const next: '+y' | '-y' =
+        cameraPresetState.active === '+y'
+          ? '-y'
+          : cameraPresetState.active === '-y'
+            ? '+y'
+            : cameraPresetState.topDir;
+      setCameraAxisView(next);
+      return;
+    }
+    if (group === 'front') {
+      const next: '+z' | '-z' =
+        cameraPresetState.active === '+z'
+          ? '-z'
+          : cameraPresetState.active === '-z'
+            ? '+z'
+            : cameraPresetState.frontDir;
+      setCameraAxisView(next);
+      return;
+    }
+    const next: '+x' | '-x' =
+      cameraPresetState.active === '+x'
+        ? '-x'
+        : cameraPresetState.active === '-x'
+          ? '+x'
+          : cameraPresetState.sideDir;
+    setCameraAxisView(next);
   };
 
   const activeDieline = mode === 'paper' ? unfoldResult.dieline : foamDieline;
@@ -2837,6 +4903,10 @@ export function CompartmentDesignView({
   );
   const selectedCircle =
     selection?.kind === 'circle' ? paperMesh.cutouts.find((c) => c.id === selection.id) ?? null : null;
+  const selectedPaperRect =
+    selection?.kind === 'rect'
+      ? (paperMesh.rectCutouts ?? []).find((r) => r.id === selection.id) ?? null
+      : null;
   const selectedImported =
     selection?.kind === 'mesh' ? importedMeshes.find((m) => m.id === selection.id) ?? null : null;
   const activeTargetMesh = selectedImported ?? importedMeshes[0] ?? null;
@@ -2863,9 +4933,20 @@ export function CompartmentDesignView({
     };
   }, [activeTargetMesh, importedMeshObjectsRef]);
   const selectedCentroid = useMemo(() => {
-    if (!selection || selection.kind === 'mesh' || selection.kind === 'circle') return null;
+    if (
+      !selection ||
+      selection.kind === 'mesh' ||
+      selection.kind === 'circle' ||
+      selection.kind === 'rect'
+    ) {
+      return null;
+    }
     return getSelectionCentroid(paperMesh, getSelectionVertexIds(paperMesh, selection));
   }, [paperMesh, selection]);
+  const paperSeamMetrics = useMemo(
+    () => computePaperSeamSpec(paperMesh, params, Math.PI * 0.5),
+    [paperMesh, params]
+  );
 
   return (
     <div className="flex-1 flex flex-col min-h-0 bg-slate-100">
@@ -2944,14 +5025,41 @@ export function CompartmentDesignView({
           </div>
 
           <div className="inline-flex border border-slate-200 rounded overflow-hidden bg-white text-[11px] font-medium">
-            {(['iso', 'top', 'front', 'side'] as const).map((cam) => (
+            {(
+              [
+                { id: 'iso', label: 'Iso', title: 'Isometric 3D View', isActive: cameraPresetState.active === 'iso' },
+                {
+                  id: 'top',
+                  label: cameraPresetState.active === '-y' ? 'Bottom' : 'Top',
+                  title: 'Click again to toggle Top (+Y) ↔ Bottom (-Y)',
+                  isActive: cameraPresetState.active === '+y' || cameraPresetState.active === '-y',
+                },
+                {
+                  id: 'front',
+                  label: cameraPresetState.active === '-z' ? 'Back' : 'Front',
+                  title: 'Click again to toggle Front (+Z) ↔ Back (-Z)',
+                  isActive: cameraPresetState.active === '+z' || cameraPresetState.active === '-z',
+                },
+                {
+                  id: 'side',
+                  label: cameraPresetState.active === '-x' ? 'Side L' : cameraPresetState.active === '+x' ? 'Side R' : 'Side',
+                  title: 'Click again to toggle Right (+X) ↔ Left (-X)',
+                  isActive: cameraPresetState.active === '+x' || cameraPresetState.active === '-x',
+                },
+              ] as const
+            ).map((cam) => (
               <button
-                key={cam}
+                key={cam.id}
                 type="button"
-                onClick={() => setCameraPreset(cam)}
-                className="px-2.5 py-1 text-slate-600 hover:bg-slate-50 hover:text-slate-900 border-r last:border-r-0 border-slate-200 uppercase cursor-pointer"
+                title={cam.title}
+                onClick={() => handleTogglePresetGroup(cam.id)}
+                className={`px-2.5 py-1 border-r last:border-r-0 border-slate-200 uppercase cursor-pointer transition-colors ${
+                  cam.isActive
+                    ? 'bg-slate-800 text-white font-semibold'
+                    : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
+                }`}
               >
-                {cam}
+                {cam.label}
               </button>
             ))}
           </div>
@@ -3111,10 +5219,13 @@ export function CompartmentDesignView({
                   {t.id === 'select' && <MousePointer className="w-3.5 h-3.5 shrink-0" />}
                   {t.id === 'loop-cut' && <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />}
                   {t.id === 'move' && <Move className="w-3.5 h-3.5 shrink-0" />}
+                  {t.id === 'scale' && <Maximize2 className="w-3.5 h-3.5 shrink-0" />}
                   {t.id === 'extrude-face' && <Layers className="w-3.5 h-3.5 shrink-0" />}
                   {t.id === 'extrude-edge' && <BoxIcon className="w-3.5 h-3.5 shrink-0" />}
                   {t.id === 'cut-edge' && <Scissors className="w-3.5 h-3.5 shrink-0 text-red-600" />}
                   {t.id === 'circle-cut' && <Circle className="w-3.5 h-3.5 shrink-0" />}
+                  {t.id === 'rect-cut' && <Square className="w-3.5 h-3.5 shrink-0" />}
+                  {t.id === 'symmetrize' && <FlipHorizontal2 className="w-3.5 h-3.5 shrink-0 text-sky-600" />}
                   <span>{t.label}</span>
                 </button>
               );
@@ -3171,7 +5282,7 @@ export function CompartmentDesignView({
 
             <div className="hidden lg:block mt-auto pt-3 border-t border-slate-200 space-y-2 text-[11px] text-slate-600 px-1">
               <div className="flex items-center justify-between">
-                <span>Grid Snap</span>
+                <span className="font-semibold text-slate-700">CAD Snapping</span>
                 <select
                   value={snapMm}
                   onChange={(e) => setSnapMm(Number(e.target.value))}
@@ -3184,7 +5295,37 @@ export function CompartmentDesignView({
                   <option value={0}>Free</option>
                 </select>
               </div>
-              <div className="space-y-1 text-[10px] text-slate-500">
+              <div className="grid grid-cols-2 gap-1 text-[10px]">
+                {(
+                  [
+                    { key: 'vertex', label: 'Verts' },
+                    { key: 'midpoint', label: 'Mid 1/2' },
+                    { key: 'quarter', label: '1/4 & 3/4' },
+                    { key: 'faceCenter', label: 'Face Ctr' },
+                    { key: 'grid', label: 'Grid' },
+                  ] as const
+                ).map((item) => {
+                  const enabled = snapTargets[item.key];
+                  return (
+                    <button
+                      key={item.key}
+                      type="button"
+                      onClick={() =>
+                        setSnapTargets((prev) => ({ ...prev, [item.key]: !prev[item.key] }))
+                      }
+                      className={`px-1.5 py-1 rounded border text-left font-medium cursor-pointer transition-colors flex items-center justify-between ${
+                        enabled
+                          ? 'bg-sky-50 border-sky-400 text-sky-900'
+                          : 'bg-white border-slate-200 text-slate-400 hover:text-slate-600'
+                      }`}
+                    >
+                      <span>{item.label}</span>
+                      <span className="font-mono text-[9px]">{enabled ? 'ON' : 'OFF'}</span>
+                    </button>
+                  );
+                })}
+              </div>
+              <div className="space-y-1 text-[10px] text-slate-500 pt-1">
                 <div className="flex items-center gap-1.5">
                   <span className="w-2.5 h-0.5 bg-red-600 inline-block" />
                   <span>Red: Cut Here / Border</span>
@@ -3202,9 +5343,19 @@ export function CompartmentDesignView({
           </aside>
         )}
 
-        {/* Center 3D CAD Canvas + Floating Right-Click Menu */}
-        <div className="relative flex-1 min-h-[380px] bg-slate-100 overflow-hidden">
-          <div ref={mountRef} className="absolute inset-0 overflow-hidden" />
+        {/* Center 3D CAD Column: Canvas Viewport + Bottom Viewport Controls Panel */}
+        <div className="flex-1 flex flex-col min-h-[380px] min-w-0">
+          <div className="relative flex-1 min-h-[340px] bg-slate-400 overflow-hidden">
+            <div ref={mountRef} className="absolute inset-0 overflow-hidden" />
+
+          {/* Interactive 3D Camera Orientation Gizmo */}
+          <div className="absolute top-3 right-3 z-20">
+            <CameraOrientationGizmo
+              ref={gizmoRef}
+              onSelectAxis={(ax) => setCameraAxisView(ax)}
+              size={92}
+            />
+          </div>
 
           {webglLost && (
             <div className="absolute inset-0 z-20 flex items-center justify-center bg-slate-900/80 p-4">
@@ -3234,13 +5385,18 @@ export function CompartmentDesignView({
                   {selection.ids.length} {selection.kind === 'face' ? 'faces' : 'edges'} selected
                 </span>
               )}
+              {mode === 'paper' && activeSnapLabel && (
+                <span className="ml-2 px-1.5 py-0.5 rounded bg-sky-100 text-sky-900 font-mono font-semibold text-[10px]">
+                  Snap: {activeSnapLabel}
+                </span>
+              )}
               <span className="text-slate-500 ml-2">
                 {hoverInfo ||
                   (mode === 'paper'
                     ? isConfirmed
                       ? 'Non-destructive draft locked. Click "Confirmed (Unlock Draft)" to revise cutouts or topology.'
                       : PAPER_TOOLS.find((t) => t.id === tool)?.shortHint
-                    : 'Import a 3D product mesh for SDF cutout or add Rect/Circle cutouts')}
+                    : 'Import a 3D product mesh for Convex Hull cutout or add Rect/Circle cutouts')}
               </span>
             </div>
             {importError && (
@@ -3249,6 +5405,96 @@ export function CompartmentDesignView({
               </div>
             )}
           </div>
+
+          {/* Interactive 3D Extrude Direction Dock (drag 3D arrow handle or aim axis & apply) */}
+          {mode === 'paper' &&
+            !isConfirmed &&
+            ((tool === 'extrude-face' && selectedFaces.length > 0) ||
+              (tool === 'extrude-edge' && selectedEdges.length > 0)) && (
+              <div className="absolute bottom-14 left-1/2 -translate-x-1/2 z-20 bg-white border border-slate-300 rounded-md shadow-md px-3 py-2 flex items-center gap-2.5 text-xs">
+                {tool === 'extrude-face' ? (
+                  <>
+                    <span className="font-semibold text-slate-800 whitespace-nowrap">
+                      Extrude {selectedFaces.length > 1 ? `${selectedFaces.length} Faces` : 'Face'}
+                    </span>
+                    <span className="font-mono text-[11px] px-1.5 py-0.5 rounded bg-slate-100 text-slate-800 tabular-nums">
+                      ΔY {extrudeDepthMm >= 0 ? `+${extrudeDepthMm.toFixed(1)}` : extrudeDepthMm.toFixed(1)} mm
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setExtrudeDepthMm((d) => (d === 0 ? -14 : -d))}
+                      className="px-2 py-1 text-[11px] font-medium border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 rounded cursor-pointer whitespace-nowrap"
+                    >
+                      Flip ±Y
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const { state, newFaceIds } = extrudeFacesBatch(
+                          paperMesh,
+                          selectedFaces.map((f) => f.id),
+                          extrudeDepthMm,
+                          extrudeOpenBottom,
+                          cavity.cavityH
+                        );
+                        commitPaperMesh(state);
+                        if (newFaceIds.length > 0) setSelection({ kind: 'face', ids: newFaceIds });
+                      }}
+                      className="px-2.5 py-1 text-[11px] font-semibold bg-blue-600 hover:bg-blue-700 text-white rounded cursor-pointer whitespace-nowrap"
+                    >
+                      Apply Extrude
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <span className="font-semibold text-slate-800 whitespace-nowrap">
+                      Extrude {selectedEdges.length > 1 ? `${selectedEdges.length} Edges` : 'Edge'}
+                    </span>
+                    <span className="font-mono text-[11px] px-1.5 py-0.5 rounded bg-slate-100 text-slate-800 tabular-nums">
+                      Δ({edgeExtrudeDelta.x.toFixed(1)}, {edgeExtrudeDelta.y.toFixed(1)},{' '}
+                      {edgeExtrudeDelta.z.toFixed(1)}) mm
+                    </span>
+                    <div className="hidden sm:flex items-center gap-0.5">
+                      {(
+                        [
+                          { label: '+X', d: { x: 10, y: 0, z: 0 } },
+                          { label: '-X', d: { x: -10, y: 0, z: 0 } },
+                          { label: '+Y', d: { x: 0, y: 10, z: 0 } },
+                          { label: '-Y', d: { x: 0, y: -10, z: 0 } },
+                          { label: '+Z', d: { x: 0, y: 0, z: 10 } },
+                          { label: '-Z', d: { x: 0, y: 0, z: -10 } },
+                        ] as const
+                      ).map((dir) => (
+                        <button
+                          key={dir.label}
+                          type="button"
+                          onClick={() => setEdgeExtrudeDelta({ ...dir.d })}
+                          className="px-1.5 py-0.5 text-[10px] font-mono border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 rounded cursor-pointer"
+                        >
+                          {dir.label}
+                        </button>
+                      ))}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const { state, newFaceIds } = extrudeEdgesBatch(
+                          paperMesh,
+                          selectedEdges.map((e) => e.id),
+                          edgeExtrudeDelta,
+                          cavity.cavityH
+                        );
+                        commitPaperMesh(state);
+                        if (newFaceIds.length > 0) setSelection({ kind: 'face', ids: newFaceIds });
+                      }}
+                      className="px-2.5 py-1 text-[11px] font-semibold bg-emerald-700 hover:bg-emerald-800 text-white rounded cursor-pointer whitespace-nowrap"
+                    >
+                      Apply Extrude
+                    </button>
+                  </>
+                )}
+              </div>
+            )}
 
           {/* Left-Select -> Right-Click Floating Context Menu for Edge(s) & Face(s) */}
           {contextMenu && mode === 'paper' && !isConfirmed && (
@@ -3285,6 +5531,22 @@ export function CompartmentDesignView({
                 <Move className="w-3.5 h-3.5 text-blue-600" />
                 <span>
                   Move {contextMenu.kind === 'edge' ? 'Edge' : 'Face'}
+                  {contextMenu.ids.length > 1 ? `s (${contextMenu.ids.length})` : ''}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setSelection({ kind: contextMenu.kind, ids: contextMenu.ids });
+                  setTool('scale');
+                  setContextMenu(null);
+                }}
+                className="w-full px-3 py-1.5 text-left hover:bg-blue-50 text-slate-800 flex items-center gap-2 cursor-pointer"
+              >
+                <Maximize2 className="w-3.5 h-3.5 text-indigo-600" />
+                <span>
+                  Scale {contextMenu.kind === 'edge' ? 'Edge' : 'Face'}
                   {contextMenu.ids.length > 1 ? `s (${contextMenu.ids.length})` : ''}
                 </span>
               </button>
@@ -3433,6 +5695,46 @@ export function CompartmentDesignView({
               </div>
             </div>
           )}
+          </div>
+
+          {/* Bottom Viewport Status & Anti-Aliasing Panel */}
+          <div className="bg-white border-t border-slate-200 px-3 py-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px] shrink-0">
+            <div className="text-slate-600 font-mono tabular-nums flex items-center gap-2">
+              <span>Left click: select/apply · Middle/Right drag: orbit/pan · Scroll: zoom</span>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                Anti-Aliasing
+              </span>
+              <div className="flex items-center gap-0.5 p-0.5 bg-slate-100 rounded border border-slate-200">
+                {AA_MODE_OPTIONS.map((opt) => {
+                  const active = aaMode === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      title={opt.title}
+                      onClick={() => setAaMode(opt.id)}
+                      className={`px-2 py-0.5 text-[11px] font-mono rounded-sm cursor-pointer transition-colors ${
+                        active
+                          ? 'bg-white text-blue-700 font-semibold shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      {opt.shortLabel}
+                    </button>
+                  );
+                })}
+              </div>
+              <span className="font-mono text-[10px] text-slate-500 tabular-nums">
+                {aaInfo.activeLabel}
+                {aaMode === 'msaa-8x' && aaInfo.maxSamples > 0 && aaInfo.maxSamples < 8
+                  ? ` (GPU max ${aaInfo.maxSamples}×)`
+                  : ''}
+              </span>
+            </div>
+          </div>
         </div>
 
         {/* Right Column: Inspector + Live Real-Time Unfolded Dieline */}
@@ -3448,6 +5750,231 @@ export function CompartmentDesignView({
                   <span className="text-[11px] font-mono text-slate-500">
                     {Object.keys(paperMesh.faces).length} faces · {Object.keys(paperMesh.edges).length} edges
                   </span>
+                </div>
+
+                {/* Uncut Loops Resolution Banner */}
+                {unfoldResult.uncutLoopEdgeIds.length > 0 && (
+                  <div className="p-2.5 rounded border border-amber-400 bg-amber-50 space-y-2 text-xs">
+                    <div className="flex items-start gap-2">
+                      <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                      <div className="flex-1 min-w-0">
+                        <div className="font-bold text-amber-950">
+                          {unfoldResult.uncutLoopEdgeIds.length} Uncut Fold Loop
+                          {unfoldResult.uncutLoopEdgeIds.length > 1 ? 's' : ''} Detected
+                        </div>
+                        <p className="text-[11px] text-amber-800 leading-snug mt-0.5">
+                          Closed loops prevent flat unfolding without overlapping panels. Cut these seams to unfold cleanly.
+                        </p>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={isConfirmed}
+                        onClick={() => {
+                          const res = resolveUncutLoops(paperMesh);
+                          if (res.resolvedEdgeIds.length > 0) {
+                            commitPaperMesh(res.state);
+                            setSelection({ kind: 'edge', ids: res.resolvedEdgeIds });
+                          }
+                        }}
+                        className="flex-1 py-1.5 px-2.5 text-[11px] font-semibold bg-amber-600 hover:bg-amber-700 text-white disabled:opacity-45 rounded cursor-pointer"
+                      >
+                        Auto-Resolve Loops
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setSelection({ kind: 'edge', ids: unfoldResult.uncutLoopEdgeIds })
+                        }
+                        className="px-2.5 py-1.5 text-[11px] font-semibold bg-white border border-amber-300 text-amber-900 hover:bg-amber-100 rounded cursor-pointer"
+                      >
+                        Select Edges
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {/* Paper Thickness & Seam / V-Groove Calculator */}
+                <div className="p-2.5 rounded border border-slate-200 bg-slate-50 space-y-2 text-xs">
+                  <div className="flex items-center justify-between">
+                    <span className="font-semibold text-slate-800">Paper Thickness &amp; Seams</span>
+                    <span className="font-mono text-[11px] font-semibold text-cyan-800 bg-cyan-50 border border-cyan-200 px-1.5 py-0.5 rounded">
+                      {paperSeamMetrics.thicknessMm.toFixed(2)} mm
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="range"
+                      min={0.25}
+                      max={4.5}
+                      step={0.05}
+                      disabled={isConfirmed}
+                      value={paperSeamMetrics.thicknessMm}
+                      onPointerDown={armContinuousHistory}
+                      onPointerUp={disarmContinuousHistory}
+                      onBlur={disarmContinuousHistory}
+                      onChange={(e) => {
+                        armContinuousHistory();
+                        onChangePaperMesh(
+                          setPaperThicknessSettings(paperMesh, {
+                            paperThicknessMm: parseFloat(e.target.value) || 1.0,
+                          })
+                        );
+                      }}
+                      className="flex-1 accent-cyan-700 cursor-pointer"
+                    />
+                    <input
+                      type="number"
+                      min={0.25}
+                      max={6}
+                      step={0.05}
+                      disabled={isConfirmed}
+                      value={paperSeamMetrics.thicknessMm}
+                      onFocus={armContinuousHistory}
+                      onBlur={disarmContinuousHistory}
+                      onChange={(e) => {
+                        armContinuousHistory();
+                        onChangePaperMesh(
+                          setPaperThicknessSettings(paperMesh, {
+                            paperThicknessMm: parseFloat(e.target.value) || 1.0,
+                          })
+                        );
+                      }}
+                      className="w-16 px-1.5 py-0.5 border border-slate-300 rounded font-mono text-xs bg-white text-right"
+                    />
+                  </div>
+                  <div className="grid grid-cols-4 gap-1 text-[10px]">
+                    {[
+                      { label: '0.4 Card', t: 0.4 },
+                      { label: '1.0 Kraft', t: 1.0 },
+                      { label: '1.5 Board', t: 1.5 },
+                      { label: '2.5 Rigid', t: 2.5 },
+                    ].map((p) => (
+                      <button
+                        key={p.label}
+                        type="button"
+                        disabled={isConfirmed}
+                        onClick={() =>
+                          commitPaperMesh(
+                            setPaperThicknessSettings(paperMesh, { paperThicknessMm: p.t })
+                          )
+                        }
+                        className={`py-1 rounded border font-mono cursor-pointer ${
+                          Math.abs(paperSeamMetrics.thicknessMm - p.t) < 0.04
+                            ? 'bg-cyan-700 border-cyan-800 text-white'
+                            : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-100'
+                        }`}
+                      >
+                        {p.label}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="grid grid-cols-2 gap-1 p-0.5 bg-white border border-slate-200 rounded text-[11px]">
+                    {(
+                      [
+                        { id: 'v-groove', label: 'V-Groove Seam' },
+                        { id: 'double-crease', label: 'Double-Crease' },
+                      ] as Array<{ id: CreaseMethod; label: string }>
+                    ).map((m) => (
+                      <button
+                        key={m.id}
+                        type="button"
+                        disabled={isConfirmed}
+                        onClick={() =>
+                          commitPaperMesh(
+                            setPaperThicknessSettings(paperMesh, { creaseMethod: m.id })
+                          )
+                        }
+                        className={`py-1 rounded font-semibold cursor-pointer ${
+                          paperSeamMetrics.method === m.id
+                            ? 'bg-slate-900 text-white'
+                            : 'text-slate-600 hover:bg-slate-50'
+                        }`}
+                      >
+                        {m.label}
+                      </button>
+                    ))}
+                  </div>
+                  {paperSeamMetrics.method === 'v-groove' ? (
+                    <div className="grid grid-cols-2 gap-1.5 text-[11px]">
+                      <label className="block">
+                        <span className="text-[10px] text-slate-500">V-Angle (°)</span>
+                        <input
+                          type="number"
+                          min={45}
+                          max={135}
+                          step={5}
+                          disabled={isConfirmed}
+                          value={paperSeamMetrics.vGrooveAngleDeg}
+                          onChange={(e) =>
+                            commitPaperMesh(
+                              setPaperThicknessSettings(paperMesh, {
+                                vGrooveAngleDeg: parseFloat(e.target.value) || 90,
+                              })
+                            )
+                          }
+                          className="w-full px-1.5 py-0.5 border border-slate-200 rounded font-mono bg-white"
+                        />
+                      </label>
+                      <label className="block">
+                        <span className="text-[10px] text-slate-500">Outer Web (mm)</span>
+                        <input
+                          type="number"
+                          min={0.1}
+                          max={Math.max(0.2, paperSeamMetrics.thicknessMm - 0.1)}
+                          step={0.05}
+                          disabled={isConfirmed}
+                          value={paperSeamMetrics.vGrooveWebMm}
+                          onChange={(e) =>
+                            commitPaperMesh(
+                              setPaperThicknessSettings(paperMesh, {
+                                vGrooveWebMm: parseFloat(e.target.value) || 0.3,
+                              })
+                            )
+                          }
+                          className="w-full px-1.5 py-0.5 border border-slate-200 rounded font-mono bg-white"
+                        />
+                      </label>
+                    </div>
+                  ) : (
+                    <label className="flex items-center justify-between text-[11px]">
+                      <span className="text-slate-600">Neutral Axis K-Factor</span>
+                      <input
+                        type="number"
+                        min={0.2}
+                        max={0.65}
+                        step={0.02}
+                        disabled={isConfirmed}
+                        value={paperSeamMetrics.kFactor}
+                        onChange={(e) =>
+                          commitPaperMesh(
+                            setPaperThicknessSettings(paperMesh, {
+                              kFactor: parseFloat(e.target.value) || 0.42,
+                            })
+                          )
+                        }
+                        className="w-16 px-1.5 py-0.5 border border-slate-200 rounded font-mono bg-white text-right"
+                      />
+                    </label>
+                  )}
+                  <div className="flex items-center justify-between text-[10px] font-mono bg-white border border-slate-200 rounded px-2 py-1 text-slate-600">
+                    {paperSeamMetrics.method === 'v-groove' ? (
+                      <>
+                        <span>Depth: {paperSeamMetrics.vGrooveDepth.toFixed(2)} mm</span>
+                        <span className="text-cyan-700 font-semibold">
+                          90° Kerf: {paperSeamMetrics.vGrooveKerf.toFixed(2)} mm
+                        </span>
+                      </>
+                    ) : (
+                      <>
+                        <span>Bend Allow: {paperSeamMetrics.bendAllowance.toFixed(2)} mm</span>
+                        <span className="text-blue-700 font-semibold">
+                          Score Gap: {paperSeamMetrics.doubleCreaseGap.toFixed(2)} mm
+                        </span>
+                      </>
+                    )}
+                  </div>
                 </div>
 
                 {/* Base Deck Elevation (= Actual Plane Y) */}
@@ -3636,46 +6163,213 @@ export function CompartmentDesignView({
                   </div>
                 )}
 
-                {/* Auto Loop Cut Settings & Exact Split */}
+                {/* Real-Time Manifold Symmetrize Panel */}
+                {tool === 'symmetrize' && (
+                  <div className="p-2.5 rounded border border-sky-300 bg-sky-50/60 space-y-2 text-xs">
+                    <div className="flex items-center justify-between">
+                      <span className="font-semibold text-slate-900">
+                        Real-Time Symmetrize &amp; Weld
+                      </span>
+                      <span className="text-[10px] font-mono text-sky-800">Origin X/Z = 0</span>
+                    </div>
+                    <p className="text-[11px] text-slate-600 leading-snug">
+                      Hover a highlighted reference half in the 3D viewport and click to clip, mirror, and merge seam vertices with outward normals, or pick an axis below:
+                    </p>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      {SYMMETRIZE_DIRECTIONS.map((dir) => (
+                        <button
+                          key={dir.id}
+                          type="button"
+                          disabled={isConfirmed}
+                          title={dir.desc}
+                          onClick={() => {
+                            if (isConfirmed) return;
+                            commitPaperMesh(symmetrizeCompartmentMesh(paperMesh, dir.id, 0));
+                            setSelection(null);
+                          }}
+                          className="px-2 py-1.5 rounded border border-sky-300 bg-white hover:bg-sky-600 hover:text-white text-sky-900 font-mono text-[11px] font-semibold cursor-pointer transition-colors disabled:opacity-45"
+                        >
+                          {dir.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {/* Auto Loop Cut Settings & Blender Multi-Cut / Offset Array */}
                 {tool === 'loop-cut' && (
                   <div className="p-2.5 rounded border border-cyan-200 bg-cyan-50/50 space-y-2 text-xs">
                     <div className="flex items-center justify-between">
-                      <span className="font-semibold text-slate-900">Loop Cut Detection</span>
+                      <span className="font-semibold text-slate-900">Loop Cut Axis</span>
                       <div className="inline-flex border border-cyan-300 rounded overflow-hidden text-[10px]">
-                        {(['auto', 'x', 'z'] as const).map((ax) => (
+                        {(['auto', 'x', 'y', 'z'] as const).map((ax) => (
                           <button
                             key={ax}
                             type="button"
                             onClick={() => setLoopAxisOverride(ax)}
-                            className={`px-2 py-0.5 uppercase font-semibold cursor-pointer ${
+                            className={`px-1.5 py-0.5 uppercase font-semibold cursor-pointer ${
                               loopAxisOverride === ax
                                 ? 'bg-cyan-700 text-white'
                                 : 'bg-white text-slate-700'
                             }`}
                           >
-                            {ax === 'auto' ? 'Auto Edge' : `${ax} Cut`}
+                            {ax === 'auto' ? 'Auto' : ax}
                           </button>
                         ))}
                       </div>
                     </div>
+
+                    <div className="flex items-center justify-between text-xs pt-1 border-t border-cyan-200/70">
+                      <span className="text-[10px] font-semibold text-slate-700">Cut Scope</span>
+                      <div className="inline-flex border border-cyan-300 rounded overflow-hidden text-[10px]">
+                        {(
+                          [
+                            { id: 'loop', label: 'Loop Ring' },
+                            { id: 'face', label: 'Single Face' },
+                            { id: 'global', label: 'Whole Body' },
+                          ] as const
+                        ).map((sc) => (
+                          <button
+                            key={sc.id}
+                            type="button"
+                            onClick={() => setLoopCutScope(sc.id)}
+                            className={`px-1.5 py-0.5 font-semibold cursor-pointer ${
+                              loopCutScope === sc.id
+                                ? 'bg-cyan-700 text-white'
+                                : 'bg-white text-slate-700'
+                            }`}
+                          >
+                            {sc.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2 items-center pt-1 border-t border-cyan-200/70">
+                      <div>
+                        <span className="text-[10px] text-slate-600 block mb-0.5">
+                          Number of Cuts ([ / ])
+                        </span>
+                        <div className="flex items-center border border-cyan-300 rounded bg-white overflow-hidden">
+                          <button
+                            type="button"
+                            onClick={() => setLoopCutCount((n) => Math.max(1, n - 1))}
+                            className="px-2 py-1 font-bold text-slate-700 hover:bg-cyan-50 cursor-pointer"
+                          >
+                            -
+                          </button>
+                          <input
+                            type="number"
+                            min={1}
+                            max={24}
+                            step={1}
+                            value={loopCutCount}
+                            onChange={(e) =>
+                              setLoopCutCount(Math.max(1, Math.min(24, Math.round(parseFloat(e.target.value) || 1))))
+                            }
+                            className="w-full text-center font-mono text-xs py-1 bg-white focus:outline-none"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setLoopCutCount((n) => Math.min(24, n + 1))}
+                            className="px-2 py-1 font-bold text-slate-700 hover:bg-cyan-50 cursor-pointer"
+                          >
+                            +
+                          </button>
+                        </div>
+                      </div>
+                      <div>
+                        <span className="text-[10px] text-slate-600 block mb-0.5">Distribution</span>
+                        <div className="grid grid-cols-2 border border-cyan-300 rounded overflow-hidden text-[10px]">
+                          <button
+                            type="button"
+                            onClick={() => setLoopCutMode('span')}
+                            className={`py-1.5 font-semibold cursor-pointer ${
+                              loopCutMode === 'span'
+                                ? 'bg-cyan-700 text-white'
+                                : 'bg-white text-slate-700'
+                            }`}
+                          >
+                            Equal Span
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setLoopCutMode('offset')}
+                            className={`py-1.5 font-semibold cursor-pointer ${
+                              loopCutMode === 'offset'
+                                ? 'bg-cyan-700 text-white'
+                                : 'bg-white text-slate-700'
+                            }`}
+                          >
+                            Offset Array
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+
+                    {loopCutMode === 'offset' && (
+                      <div className="grid grid-cols-2 gap-1.5">
+                        <label className="block">
+                          <span className="text-[10px] text-slate-600 block mb-0.5">Step Offset (mm)</span>
+                          <input
+                            type="number"
+                            step={1}
+                            value={loopCutOffsetMm}
+                            onChange={(e) => setLoopCutOffsetMm(parseFloat(e.target.value) || 0)}
+                            className="w-full px-2 py-1 border border-cyan-300 rounded font-mono text-xs bg-white"
+                          />
+                        </label>
+                        <label className="block">
+                          <span className="text-[10px] text-slate-600 block mb-0.5">Offset Scale (×)</span>
+                          <input
+                            type="number"
+                            min={0.1}
+                            max={5}
+                            step={0.1}
+                            value={loopCutOffsetScale}
+                            onChange={(e) =>
+                              setLoopCutOffsetScale(Math.max(0.05, parseFloat(e.target.value) || 1))
+                            }
+                            className="w-full px-2 py-1 border border-cyan-300 rounded font-mono text-xs bg-white"
+                          />
+                        </label>
+                      </div>
+                    )}
+
                     <LoopCutExactForm
-                      axis={loopAxisOverride === 'z' ? 'z' : 'x'}
+                      axis={loopAxisOverride === 'y' ? 'y' : loopAxisOverride === 'z' ? 'z' : 'x'}
                       min={
-                        loopAxisOverride === 'z'
-                          ? -cavity.innerW / 2 + 2
-                          : -cavity.innerL / 2 + 2
+                        loopAxisOverride === 'y'
+                          ? 0
+                          : loopAxisOverride === 'z'
+                            ? -cavity.innerW / 2 + 2
+                            : -cavity.innerL / 2 + 2
                       }
                       max={
-                        loopAxisOverride === 'z'
-                          ? cavity.innerW / 2 - 2
-                          : cavity.innerL / 2 - 2
+                        loopAxisOverride === 'y'
+                          ? cavity.innerH
+                          : loopAxisOverride === 'z'
+                            ? cavity.innerW / 2 - 2
+                            : cavity.innerL / 2 - 2
                       }
-                      onApply={(coord) => {
+                      cutCount={loopCutCount}
+                      cutMode={loopCutMode}
+                      offsetMm={loopCutOffsetMm * loopCutOffsetScale}
+                      onApply={(coords) => {
                         if (isConfirmed) return;
-                        const { state, splitCount } = applyLoopCut(
+                        const ax: LoopCutAxis =
+                          loopAxisOverride === 'y' ? 'y' : loopAxisOverride === 'z' ? 'z' : 'x';
+                        const seedFaceId =
+                          selection?.kind === 'face' ? selection.ids[0] : undefined;
+                        const { state, splitCount } = applyMultiLoopCut(
                           paperMesh,
-                          loopAxisOverride === 'z' ? 'z' : 'x',
-                          coord
+                          ax,
+                          coords,
+                          undefined,
+                          {
+                            seedFaceId,
+                            scope: seedFaceId ? loopCutScope : 'global',
+                          }
                         );
                         if (splitCount > 0) commitPaperMesh(state);
                       }}
@@ -3917,12 +6611,136 @@ export function CompartmentDesignView({
                         Extrude {selectedEdges.length > 1 ? `${selectedEdges.length} Edge Quads` : 'Edge Quad'}
                       </button>
                     </div>
+
+                    {/* Repeat Edge Array Modifier (equal X / Y(Z) offset) */}
+                    <div className="pt-1.5 border-t border-emerald-200/70 space-y-1.5">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[11px] font-semibold text-slate-800 inline-flex items-center gap-1">
+                          <Grid3X3 className="w-3 h-3 text-emerald-700" />
+                          Repeat Edge (Array)
+                        </span>
+                        <label className="inline-flex items-center gap-1 text-[10px] text-slate-600 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={edgeArrayCfg.centered}
+                            onChange={(e) =>
+                              setEdgeArrayCfg((prev) => ({ ...prev, centered: e.target.checked }))
+                            }
+                            className="rounded border-slate-300 text-emerald-700"
+                          />
+                          <span>Centered</span>
+                        </label>
+                      </div>
+                      <div className="grid grid-cols-2 gap-1.5 text-[11px]">
+                        <label className="block">
+                          <span className="text-[10px] text-slate-500">Repeat X (Count)</span>
+                          <input
+                            type="number"
+                            min={1}
+                            max={24}
+                            value={edgeArrayCfg.countX}
+                            onChange={(e) =>
+                              setEdgeArrayCfg((prev) => ({
+                                ...prev,
+                                countX: Math.max(1, Math.min(24, Math.round(parseFloat(e.target.value) || 1))),
+                              }))
+                            }
+                            className="w-full px-1.5 py-0.5 border border-slate-300 rounded font-mono bg-white"
+                          />
+                        </label>
+                        <label className="block">
+                          <span className="text-[10px] text-slate-500">Offset X (mm)</span>
+                          <input
+                            type="number"
+                            step={1}
+                            value={edgeArrayCfg.offsetX}
+                            onChange={(e) =>
+                              setEdgeArrayCfg((prev) => ({
+                                ...prev,
+                                offsetX: parseFloat(e.target.value) || 0,
+                              }))
+                            }
+                            className="w-full px-1.5 py-0.5 border border-slate-300 rounded font-mono bg-white"
+                          />
+                        </label>
+                        <label className="block">
+                          <span className="text-[10px] text-slate-500">Repeat Y/Z (Count)</span>
+                          <input
+                            type="number"
+                            min={1}
+                            max={24}
+                            value={edgeArrayCfg.countZ}
+                            onChange={(e) =>
+                              setEdgeArrayCfg((prev) => ({
+                                ...prev,
+                                countZ: Math.max(1, Math.min(24, Math.round(parseFloat(e.target.value) || 1))),
+                              }))
+                            }
+                            className="w-full px-1.5 py-0.5 border border-slate-300 rounded font-mono bg-white"
+                          />
+                        </label>
+                        <label className="block">
+                          <span className="text-[10px] text-slate-500">Offset Y/Z (mm)</span>
+                          <input
+                            type="number"
+                            step={1}
+                            value={edgeArrayCfg.offsetZ}
+                            onChange={(e) =>
+                              setEdgeArrayCfg((prev) => ({
+                                ...prev,
+                                offsetZ: parseFloat(e.target.value) || 0,
+                              }))
+                            }
+                            className="w-full px-1.5 py-0.5 border border-slate-300 rounded font-mono bg-white"
+                          />
+                        </label>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <label className="flex items-center gap-1 text-[10px] text-slate-600 shrink-0">
+                          <span>Scale ×</span>
+                          <input
+                            type="number"
+                            min={0.1}
+                            max={5}
+                            step={0.1}
+                            value={edgeArrayCfg.offsetScale}
+                            onChange={(e) =>
+                              setEdgeArrayCfg((prev) => ({
+                                ...prev,
+                                offsetScale: Math.max(0.05, parseFloat(e.target.value) || 1),
+                              }))
+                            }
+                            className="w-14 px-1.5 py-0.5 border border-slate-300 rounded font-mono bg-white"
+                          />
+                        </label>
+                        <button
+                          type="button"
+                          disabled={isConfirmed || (edgeArrayCfg.countX <= 1 && edgeArrayCfg.countZ <= 1)}
+                          onClick={() => {
+                            const res = repeatEdgesArray(
+                              paperMesh,
+                              selectedEdges.map((e) => e.id),
+                              edgeArrayCfg
+                            );
+                            if (res.splitCount > 0) {
+                              commitPaperMesh(res.state);
+                              if (res.createdEdgeIds.length > 0) {
+                                setSelection({ kind: 'edge', ids: res.createdEdgeIds });
+                              }
+                            }
+                          }}
+                          className="flex-1 py-1 px-2 text-[11px] font-semibold text-emerald-900 bg-emerald-100 hover:bg-emerald-200 border border-emerald-300 disabled:opacity-45 rounded cursor-pointer"
+                        >
+                          Repeat Edge Array
+                        </button>
+                      </div>
+                    </div>
                   </div>
                 )}
 
-                {/* Move Selection Real-Unit Readout & Exact Nudge */}
+                {/* Move / Scale Selection Real-Unit Readout, Exact Nudge & Numeric Scale */}
                 {(selection?.kind === 'face' || selection?.kind === 'edge') && selectedCentroid && (
-                  <div className="p-2.5 rounded border border-slate-200 bg-white space-y-1.5">
+                  <div className="p-2.5 rounded border border-slate-200 bg-white space-y-2">
                     <div className="flex items-center justify-between text-[11px]">
                       <span className="font-semibold text-slate-700">
                         {selection.ids.length > 1
@@ -3958,10 +6776,117 @@ export function CompartmentDesignView({
                         </button>
                       ))}
                     </div>
+
+                    {/* Scale Selection Around Centroid */}
+                    <div className="pt-1.5 border-t border-slate-100 space-y-1.5">
+                      <div className="flex items-center justify-between text-[11px]">
+                        <span className="font-semibold text-indigo-900 inline-flex items-center gap-1">
+                          <Maximize2 className="w-3 h-3 text-indigo-600" />
+                          Scale Around Center (SX / SY / SZ)
+                        </span>
+                        <div className="flex gap-1">
+                          {[0.8, 1.25].map((u) => (
+                            <button
+                              key={u}
+                              type="button"
+                              disabled={isConfirmed}
+                              onClick={() => {
+                                const vids = getSelectionVertexIds(paperMesh, selection);
+                                commitPaperMesh(
+                                  scaleSelectionVertices(
+                                    paperMesh,
+                                    vids,
+                                    { x: u, y: u, z: u },
+                                    selectedCentroid,
+                                    cavity.cavityH
+                                  )
+                                );
+                              }}
+                              className="px-1.5 py-0.5 text-[10px] font-mono border border-indigo-200 bg-indigo-50 text-indigo-700 hover:bg-indigo-100 rounded cursor-pointer"
+                            >
+                              ×{u}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                      <div className="grid grid-cols-4 gap-1.5 items-center text-[11px]">
+                        {(['x', 'y', 'z'] as const).map((ax) => (
+                          <input
+                            key={ax}
+                            type="number"
+                            step={0.05}
+                            min={0.1}
+                            max={5}
+                            value={scaleFactors[ax]}
+                            onChange={(e) =>
+                              setScaleFactors((prev) => ({
+                                ...prev,
+                                [ax]: Math.max(0.05, parseFloat(e.target.value) || 1),
+                              }))
+                            }
+                            aria-label={`Scale ${ax}`}
+                            className="px-1.5 py-1 border border-slate-300 rounded font-mono bg-white"
+                          />
+                        ))}
+                        <button
+                          type="button"
+                          disabled={isConfirmed}
+                          onClick={() => {
+                            const vids = getSelectionVertexIds(paperMesh, selection);
+                            commitPaperMesh(
+                              scaleSelectionVertices(
+                                paperMesh,
+                                vids,
+                                scaleFactors,
+                                selectedCentroid,
+                                cavity.cavityH
+                              )
+                            );
+                          }}
+                          className="py-1 px-2 text-[11px] font-semibold bg-indigo-600 hover:bg-indigo-700 text-white rounded cursor-pointer"
+                        >
+                          Scale
+                        </button>
+                      </div>
+                    </div>
                   </div>
                 )}
 
-                {/* Circular Cutout Boolean Controls (Non-destructive free drag until confirmed) */}
+                {/* Projected Cutout Ray Mode (Shared across Perpendicular / Folded Faces) */}
+                <div className="p-2.5 rounded border border-cyan-200 bg-cyan-50/40 space-y-2 text-xs">
+                  <div className="flex items-center justify-between">
+                    <span className="font-semibold text-slate-900">
+                      Projected Cutout Axis
+                    </span>
+                    <span className="text-[10px] text-cyan-800 font-medium">
+                      Snap to fold edge for 50/50 split
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-3 gap-1 p-0.5 bg-white border border-cyan-200 rounded text-[10px]">
+                    {(
+                      [
+                        { id: 'auto', label: 'Auto Surface / Fold' },
+                        { id: 'top', label: 'Top-Down (Y)' },
+                        { id: 'camera', label: 'Camera View' },
+                      ] as const
+                    ).map((m) => (
+                      <button
+                        key={m.id}
+                        type="button"
+                        onClick={() => setCutoutProjMode(m.id)}
+                        className={`py-1 px-1 rounded font-semibold cursor-pointer ${
+                          cutoutProjMode === m.id
+                            ? 'bg-cyan-700 text-white'
+                            : 'text-slate-600 hover:bg-slate-50'
+                        }`}
+                      >
+                        {m.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Circular Cutout Boolean Controls (3D Projected + Non-destructive) */}
                 <div className="p-2.5 rounded border border-slate-200 bg-slate-50/70 space-y-2">
                   <div className="flex items-center justify-between">
                     <span className="text-xs font-semibold text-slate-800">
@@ -3985,7 +6910,7 @@ export function CompartmentDesignView({
                     <span className="text-[11px] text-slate-500">
                       {isConfirmed
                         ? 'Locked (Confirmed)'
-                        : 'Click hole ring in 3D to drag freely'}
+                        : 'Use Circle Cut tool on any face or fold edge'}
                     </span>
                     <div className="flex items-center gap-1.5">
                       <span className="text-[11px] text-slate-600">Ø mm</span>
@@ -4005,90 +6930,556 @@ export function CompartmentDesignView({
                   </div>
                   {paperMesh.cutouts.map((c) => {
                     const active = selectedCircle?.id === c.id;
+                    const arr = c.arrayRepeat;
+                    const totalInst =
+                      Math.max(1, arr?.countX ?? 1) * Math.max(1, arr?.countZ ?? 1);
+                    const isRepOpen = Boolean(openPaperRepeatIds[c.id]) || totalInst > 1;
+                    const updateArr = (patch: Partial<FoamArrayModifier>) => {
+                      const baseArr: FoamArrayModifier = arr ?? {
+                        countX: 1,
+                        countZ: 1,
+                        offsetX: Number((c.radius * 2 + 6).toFixed(1)),
+                        offsetZ: Number((c.radius * 2 + 6).toFixed(1)),
+                        offsetScale: 1,
+                        centered: false,
+                      };
+                      onChangePaperMesh(
+                        updateCircleCutout(paperMesh, c.id, { arrayRepeat: { ...baseArr, ...patch } })
+                      );
+                    };
+
                     return (
                       <div
                         key={c.id}
                         onClick={() => !isConfirmed && setSelection({ kind: 'circle', id: c.id })}
-                        className={`p-2 border rounded grid grid-cols-4 gap-1.5 items-center text-[11px] cursor-pointer ${
-                          active
-                            ? 'bg-indigo-50 border-indigo-400'
-                            : 'bg-white border-slate-200'
+                        className={`p-2 border rounded space-y-1.5 text-[11px] cursor-pointer ${
+                          active ? 'bg-indigo-50 border-indigo-400' : 'bg-white border-slate-200'
                         }`}
                       >
-                        <label className="block">
-                          <span className="text-[10px] text-slate-400 block">X</span>
-                          <input
-                            type="number"
-                            step={1}
-                            disabled={isConfirmed}
-                            value={c.cx}
-                            onFocus={armContinuousHistory}
-                            onBlur={disarmContinuousHistory}
-                            onChange={(e) => {
-                              armContinuousHistory();
-                              onChangePaperMesh(
-                                updateCircleCutout(paperMesh, c.id, {
-                                  cx: parseFloat(e.target.value) || 0,
-                                })
-                              );
-                            }}
-                            className="w-full px-1.5 py-0.5 border border-slate-200 rounded font-mono bg-white"
-                          />
-                        </label>
-                        <label className="block">
-                          <span className="text-[10px] text-slate-400 block">Z</span>
-                          <input
-                            type="number"
-                            step={1}
-                            disabled={isConfirmed}
-                            value={c.cz}
-                            onFocus={armContinuousHistory}
-                            onBlur={disarmContinuousHistory}
-                            onChange={(e) => {
-                              armContinuousHistory();
-                              onChangePaperMesh(
-                                updateCircleCutout(paperMesh, c.id, {
-                                  cz: parseFloat(e.target.value) || 0,
-                                })
-                              );
-                            }}
-                            className="w-full px-1.5 py-0.5 border border-slate-200 rounded font-mono bg-white"
-                          />
-                        </label>
-                        <label className="block">
-                          <span className="text-[10px] text-slate-400 block">Ø mm</span>
-                          <input
-                            type="number"
-                            min={4}
-                            step={1}
-                            disabled={isConfirmed}
-                            value={Number((c.radius * 2).toFixed(1))}
-                            onFocus={armContinuousHistory}
-                            onBlur={disarmContinuousHistory}
-                            onChange={(e) => {
-                              armContinuousHistory();
-                              onChangePaperMesh(
-                                updateCircleCutout(paperMesh, c.id, {
-                                  radius: Math.max(2, (parseFloat(e.target.value) || 4) / 2),
-                                })
-                              );
-                            }}
-                            className="w-full px-1.5 py-0.5 border border-slate-200 rounded font-mono bg-white"
-                          />
-                        </label>
-                        <button
-                          type="button"
-                          disabled={isConfirmed}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            commitPaperMesh(removeCircleCutout(paperMesh, c.id));
-                            if (active) setSelection(null);
-                          }}
-                          className="mt-3 p-1 text-red-600 hover:bg-red-50 disabled:opacity-40 rounded justify-self-end cursor-pointer"
-                          aria-label="Remove circular cutout"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="font-semibold text-slate-800 truncate">
+                            {c.label || c.id}
+                            {c.foldEdgeId && (
+                              <span className="ml-1 px-1 py-0.5 rounded bg-cyan-100 text-cyan-800 text-[9px] font-mono">
+                                Fold-Split
+                              </span>
+                            )}
+                          </span>
+                          <div className="flex items-center gap-1">
+                            <label
+                              onClick={(e) => e.stopPropagation()}
+                              className="inline-flex items-center gap-1 text-[10px] text-slate-600 cursor-pointer"
+                            >
+                              <input
+                                type="checkbox"
+                                disabled={isConfirmed}
+                                checked={Boolean(c.throughAll)}
+                                onChange={(e) =>
+                                  commitPaperMesh(
+                                    updateCircleCutout(paperMesh, c.id, {
+                                      throughAll: e.target.checked,
+                                    })
+                                  )
+                                }
+                              />
+                              <span>Thru</span>
+                            </label>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setOpenPaperRepeatIds((prev) => ({
+                                  ...prev,
+                                  [c.id]: !isRepOpen,
+                                }));
+                              }}
+                              className={`px-1 py-0.5 rounded border text-[9px] font-semibold cursor-pointer ${
+                                isRepOpen
+                                  ? 'bg-indigo-100 border-indigo-300 text-indigo-800'
+                                  : 'bg-slate-50 border-slate-200 text-slate-600'
+                              }`}
+                            >
+                              Array
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isConfirmed}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                commitPaperMesh(removeCircleCutout(paperMesh, c.id));
+                                if (active) setSelection(null);
+                              }}
+                              className="p-0.5 text-red-600 hover:bg-red-50 disabled:opacity-40 rounded cursor-pointer"
+                              aria-label="Remove circular cutout"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-3 gap-1.5 items-center">
+                          <label className="block">
+                            <span className="text-[10px] text-slate-400 block">X</span>
+                            <input
+                              type="number"
+                              step={1}
+                              disabled={isConfirmed}
+                              value={c.cx}
+                              onFocus={armContinuousHistory}
+                              onBlur={disarmContinuousHistory}
+                              onChange={(e) => {
+                                armContinuousHistory();
+                                onChangePaperMesh(
+                                  updateCircleCutout(paperMesh, c.id, {
+                                    cx: parseFloat(e.target.value) || 0,
+                                  })
+                                );
+                              }}
+                              className="w-full px-1.5 py-0.5 border border-slate-200 rounded font-mono bg-white"
+                            />
+                          </label>
+                          <label className="block">
+                            <span className="text-[10px] text-slate-400 block">Z</span>
+                            <input
+                              type="number"
+                              step={1}
+                              disabled={isConfirmed}
+                              value={c.cz}
+                              onFocus={armContinuousHistory}
+                              onBlur={disarmContinuousHistory}
+                              onChange={(e) => {
+                                armContinuousHistory();
+                                onChangePaperMesh(
+                                  updateCircleCutout(paperMesh, c.id, {
+                                    cz: parseFloat(e.target.value) || 0,
+                                  })
+                                );
+                              }}
+                              className="w-full px-1.5 py-0.5 border border-slate-200 rounded font-mono bg-white"
+                            />
+                          </label>
+                          <label className="block">
+                            <span className="text-[10px] text-slate-400 block">Ø mm</span>
+                            <input
+                              type="number"
+                              min={4}
+                              step={1}
+                              disabled={isConfirmed}
+                              value={Number((c.radius * 2).toFixed(1))}
+                              onFocus={armContinuousHistory}
+                              onBlur={disarmContinuousHistory}
+                              onChange={(e) => {
+                                armContinuousHistory();
+                                onChangePaperMesh(
+                                  updateCircleCutout(paperMesh, c.id, {
+                                    radius: Math.max(2, (parseFloat(e.target.value) || 4) / 2),
+                                  })
+                                );
+                              }}
+                              className="w-full px-1.5 py-0.5 border border-slate-200 rounded font-mono bg-white"
+                            />
+                          </label>
+                        </div>
+
+                        {isRepOpen && (
+                          <div
+                            onClick={(e) => e.stopPropagation()}
+                            className="grid grid-cols-4 gap-1 pt-1 border-t border-slate-100 text-[10px]"
+                          >
+                            <label>
+                              <span className="text-slate-400">Cnt X</span>
+                              <input
+                                type="number"
+                                min={1}
+                                max={24}
+                                value={arr?.countX ?? 1}
+                                onChange={(e) =>
+                                  updateArr({
+                                    countX: Math.max(1, Math.min(24, Math.round(parseFloat(e.target.value) || 1))),
+                                  })
+                                }
+                                className="w-full px-1 py-0.5 border border-slate-200 rounded font-mono"
+                              />
+                            </label>
+                            <label>
+                              <span className="text-slate-400">Off X</span>
+                              <input
+                                type="number"
+                                step={1}
+                                value={arr?.offsetX ?? Number((c.radius * 2 + 6).toFixed(1))}
+                                onChange={(e) => updateArr({ offsetX: parseFloat(e.target.value) || 0 })}
+                                className="w-full px-1 py-0.5 border border-slate-200 rounded font-mono"
+                              />
+                            </label>
+                            <label>
+                              <span className="text-slate-400">Cnt Y</span>
+                              <input
+                                type="number"
+                                min={1}
+                                max={24}
+                                value={arr?.countZ ?? 1}
+                                onChange={(e) =>
+                                  updateArr({
+                                    countZ: Math.max(1, Math.min(24, Math.round(parseFloat(e.target.value) || 1))),
+                                  })
+                                }
+                                className="w-full px-1 py-0.5 border border-slate-200 rounded font-mono"
+                              />
+                            </label>
+                            <label>
+                              <span className="text-slate-400">Off Y</span>
+                              <input
+                                type="number"
+                                step={1}
+                                value={arr?.offsetZ ?? Number((c.radius * 2 + 6).toFixed(1))}
+                                onChange={(e) => updateArr({ offsetZ: parseFloat(e.target.value) || 0 })}
+                                className="w-full px-1 py-0.5 border border-slate-200 rounded font-mono"
+                              />
+                            </label>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {/* Rectangular Cutouts (Just Like Foam + 3D/Fold-Edge Projected) */}
+                <div className="p-2.5 rounded border border-slate-200 bg-slate-50/70 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-semibold text-slate-800">
+                      Rectangular Cutouts ({(paperMesh.rectCutouts ?? []).length})
+                    </span>
+                    <button
+                      type="button"
+                      disabled={isConfirmed}
+                      onClick={() => {
+                        const next = addPaperRectCutout(
+                          paperMesh,
+                          0,
+                          0,
+                          rectCutSize.width,
+                          rectCutSize.depth,
+                          rectCutSize.cornerRadius
+                        );
+                        const list = next.rectCutouts ?? [];
+                        const added = list[list.length - 1];
+                        commitPaperMesh(next);
+                        if (added) setSelection({ kind: 'rect', id: added.id });
+                      }}
+                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-blue-700 hover:text-blue-900 disabled:opacity-40 cursor-pointer"
+                    >
+                      <Plus className="w-3 h-3" /> Add Center Rect
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-3 gap-1.5 text-[11px]">
+                    <label>
+                      <span className="text-[10px] text-slate-500">W mm</span>
+                      <input
+                        type="number"
+                        min={4}
+                        max={300}
+                        step={1}
+                        disabled={isConfirmed}
+                        value={rectCutSize.width}
+                        onChange={(e) =>
+                          setRectCutSize((prev) => ({
+                            ...prev,
+                            width: Math.max(4, parseFloat(e.target.value) || 10),
+                          }))
+                        }
+                        className="w-full px-1.5 py-0.5 border border-slate-300 rounded font-mono bg-white"
+                      />
+                    </label>
+                    <label>
+                      <span className="text-[10px] text-slate-500">D mm</span>
+                      <input
+                        type="number"
+                        min={4}
+                        max={300}
+                        step={1}
+                        disabled={isConfirmed}
+                        value={rectCutSize.depth}
+                        onChange={(e) =>
+                          setRectCutSize((prev) => ({
+                            ...prev,
+                            depth: Math.max(4, parseFloat(e.target.value) || 10),
+                          }))
+                        }
+                        className="w-full px-1.5 py-0.5 border border-slate-300 rounded font-mono bg-white"
+                      />
+                    </label>
+                    <label>
+                      <span className="text-[10px] text-slate-500">Fillet R</span>
+                      <input
+                        type="number"
+                        min={0}
+                        max={60}
+                        step={0.5}
+                        disabled={isConfirmed}
+                        value={rectCutSize.cornerRadius}
+                        onChange={(e) =>
+                          setRectCutSize((prev) => ({
+                            ...prev,
+                            cornerRadius: Math.max(0, parseFloat(e.target.value) || 0),
+                          }))
+                        }
+                        className="w-full px-1.5 py-0.5 border border-slate-300 rounded font-mono bg-white"
+                      />
+                    </label>
+                  </div>
+
+                  {(paperMesh.rectCutouts ?? []).map((rc) => {
+                    const active = selectedPaperRect?.id === rc.id;
+                    const arr = rc.arrayRepeat;
+                    const totalInst =
+                      Math.max(1, arr?.countX ?? 1) * Math.max(1, arr?.countZ ?? 1);
+                    const isRepOpen = Boolean(openPaperRepeatIds[rc.id]) || totalInst > 1;
+                    const updateArr = (patch: Partial<FoamArrayModifier>) => {
+                      const baseArr: FoamArrayModifier = arr ?? {
+                        countX: 1,
+                        countZ: 1,
+                        offsetX: Number((rc.width + 6).toFixed(1)),
+                        offsetZ: Number((rc.depth + 6).toFixed(1)),
+                        offsetScale: 1,
+                        centered: false,
+                      };
+                      onChangePaperMesh(
+                        updatePaperRectCutout(paperMesh, rc.id, { arrayRepeat: { ...baseArr, ...patch } })
+                      );
+                    };
+
+                    return (
+                      <div
+                        key={rc.id}
+                        onClick={() => !isConfirmed && setSelection({ kind: 'rect', id: rc.id })}
+                        className={`p-2 border rounded space-y-1.5 text-[11px] cursor-pointer ${
+                          active ? 'bg-indigo-50 border-indigo-400' : 'bg-white border-slate-200'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="font-semibold text-slate-800 truncate">
+                            {rc.label || rc.id}
+                            {rc.foldEdgeId && (
+                              <span className="ml-1 px-1 py-0.5 rounded bg-cyan-100 text-cyan-800 text-[9px] font-mono">
+                                Fold-Split
+                              </span>
+                            )}
+                          </span>
+                          <div className="flex items-center gap-1">
+                            <label
+                              onClick={(e) => e.stopPropagation()}
+                              className="inline-flex items-center gap-1 text-[10px] text-slate-600 cursor-pointer"
+                            >
+                              <input
+                                type="checkbox"
+                                disabled={isConfirmed}
+                                checked={Boolean(rc.throughAll)}
+                                onChange={(e) =>
+                                  commitPaperMesh(
+                                    updatePaperRectCutout(paperMesh, rc.id, {
+                                      throughAll: e.target.checked,
+                                    })
+                                  )
+                                }
+                              />
+                              <span>Thru</span>
+                            </label>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setOpenPaperRepeatIds((prev) => ({
+                                  ...prev,
+                                  [rc.id]: !isRepOpen,
+                                }));
+                              }}
+                              className={`px-1 py-0.5 rounded border text-[9px] font-semibold cursor-pointer ${
+                                isRepOpen
+                                  ? 'bg-indigo-100 border-indigo-300 text-indigo-800'
+                                  : 'bg-slate-50 border-slate-200 text-slate-600'
+                              }`}
+                            >
+                              Array
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isConfirmed}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                commitPaperMesh(removePaperRectCutout(paperMesh, rc.id));
+                                if (active) setSelection(null);
+                              }}
+                              className="p-0.5 text-red-600 hover:bg-red-50 disabled:opacity-40 rounded cursor-pointer"
+                              aria-label="Remove rectangular cutout"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-5 gap-1">
+                          <label>
+                            <span className="text-[10px] text-slate-400">X</span>
+                            <input
+                              type="number"
+                              step={1}
+                              disabled={isConfirmed}
+                              value={rc.cx}
+                              onFocus={armContinuousHistory}
+                              onBlur={disarmContinuousHistory}
+                              onChange={(e) => {
+                                armContinuousHistory();
+                                onChangePaperMesh(
+                                  updatePaperRectCutout(paperMesh, rc.id, {
+                                    cx: parseFloat(e.target.value) || 0,
+                                  })
+                                );
+                              }}
+                              className="w-full px-1 py-0.5 border border-slate-200 rounded font-mono bg-white"
+                            />
+                          </label>
+                          <label>
+                            <span className="text-[10px] text-slate-400">Z</span>
+                            <input
+                              type="number"
+                              step={1}
+                              disabled={isConfirmed}
+                              value={rc.cz}
+                              onFocus={armContinuousHistory}
+                              onBlur={disarmContinuousHistory}
+                              onChange={(e) => {
+                                armContinuousHistory();
+                                onChangePaperMesh(
+                                  updatePaperRectCutout(paperMesh, rc.id, {
+                                    cz: parseFloat(e.target.value) || 0,
+                                  })
+                                );
+                              }}
+                              className="w-full px-1 py-0.5 border border-slate-200 rounded font-mono bg-white"
+                            />
+                          </label>
+                          <label>
+                            <span className="text-[10px] text-slate-400">W</span>
+                            <input
+                              type="number"
+                              min={3}
+                              step={1}
+                              disabled={isConfirmed}
+                              value={rc.width}
+                              onFocus={armContinuousHistory}
+                              onBlur={disarmContinuousHistory}
+                              onChange={(e) => {
+                                armContinuousHistory();
+                                onChangePaperMesh(
+                                  updatePaperRectCutout(paperMesh, rc.id, {
+                                    width: Math.max(3, parseFloat(e.target.value) || 3),
+                                  })
+                                );
+                              }}
+                              className="w-full px-1 py-0.5 border border-slate-200 rounded font-mono bg-white"
+                            />
+                          </label>
+                          <label>
+                            <span className="text-[10px] text-slate-400">D</span>
+                            <input
+                              type="number"
+                              min={3}
+                              step={1}
+                              disabled={isConfirmed}
+                              value={rc.depth}
+                              onFocus={armContinuousHistory}
+                              onBlur={disarmContinuousHistory}
+                              onChange={(e) => {
+                                armContinuousHistory();
+                                onChangePaperMesh(
+                                  updatePaperRectCutout(paperMesh, rc.id, {
+                                    depth: Math.max(3, parseFloat(e.target.value) || 3),
+                                  })
+                                );
+                              }}
+                              className="w-full px-1 py-0.5 border border-slate-200 rounded font-mono bg-white"
+                            />
+                          </label>
+                          <label>
+                            <span className="text-[10px] text-slate-400">R</span>
+                            <input
+                              type="number"
+                              min={0}
+                              step={0.5}
+                              disabled={isConfirmed}
+                              value={rc.cornerRadius}
+                              onFocus={armContinuousHistory}
+                              onBlur={disarmContinuousHistory}
+                              onChange={(e) => {
+                                armContinuousHistory();
+                                onChangePaperMesh(
+                                  updatePaperRectCutout(paperMesh, rc.id, {
+                                    cornerRadius: Math.max(0, parseFloat(e.target.value) || 0),
+                                  })
+                                );
+                              }}
+                              className="w-full px-1 py-0.5 border border-slate-200 rounded font-mono bg-white"
+                            />
+                          </label>
+                        </div>
+
+                        {isRepOpen && (
+                          <div
+                            onClick={(e) => e.stopPropagation()}
+                            className="grid grid-cols-4 gap-1 pt-1 border-t border-slate-100 text-[10px]"
+                          >
+                            <label>
+                              <span className="text-slate-400">Cnt X</span>
+                              <input
+                                type="number"
+                                min={1}
+                                max={24}
+                                value={arr?.countX ?? 1}
+                                onChange={(e) =>
+                                  updateArr({
+                                    countX: Math.max(1, Math.min(24, Math.round(parseFloat(e.target.value) || 1))),
+                                  })
+                                }
+                                className="w-full px-1 py-0.5 border border-slate-200 rounded font-mono"
+                              />
+                            </label>
+                            <label>
+                              <span className="text-slate-400">Off X</span>
+                              <input
+                                type="number"
+                                step={1}
+                                value={arr?.offsetX ?? Number((rc.width + 6).toFixed(1))}
+                                onChange={(e) => updateArr({ offsetX: parseFloat(e.target.value) || 0 })}
+                                className="w-full px-1 py-0.5 border border-slate-200 rounded font-mono"
+                              />
+                            </label>
+                            <label>
+                              <span className="text-slate-400">Cnt Y</span>
+                              <input
+                                type="number"
+                                min={1}
+                                max={24}
+                                value={arr?.countZ ?? 1}
+                                onChange={(e) =>
+                                  updateArr({
+                                    countZ: Math.max(1, Math.min(24, Math.round(parseFloat(e.target.value) || 1))),
+                                  })
+                                }
+                                className="w-full px-1 py-0.5 border border-slate-200 rounded font-mono"
+                              />
+                            </label>
+                            <label>
+                              <span className="text-slate-400">Off Y</span>
+                              <input
+                                type="number"
+                                step={1}
+                                value={arr?.offsetZ ?? Number((rc.depth + 6).toFixed(1))}
+                                onChange={(e) => updateArr({ offsetZ: parseFloat(e.target.value) || 0 })}
+                                className="w-full px-1 py-0.5 border border-slate-200 rounded font-mono"
+                              />
+                            </label>
+                          </div>
+                        )}
                       </div>
                     );
                   })}
@@ -4164,7 +7555,7 @@ export function CompartmentDesignView({
                   </label>
                   <label className="block">
                     <div className="flex justify-between mb-1">
-                      <span className="text-slate-700 font-medium">SDF Silhouette Offset (+Tolerance)</span>
+                      <span className="text-slate-700 font-medium">Convex Hull Offset (+Tolerance)</span>
                       <span className="font-mono text-slate-900">+{foamState.sdfToleranceMm.toFixed(1)} mm</span>
                     </div>
                     <input
@@ -4188,7 +7579,7 @@ export function CompartmentDesignView({
                   </label>
                   <div className="pt-1.5 border-t border-slate-200 space-y-1.5">
                     <div className="flex items-center justify-between">
-                      <span className="text-slate-700 font-medium">SDF Silhouette Cut Depth</span>
+                      <span className="text-slate-700 font-medium">Convex Hull Cut Depth</span>
                       <div className="inline-flex border border-slate-300 rounded overflow-hidden text-[10px]">
                         <button
                           type="button"
@@ -4306,22 +7697,75 @@ export function CompartmentDesignView({
                 </div>
 
                 <div className="space-y-2">
-                  {foamState.cutouts.map((c) => (
+                  {foamState.cutouts.map((c) => {
+                    const arr = c.arrayRepeat;
+                    const totalInst =
+                      Math.max(1, arr?.countX ?? 1) * Math.max(1, arr?.countZ ?? 1);
+                    const isRepeatOpen = Boolean(openFoamRepeatIds[c.id]) || totalInst > 1;
+                    const baseSize = getFoamCutoutBaseSize(c);
+                    const updateArray = (patch: Partial<FoamArrayModifier>) => {
+                      const fallback: FoamArrayModifier = arr ?? {
+                        countX: 1,
+                        countZ: 1,
+                        offsetX: Number((baseSize.width + 6).toFixed(1)),
+                        offsetZ: Number((baseSize.depth + 6).toFixed(1)),
+                        offsetScale: 1,
+                        centered: false,
+                      };
+                      const nextArr = { ...fallback, ...patch };
+                      onChangeFoamState({
+                        ...foamState,
+                        cutouts: foamState.cutouts.map((x) =>
+                          x.id === c.id ? { ...x, arrayRepeat: nextArr } : x
+                        ),
+                      });
+                    };
+
+                    return (
                     <div key={c.id} className="p-2.5 border border-slate-200 rounded bg-white space-y-1.5 text-[11px]">
-                      <div className="flex items-center justify-between">
-                        <span className="font-semibold text-slate-900">{c.label}</span>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            commitFoamState({
-                              ...foamState,
-                              cutouts: foamState.cutouts.filter((x) => x.id !== c.id),
-                            })
-                          }
-                          className="text-red-600 hover:text-red-800 cursor-pointer"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
+                      <div className="flex items-center justify-between gap-1.5">
+                        <span className="font-semibold text-slate-900 truncate">
+                          {c.label}
+                          {totalInst > 1 && (
+                            <span className="ml-1.5 px-1.5 py-0.5 rounded bg-indigo-50 border border-indigo-200 text-[10px] font-mono text-indigo-700">
+                              ×{arr?.countX ?? 1}×{arr?.countZ ?? 1}
+                            </span>
+                          )}
+                        </span>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (!arr && !openFoamRepeatIds[c.id]) {
+                                armContinuousHistory();
+                                updateArray({ countX: 2, countZ: 1 });
+                                disarmContinuousHistory();
+                              }
+                              setOpenFoamRepeatIds((prev) => ({ ...prev, [c.id]: !isRepeatOpen }));
+                            }}
+                            title="Repeat Cutout Array (X / Y(Z) / Instances / Offset Scale)"
+                            className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold border cursor-pointer ${
+                              isRepeatOpen
+                                ? 'bg-indigo-50 border-indigo-300 text-indigo-700'
+                                : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100'
+                            }`}
+                          >
+                            <Copy className="w-3 h-3" />
+                            <span>Repeat</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              commitFoamState({
+                                ...foamState,
+                                cutouts: foamState.cutouts.filter((x) => x.id !== c.id),
+                              })
+                            }
+                            className="text-red-600 hover:text-red-800 cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
                       </div>
                       {c.kind === 'rect' && (
                         <div className="grid grid-cols-3 gap-1.5">
@@ -4642,8 +8086,171 @@ export function CompartmentDesignView({
                           </div>
                         </div>
                       )}
+
+                      {/* Foam Cutout Array Repeat Controls */}
+                      {isRepeatOpen && (
+                        <div className="mt-1.5 pt-1.5 border-t border-indigo-100 bg-indigo-50/40 rounded p-2 space-y-1.5">
+                          <div className="flex items-center justify-between">
+                            <span className="text-[10px] font-bold uppercase tracking-wider text-indigo-800">
+                              Array Repeat ({totalInst} inst.)
+                            </span>
+                            <div className="flex items-center gap-2">
+                              <label className="inline-flex items-center gap-1 text-[10px] text-slate-600 cursor-pointer">
+                                <input
+                                  type="checkbox"
+                                  checked={Boolean(arr?.centered)}
+                                  onChange={(e) => {
+                                    armContinuousHistory();
+                                    updateArray({ centered: e.target.checked });
+                                    disarmContinuousHistory();
+                                  }}
+                                  className="rounded border-slate-300 text-indigo-600"
+                                />
+                                <span>Center</span>
+                              </label>
+                              {totalInst > 1 && (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      commitFoamState(bakeFoamCutoutArray(foamState, c.id))
+                                    }
+                                    title="Split repeated array into standalone editable cutouts"
+                                    className="px-1.5 py-0.5 text-[10px] font-semibold bg-white border border-indigo-200 text-indigo-700 hover:bg-indigo-100 rounded cursor-pointer"
+                                  >
+                                    Separate
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      commitFoamState({
+                                        ...foamState,
+                                        cutouts: foamState.cutouts.map((x) => {
+                                          if (x.id !== c.id) return x;
+                                          const copy = { ...x };
+                                          delete copy.arrayRepeat;
+                                          return copy;
+                                        }),
+                                      });
+                                      setOpenFoamRepeatIds((prev) => ({ ...prev, [c.id]: false }));
+                                    }}
+                                    title="Clear array repeat back to 1×1"
+                                    className="px-1.5 py-0.5 text-[10px] font-semibold bg-white border border-slate-200 text-slate-600 hover:bg-slate-100 rounded cursor-pointer"
+                                  >
+                                    Reset
+                                  </button>
+                                </>
+                              )}
+                            </div>
+                          </div>
+                          <div className="grid grid-cols-2 gap-1.5">
+                            <label>
+                              <span className="text-[10px] text-slate-500">Repeat X (Count)</span>
+                              <input
+                                type="number"
+                                min={1}
+                                max={24}
+                                value={arr?.countX ?? 1}
+                                onFocus={armContinuousHistory}
+                                onBlur={disarmContinuousHistory}
+                                onChange={(e) => {
+                                  armContinuousHistory();
+                                  updateArray({
+                                    countX: Math.max(1, Math.min(24, Math.round(parseFloat(e.target.value) || 1))),
+                                  });
+                                }}
+                                className="w-full px-1.5 py-0.5 border border-indigo-200 rounded font-mono bg-white"
+                              />
+                            </label>
+                            <label>
+                              <span className="text-[10px] text-slate-500">Offset X (mm)</span>
+                              <input
+                                type="number"
+                                step={1}
+                                value={arr?.offsetX ?? Number((baseSize.width + 6).toFixed(1))}
+                                onFocus={armContinuousHistory}
+                                onBlur={disarmContinuousHistory}
+                                onChange={(e) => {
+                                  armContinuousHistory();
+                                  updateArray({ offsetX: parseFloat(e.target.value) || 0 });
+                                }}
+                                className="w-full px-1.5 py-0.5 border border-indigo-200 rounded font-mono bg-white"
+                              />
+                            </label>
+                            <label>
+                              <span className="text-[10px] text-slate-500">Repeat Y/Z (Count)</span>
+                              <input
+                                type="number"
+                                min={1}
+                                max={24}
+                                value={arr?.countZ ?? 1}
+                                onFocus={armContinuousHistory}
+                                onBlur={disarmContinuousHistory}
+                                onChange={(e) => {
+                                  armContinuousHistory();
+                                  updateArray({
+                                    countZ: Math.max(1, Math.min(24, Math.round(parseFloat(e.target.value) || 1))),
+                                  });
+                                }}
+                                className="w-full px-1.5 py-0.5 border border-indigo-200 rounded font-mono bg-white"
+                              />
+                            </label>
+                            <label>
+                              <span className="text-[10px] text-slate-500">Offset Y/Z (mm)</span>
+                              <input
+                                type="number"
+                                step={1}
+                                value={arr?.offsetZ ?? Number((baseSize.depth + 6).toFixed(1))}
+                                onFocus={armContinuousHistory}
+                                onBlur={disarmContinuousHistory}
+                                onChange={(e) => {
+                                  armContinuousHistory();
+                                  updateArray({ offsetZ: parseFloat(e.target.value) || 0 });
+                                }}
+                                className="w-full px-1.5 py-0.5 border border-indigo-200 rounded font-mono bg-white"
+                              />
+                            </label>
+                          </div>
+                          <div className="flex items-center gap-2 pt-0.5">
+                            <span className="text-[10px] text-slate-600 shrink-0">Offset Scale</span>
+                            <input
+                              type="range"
+                              min={0.25}
+                              max={3}
+                              step={0.05}
+                              value={arr?.offsetScale ?? 1}
+                              onPointerDown={armContinuousHistory}
+                              onPointerUp={disarmContinuousHistory}
+                              onBlur={disarmContinuousHistory}
+                              onChange={(e) => {
+                                armContinuousHistory();
+                                updateArray({ offsetScale: parseFloat(e.target.value) || 1 });
+                              }}
+                              className="flex-1 accent-indigo-600 cursor-pointer"
+                            />
+                            <input
+                              type="number"
+                              min={0.1}
+                              max={5}
+                              step={0.05}
+                              value={arr?.offsetScale ?? 1}
+                              onFocus={armContinuousHistory}
+                              onBlur={disarmContinuousHistory}
+                              onChange={(e) => {
+                                armContinuousHistory();
+                                updateArray({
+                                  offsetScale: Math.max(0.05, parseFloat(e.target.value) || 1),
+                                });
+                              }}
+                              className="w-12 px-1 py-0.5 border border-indigo-200 rounded font-mono bg-white text-right"
+                            />
+                            <span className="text-[10px] text-slate-500">×</span>
+                          </div>
+                        </div>
+                      )}
                     </div>
-                  ))}
+                    );
+                  })}
                 </div>
               </>
             )}
@@ -4669,11 +8276,20 @@ export function CompartmentDesignView({
                       <button
                         type="button"
                         onClick={() => setGizmoMode('rotate')}
-                        className={`px-2 py-0.5 cursor-pointer ${
+                        className={`px-2 py-0.5 cursor-pointer border-x border-indigo-200 ${
                           gizmoMode === 'rotate' ? 'bg-indigo-600 text-white' : 'bg-white text-slate-700'
                         }`}
                       >
                         Rotate
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setGizmoMode('scale')}
+                        className={`px-2 py-0.5 cursor-pointer ${
+                          gizmoMode === 'scale' ? 'bg-indigo-600 text-white' : 'bg-white text-slate-700'
+                        }`}
+                      >
+                        Scale
                       </button>
                     </div>
                   )}
@@ -4853,7 +8469,7 @@ export function CompartmentDesignView({
                           onClick={() => runSdfBooleanOnMesh(m.id)}
                           className="w-full py-1.5 px-2 text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700 rounded cursor-pointer"
                         >
-                          Run SDF Silhouette Boolean
+                          Run Convex Hull Cutout
                         </button>
                       </div>
                     )}
@@ -4876,12 +8492,28 @@ export function CompartmentDesignView({
               </div>
               {mode === 'paper' && (
                 <div className="flex items-center gap-1.5">
-                  {unfoldResult.uncutLoopEdgeIds.length > 0 || unfoldResult.overlapCount > 0 ? (
+                  {unfoldResult.uncutLoopEdgeIds.length > 0 ? (
+                    <button
+                      type="button"
+                      disabled={isConfirmed}
+                      onClick={() => {
+                        const res = resolveUncutLoops(paperMesh);
+                        if (res.resolvedEdgeIds.length > 0) {
+                          commitPaperMesh(res.state);
+                          setSelection({ kind: 'edge', ids: res.resolvedEdgeIds });
+                        }
+                      }}
+                      title="Click to auto-resolve uncut loops by cutting cycle seams"
+                      className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded bg-amber-100 hover:bg-amber-200 text-amber-900 cursor-pointer disabled:opacity-50"
+                    >
+                      <AlertTriangle className="w-3 h-3" />
+                      Resolve {unfoldResult.uncutLoopEdgeIds.length} loop
+                      {unfoldResult.uncutLoopEdgeIds.length > 1 ? 's' : ''}
+                    </button>
+                  ) : unfoldResult.overlapCount > 0 ? (
                     <span className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded bg-amber-100 text-amber-800">
                       <AlertTriangle className="w-3 h-3" />
-                      {unfoldResult.uncutLoopEdgeIds.length > 0
-                        ? `${unfoldResult.uncutLoopEdgeIds.length} uncut loop`
-                        : `${unfoldResult.overlapCount} overlap`}
+                      {unfoldResult.overlapCount} overlap
                     </span>
                   ) : (
                     <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-emerald-100 text-emerald-800">
@@ -4906,16 +8538,34 @@ function LoopCutExactForm({
   axis,
   min,
   max,
+  cutCount,
+  cutMode,
+  offsetMm,
   onApply,
 }: {
-  axis: 'x' | 'z';
+  axis: LoopCutAxis;
   min: number;
   max: number;
-  onApply: (coord: number) => void;
+  cutCount: number;
+  cutMode: 'span' | 'offset';
+  offsetMm: number;
+  onApply: (coords: number[]) => void;
 }) {
   const [coord, setCoord] = useState(0);
+  const computeCoords = () => {
+    const n = Math.max(1, Math.min(24, Math.round(cutCount || 1)));
+    if (n === 1) return [coord];
+    if (cutMode === 'offset') {
+      return Array.from({ length: n }, (_, k) => Number((coord + k * offsetMm).toFixed(2)));
+    }
+    const span = max - min;
+    return Array.from({ length: n }, (_, k) =>
+      Number((min + ((k + 1) / (n + 1)) * span).toFixed(2))
+    );
+  };
+
   return (
-    <div className="p-2.5 rounded border border-cyan-200 bg-cyan-50/50 space-y-2 text-xs">
+    <div className="p-2 rounded border border-cyan-200 bg-white space-y-1.5 text-xs">
       <div className="flex items-center justify-between">
         <span className="font-semibold text-slate-900">
           Exact Loop Cut ({axis.toUpperCase()} axis)
@@ -4928,16 +8578,22 @@ function LoopCutExactForm({
         <input
           type="number"
           step={1}
+          disabled={cutCount > 1 && cutMode === 'span'}
           value={coord}
           onChange={(e) => setCoord(parseFloat(e.target.value) || 0)}
-          className="flex-1 px-2 py-1 border border-slate-300 rounded font-mono text-xs bg-white"
+          title={
+            cutCount > 1 && cutMode === 'span'
+              ? 'Span mode divides full width evenly'
+              : 'Start coordinate in mm'
+          }
+          className="flex-1 px-2 py-1 border border-slate-300 rounded font-mono text-xs bg-white disabled:bg-slate-100 disabled:text-slate-400"
         />
         <button
           type="button"
-          onClick={() => onApply(coord)}
+          onClick={() => onApply(computeCoords())}
           className="px-3 py-1 text-xs font-semibold text-white bg-cyan-700 hover:bg-cyan-800 rounded cursor-pointer"
         >
-          Apply Cut
+          {cutCount > 1 ? `Apply ${cutCount} Cuts` : 'Apply Cut'}
         </button>
       </div>
     </div>
@@ -4957,6 +8613,7 @@ function LiveDielineSvgPreview({ dieline }: { dieline: GeneratedDieline }) {
       {dieline.entities.map((e, idx) => {
         if (e.kind === 'line') {
           const isCut = e.layer === 'CUT';
+          const isVGroove = e.layer === 'V_GROOVE';
           return (
             <line
               key={idx}
@@ -4964,9 +8621,15 @@ function LiveDielineSvgPreview({ dieline }: { dieline: GeneratedDieline }) {
               y1={e.y1}
               x2={e.x2}
               y2={e.y2}
-              stroke={isCut ? '#dc2626' : '#2563eb'}
+              stroke={isCut ? '#dc2626' : isVGroove ? '#0891b2' : '#2563eb'}
               strokeWidth={stroke}
-              strokeDasharray={isCut ? undefined : `${stroke * 3} ${stroke * 2}`}
+              strokeDasharray={
+                isCut
+                  ? undefined
+                  : isVGroove
+                    ? `${stroke * 4} ${stroke * 1.4} ${stroke} ${stroke * 1.4}`
+                    : `${stroke * 3} ${stroke * 2}`
+              }
             />
           );
         }
