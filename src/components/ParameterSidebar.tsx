@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
+import { Save, SaveAll } from 'lucide-react';
 import { BoxParams, BoxStyle, CreaseMethod, PartScope, Unit } from '../types/dieline';
 import { BOARD_GRADES, CARTON_GRADES, formatDim, fromUnit, toUnit } from '../engine/presets';
+import { PROJECT_LOGO_URL } from '../engine/projectFile';
 import { CollapsiblePanel } from './ui/CollapsiblePanel';
 
 interface ParameterSidebarProps {
@@ -8,6 +10,10 @@ interface ParameterSidebarProps {
   scope: PartScope;
   onChangeParams: (next: BoxParams) => void;
   onChangeScope: (scope: PartScope) => void;
+  fileName?: string;
+  isDirty?: boolean;
+  onSaveProject?: () => void;
+  onSaveProjectAs?: () => void;
   computedSummary: {
     vGrooveKerf: number;
     vGrooveDepth: number;
@@ -123,6 +129,10 @@ export function ParameterSidebar({
   scope,
   onChangeParams,
   onChangeScope,
+  fileName,
+  isDirty = false,
+  onSaveProject,
+  onSaveProjectAs,
   computedSummary,
 }: ParameterSidebarProps) {
   const update = <K extends keyof BoxParams>(key: K, val: BoxParams[K]) => {
@@ -165,6 +175,98 @@ export function ParameterSidebar({
 
   return (
     <aside className="w-full lg:w-[316px] xl:w-[336px] shrink-0 pdf-panel border rounded-[6px] flex flex-col min-h-0 lg:h-full overflow-y-auto">
+      {/* Top Project Header: Status, Part Name, Drawing Number, .json Save Actions */}
+      <div className="p-3 bg-[#dfeeda]/95 border-b border-[#478433]/35 space-y-2.5 shrink-0">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <img
+              src={PROJECT_LOGO_URL}
+              alt="FormaCAD .json config"
+              className="w-6 h-6 rounded-[4px] object-cover border border-[#478433]/55 shrink-0"
+            />
+            <span
+              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold border shrink-0 ${
+                isDirty
+                  ? 'bg-[#f8eadc] text-[#874316] border-[#c47a43]/45'
+                  : 'bg-[#dcf2cb] text-[#1f4d26] border-[#478433]/40'
+              }`}
+            >
+              <span
+                className={`w-1.5 h-1.5 rounded-full ${
+                  isDirty ? 'bg-[#b35c20]' : 'bg-[#2e7c38]'
+                }`}
+                aria-hidden="true"
+              />
+              {isDirty ? 'Unsaved' : 'Saved'}
+            </span>
+          </div>
+
+          {(onSaveProject || onSaveProjectAs) && (
+            <div className="flex items-center gap-1 shrink-0">
+              {onSaveProject && (
+                <button
+                  type="button"
+                  onClick={onSaveProject}
+                  title="Save project (.json)"
+                  className="h-6 px-2 rounded-[5px] inline-flex items-center gap-1 text-[10px] font-semibold text-[#f1f7ee] bg-[#2b614e] hover:bg-[#225040] border border-[#1f4839] transition-colors cursor-pointer"
+                >
+                  <Save className="w-3 h-3" aria-hidden="true" />
+                  Save
+                </button>
+              )}
+              {onSaveProjectAs && (
+                <button
+                  type="button"
+                  onClick={onSaveProjectAs}
+                  title="Save project as new .json file"
+                  className="h-6 px-1.5 rounded-[5px] inline-flex items-center gap-1 text-[10px] font-semibold text-[#162a18] bg-[#edf5e8] hover:bg-[#dcf2cb] border border-[#478433]/40 transition-colors cursor-pointer"
+                >
+                  <SaveAll className="w-3 h-3" aria-hidden="true" />
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+
+        <div className="space-y-2">
+          <label className="block">
+            <span className="text-[10px] font-semibold uppercase tracking-[0.06em] text-[#426046]">
+              Project / Part Name
+            </span>
+            <input
+              type="text"
+              value={params.partName}
+              onChange={(e) => update('partName', e.target.value)}
+              placeholder="Untitled Box"
+              className="mt-1 w-full h-8 px-2.5 text-xs font-semibold text-[#132b16] bg-[#f4f9f1] border border-[#478433]/45 rounded-md focus:outline-none focus:bg-white focus:border-[#2b614e] transition-colors"
+            />
+          </label>
+
+          <div className="grid grid-cols-[1fr_auto] gap-2 items-end">
+            <label className="block min-w-0">
+              <span className="text-[10px] font-semibold uppercase tracking-[0.06em] text-[#426046]">
+                Drawing Number
+              </span>
+              <input
+                type="text"
+                value={params.partNumber}
+                onChange={(e) => update('partNumber', e.target.value)}
+                placeholder="FC-RB-101"
+                className="mt-1 w-full h-7 px-2.5 text-xs font-mono font-medium text-[#162a18] bg-[#f4f9f1] border border-[#478433]/45 rounded-md focus:outline-none focus:bg-white focus:border-[#2b614e] transition-colors"
+              />
+            </label>
+            {fileName && (
+              <span
+                title={fileName}
+                className="h-7 px-2 inline-flex items-center max-w-[120px] truncate rounded-md bg-[#cde2c2]/75 border border-[#478433]/30 text-[10px] font-mono text-[#2d4a32]"
+              >
+                {fileName}
+              </span>
+            )}
+          </div>
+        </div>
+      </div>
+
       {/* High Priority: Box Architecture & Units */}
       <CollapsiblePanel
         panelId="sidebar.architecture"
@@ -491,7 +593,7 @@ export function ParameterSidebar({
 
             {(params.drawerCount ?? 1) > 1 && (
               <p className="text-[11px] text-[#2d4a32] bg-[#e6f0e1]/90 border border-[#478433]/40 rounded-lg px-2.5 py-1.5 leading-snug">
-                {params.drawerCount} drawers share one sleeve with {(params.drawerCount ?? 1) - 1} internal divider{(params.drawerCount ?? 1) - 1 > 1 ? 's' : ''}. Configure each drawer&apos;s paper or foam insert in Compartment Design.
+                {params.drawerCount} drawers share one sleeve with {(params.drawerCount ?? 1) - 1} internal divider{(params.drawerCount ?? 1) - 1 > 1 ? 's' : ''}. Configure each drawer&apos;s paper or foam insert in Insert Studio.
               </p>
             )}
           </div>
@@ -839,35 +941,6 @@ export function ParameterSidebar({
             />
           </div>
         )}
-      </CollapsiblePanel>
-
-      {/* Low Priority: Drawing Title Block */}
-      <CollapsiblePanel
-        panelId="sidebar.metadata"
-        title="Drawing Title Block"
-        priority="low"
-        summary={params.partNumber}
-      >
-        <div className="space-y-2.5">
-          <label className="block">
-            <span className="text-[11px] font-medium text-[#2d4a32]">Project / Part Name</span>
-            <input
-              type="text"
-              value={params.partName}
-              onChange={(e) => update('partName', e.target.value)}
-              className="mt-1 w-full h-8 px-2.5 text-xs text-[#162a18] bg-[#ecf4e7] border border-[#478433]/40 rounded-lg focus:outline-none focus:bg-[#f4f9f1] focus:border-[#2b614e]"
-            />
-          </label>
-          <label className="block">
-            <span className="text-[11px] font-medium text-[#2d4a32]">Drawing Number</span>
-            <input
-              type="text"
-              value={params.partNumber}
-              onChange={(e) => update('partNumber', e.target.value)}
-              className="mt-1 w-full h-8 px-2.5 text-xs font-mono text-[#162a18] bg-[#ecf4e7] border border-[#478433]/40 rounded-lg focus:outline-none focus:bg-[#f4f9f1] focus:border-[#2b614e]"
-            />
-          </label>
-        </div>
       </CollapsiblePanel>
     </aside>
   );

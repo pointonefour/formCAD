@@ -1,6 +1,7 @@
 import { BoxParams, GeneratedDieline } from '../types/dieline';
 import { formatDim } from '../engine/presets';
 import { CollapsiblePanel } from './ui/CollapsiblePanel';
+import { BoxLineDrawingPreview } from './BoxLineDrawingPreview';
 
 interface SpecSheetViewProps {
   dieline: GeneratedDieline;
@@ -35,32 +36,36 @@ export function SpecSheetView({ dieline, params }: SpecSheetViewProps) {
   return (
     <div className="flex-1 pdf-panel border border-[#478433] rounded-[6px] min-h-0 lg:h-full overflow-y-auto p-6 lg:p-8">
       <div className="max-w-5xl mx-auto space-y-6">
-        {/* Header block */}
-        <div className="flex flex-wrap items-end justify-between gap-4 pb-5 border-b border-[#478433]/38">
-          <div>
-            <div className="text-xs font-mono text-[#48664d]">
-              {params.partNumber} ·{' '}
-              {params.style === 'rte'
-                ? params.rteBottomSeal === 'glued'
-                  ? 'TOP TUCK + GLUED BOTTOM FOLDING CARTON'
-                  : 'REVERSE TUCK END (RTE) FOLDING CARTON'
-                : `${params.style.toUpperCase()} RIGID CONSTRUCTION`}
-            </div>
-            <h1 className="font-display text-2xl font-bold text-[#162a18] mt-1 tracking-tight">
-              {params.partName}
-            </h1>
-            <p className="text-sm text-[#2d4a32] mt-1">{params.materialLabel}</p>
-          </div>
-          <div className="text-right font-mono text-xs text-[#2d4a32] tabular-nums">
+        {/* Header block with orthographic line-drawing preview */}
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-5 pb-5 border-b border-[#478433]/38">
+          <div className="flex-1 min-w-0 space-y-3">
             <div>
-              INTERNAL CAVITY: {formatDim(params.length, unit, 1)} × {formatDim(params.width, unit, 1)} ×{' '}
-              {formatDim(params.height, unit, 1)} {unit}
+              <div className="text-xs font-mono text-[#48664d]">
+                {params.partNumber} ·{' '}
+                {params.style === 'rte'
+                  ? params.rteBottomSeal === 'glued'
+                    ? 'TOP TUCK + GLUED BOTTOM FOLDING CARTON'
+                    : 'REVERSE TUCK END (RTE) FOLDING CARTON'
+                  : `${params.style.toUpperCase()} RIGID CONSTRUCTION`}
+              </div>
+              <h1 className="font-display text-2xl font-bold text-[#162a18] mt-1 tracking-tight">
+                {params.partName}
+              </h1>
+              <p className="text-sm text-[#2d4a32] mt-1">{params.materialLabel}</p>
             </div>
-            <div className="mt-1">
-              CALIPER T: {formatDim(params.boardThickness, unit, 2)} {unit} · WRAP:{' '}
-              {formatDim(params.wrapThickness, unit, 2)} {unit}
+            <div className="font-mono text-xs text-[#2d4a32] tabular-nums space-y-1">
+              <div>
+                INTERNAL CAVITY: {formatDim(params.length, unit, 1)} × {formatDim(params.width, unit, 1)} ×{' '}
+                {formatDim(params.height, unit, 1)} {unit}
+              </div>
+              <div>
+                CALIPER T: {formatDim(params.boardThickness, unit, 2)} {unit} · WRAP:{' '}
+                {formatDim(params.wrapThickness, unit, 2)} {unit}
+              </div>
             </div>
           </div>
+
+          <BoxLineDrawingPreview params={params} />
         </div>
 
         {/* 01. Material Thickness & Crease Compensation Formulas */}

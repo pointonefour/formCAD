@@ -1,12 +1,16 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ChangeEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
+import { Check } from 'lucide-react';
 import { Assembly3DView } from './components/Assembly3DView';
 import { CompartmentDesignView } from './components/CompartmentDesignView';
 import { DielineViewport } from './components/DielineViewport';
 import { ExportFormat, ExportModal } from './components/ExportModal';
 import { Header, WorkspaceView } from './components/Header';
+import { HomeView } from './components/HomeView';
 import { ParameterSidebar } from './components/ParameterSidebar';
 import { PresetsView } from './components/PresetsView';
+import { ProjectTabBar } from './components/ProjectTabBar';
+import { SaveAsModal } from './components/SaveAsModal';
 import { SpecSheetView } from './components/SpecSheetView';
 import { WrapDesignView } from './components/WrapDesignView';
 import {
@@ -17,11 +21,24 @@ import {
   mergeSeparatedCompartmentDielines,
   unfoldCompartmentToDieline,
 } from './engine/compartmentMeshEngine';
-import { buildFoamTechnicalDieline, createInitialFoamState } from './engine/foamBooleanEngine';
+import { buildFoamTechnicalDieline } from './engine/foamBooleanEngine';
 import { BUILTIN_PRESETS, DEFAULT_BOX_PARAMS, getDrawerCount } from './engine/presets';
+import {
+  cloneDrawerSlot,
+  cloneFoamState,
+  cloneImportedMetasList,
+  createDefaultDrawerSlot,
+  createProjectDocument,
+  downloadProjectJson,
+  duplicateProjectDocument,
+  loadStoredWorkspace,
+  parseProjectJson,
+  ProjectDocument,
+  ProjectWorkspaceView,
+  saveStoredWorkspace,
+} from './engine/projectFile';
 import { generateRigidBoxDieline } from './engine/rigidBoxGenerator';
 import {
-  createDefaultWrapDesigns,
   getDefaultWrapTargetForStyle,
 } from './engine/wrapUvEngine';
 import {
@@ -53,84 +70,153 @@ const INITIAL_LAYERS = new Set<LayerName>([
   'TITLE_BLOCK',
 ]);
 
-function cloneFoamState(f: FoamDesignState): FoamDesignState {
-  return {
-    ...f,
-    cutouts: f.cutouts.map((c) =>
-      c.kind === 'sdf'
-        ? {
-            ...c,
-            contours: c.contours.map((loop) =>
-              loop.map(([x, z]) => [x, z] as [number, number])
-            ),
-          }
-        : { ...c }
-    ),
-  };
-}
-
-function cloneImportedMetasList(list: ImportedMeshMeta[]): ImportedMeshMeta[] {
-  return list.map((m) => ({
-    ...m,
-    position: [...m.position] as [number, number, number],
-    rotationDeg: [...m.rotationDeg] as [number, number, number],
-    rawSizeMm: [...m.rawSizeMm] as [number, number, number],
-  }));
-}
-
-function createDefaultDrawerSlot(params: BoxParams): DrawerCompartmentConfig {
-  const initialBody = createPaperCompartmentBody(params, 0);
-  return {
-    mode: 'paper',
-    paperBodies: [initialBody],
-    activePaperBodyId: initialBody.id,
-    foamState: createInitialFoamState(params),
-    importedMeshes: [],
-  };
-}
-
-function cloneDrawerSlot(src: DrawerCompartmentConfig): DrawerCompartmentConfig {
-  const clonedBodies = src.paperBodies.map(clonePaperBody);
-  return {
-    mode: src.mode,
-    paperBodies: clonedBodies,
-    activePaperBodyId:
-      clonedBodies.some((b) => b.id === src.activePaperBodyId)
-        ? src.activePaperBodyId
-        : clonedBodies[0]?.id ?? 'body-1',
-    foamState: cloneFoamState(src.foamState),
-    importedMeshes: cloneImportedMetasList(src.importedMeshes),
-  };
-}
-
 export default function App() {
-  const [params, setParams] = useState<BoxParams>(DEFAULT_BOX_PARAMS);
-  const [scope, setScope] = useState<PartScope>('all');
-  const [activeView, setActiveView] = useState<WorkspaceView>('dieline');
+  // Hydrate multi-project CAD workspace once on mount
+  const initialWorkspaceRef = useRef<ReturnType<typeof loadStoredWorkspace> | null>(null);
+  if (!initialWorkspaceRef.current) {
+    initialWorkspaceRef.current = loadStoredWorkspace();
+  }
+  const initialWorkspace = initialWorkspaceRef.current;
+  const initialActiveProject =
+    initialWorkspace.projects.find((p) => p.id === initialWorkspace.activeProjectId) ??
+    initialWorkspace.projects.find((p) => p.isOpen) ??
+    null;
+
+  const [projects, setProjects] = useState<ProjectDocument[]>(initialWorkspace.projects);
+  const [activeProjectId, setActiveProjectId] = useState<string | null>(
+    initialActiveProject?.id ?? null
+  );
+  const [activeView, setActiveView] = useState<WorkspaceView>(
+    initialActiveProject ? initialActiveProject.lastActiveView : 'home'
+  );
+
+  // Active editor state hydrated from the currently selected project tab
+  const [params, setParams] = useState<BoxParams>(
+    initialActiveProject?.params ?? DEFAULT_BOX_PARAMS
+  );
+  const [scope, setScope] = useState<PartScope>(initialActiveProject?.scope ?? 'all');
   const [visibleLayers, setVisibleLayers] = useState<Set<LayerName>>(INITIAL_LAYERS);
   const [exportOpen, setExportOpen] = useState(false);
   const [exportFormat, setExportFormat] = useState<ExportFormat>('pdf');
-  const [simProgress, setSimProgress] = useState(100);
-  const [wrapDesigns, setWrapDesigns] = useState<WrapDesignMap>(() =>
-    createDefaultWrapDesigns()
+  const [simProgress, setSimProgress] = useState(initialActiveProject?.simProgress ?? 100);
+  const [wrapDesigns, setWrapDesigns] = useState<WrapDesignMap>(
+    () => initialActiveProject?.wrapDesigns ?? createProjectDocument().wrapDesigns
   );
-  const [wrapTarget, setWrapTarget] = useState<WrapTargetId>(() =>
-    getDefaultWrapTargetForStyle(DEFAULT_BOX_PARAMS.style)
+  const [wrapTarget, setWrapTarget] = useState<WrapTargetId>(
+    () =>
+      initialActiveProject?.wrapTarget ??
+      getDefaultWrapTargetForStyle(initialActiveProject?.params.style ?? DEFAULT_BOX_PARAMS.style)
   );
 
   // Per-drawer compartment configs (slot 0 serves single-drawer and all non-drawer box styles)
-  const [drawerSlots, setDrawerSlots] = useState<DrawerCompartmentConfig[]>(() => [
-    createDefaultDrawerSlot(DEFAULT_BOX_PARAMS),
-  ]);
-  const [activeDrawerIndex, setActiveDrawerIndex] = useState(0);
+  const [drawerSlots, setDrawerSlots] = useState<DrawerCompartmentConfig[]>(
+    () =>
+      initialActiveProject?.drawerSlots ?? [
+        createDefaultDrawerSlot(initialActiveProject?.params ?? DEFAULT_BOX_PARAMS),
+      ]
+  );
+  const [activeDrawerIndex, setActiveDrawerIndex] = useState(
+    initialActiveProject?.activeDrawerIndex ?? 0
+  );
   const importedMeshObjectsRef = useRef<Map<string, THREE.Group>>(new Map());
   const [drawerHistories, setDrawerHistories] = useState<
     Record<number, { past: CompartmentHistorySnapshot[]; future: CompartmentHistorySnapshot[] }>
   >({});
 
+  // File I/O UI state
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [saveAsOpen, setSaveAsOpen] = useState(false);
+  const [importError, setImportError] = useState<string | null>(null);
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+
+  const skipSyncRef = useRef(true);
+
+  const showToast = useCallback((msg: string) => {
+    setToastMessage(msg);
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => {
+      setToastMessage(null);
+      toastTimerRef.current = null;
+    }, 2600);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    };
+  }, []);
+
+  const openProjects = useMemo(() => projects.filter((p) => p.isOpen), [projects]);
+  const activeProject = useMemo(
+    () => (activeProjectId ? projects.find((p) => p.id === activeProjectId) ?? null : null),
+    [projects, activeProjectId]
+  );
+
   const drawerCount = getDrawerCount(params);
   const clampedDrawerIndex =
     params.style === 'drawer' ? Math.max(0, Math.min(drawerCount - 1, activeDrawerIndex)) : 0;
+
+  // Persist workspace list + active tab selection to localStorage
+  useEffect(() => {
+    saveStoredWorkspace({ projects, activeProjectId });
+  }, [projects, activeProjectId]);
+
+  // Sync active editor changes back into the active ProjectDocument in projects[]
+  useEffect(() => {
+    if (!activeProjectId) return;
+    if (skipSyncRef.current) {
+      skipSyncRef.current = false;
+      return;
+    }
+
+    setProjects((prev) => {
+      const idx = prev.findIndex((p) => p.id === activeProjectId);
+      if (idx < 0) return prev;
+      const cur = prev[idx];
+      const nextLastView: ProjectWorkspaceView =
+        activeView === 'home' ? cur.lastActiveView : activeView;
+
+      const docDataChanged =
+        cur.params !== params ||
+        cur.scope !== scope ||
+        cur.wrapDesigns !== wrapDesigns ||
+        cur.wrapTarget !== wrapTarget ||
+        cur.drawerSlots !== drawerSlots ||
+        cur.activeDrawerIndex !== clampedDrawerIndex ||
+        cur.simProgress !== simProgress;
+
+      if (!docDataChanged && cur.lastActiveView === nextLastView) {
+        return prev;
+      }
+
+      const next = [...prev];
+      next[idx] = {
+        ...cur,
+        params,
+        scope,
+        wrapDesigns,
+        wrapTarget,
+        drawerSlots,
+        activeDrawerIndex: clampedDrawerIndex,
+        simProgress,
+        lastActiveView: nextLastView,
+        updatedAt: docDataChanged ? new Date().toISOString() : cur.updatedAt,
+        isDirty: docDataChanged ? true : cur.isDirty,
+      };
+      return next;
+    });
+  }, [
+    activeProjectId,
+    activeView,
+    params,
+    scope,
+    wrapDesigns,
+    wrapTarget,
+    drawerSlots,
+    clampedDrawerIndex,
+    simProgress,
+  ]);
 
   // Keep drawerSlots populated when user increases drawers per sleeve
   useEffect(() => {
@@ -243,6 +329,220 @@ export default function App() {
       disposeImportedObjects();
     };
   }, [disposeImportedObjects]);
+
+  // Snapshot helper used before switching tabs or saving the active project
+  const getLiveActiveDoc = useCallback((): ProjectDocument | null => {
+    if (!activeProject) return null;
+    return {
+      ...activeProject,
+      params,
+      scope,
+      wrapDesigns,
+      wrapTarget,
+      drawerSlots,
+      activeDrawerIndex: clampedDrawerIndex,
+      simProgress,
+      lastActiveView:
+        activeView === 'home' ? activeProject.lastActiveView : activeView,
+    };
+  }, [
+    activeProject,
+    params,
+    scope,
+    wrapDesigns,
+    wrapTarget,
+    drawerSlots,
+    clampedDrawerIndex,
+    simProgress,
+    activeView,
+  ]);
+
+  const hydrateProject = useCallback(
+    (doc: ProjectDocument, targetView?: WorkspaceView) => {
+      skipSyncRef.current = true;
+      disposeImportedObjects();
+      setDrawerHistories({});
+      setActiveProjectId(doc.id);
+      setParams(doc.params);
+      setScope(doc.scope);
+      setWrapDesigns(doc.wrapDesigns);
+      setWrapTarget(doc.wrapTarget);
+      setDrawerSlots(doc.drawerSlots);
+      setActiveDrawerIndex(doc.activeDrawerIndex);
+      setSimProgress(doc.simProgress);
+      setActiveView(targetView ?? doc.lastActiveView ?? 'dieline');
+    },
+    [disposeImportedObjects]
+  );
+
+  const handleSelectProject = useCallback(
+    (id: string) => {
+      const target = projects.find((p) => p.id === id);
+      if (!target) return;
+
+      // Ensure project is marked open
+      if (!target.isOpen) {
+        setProjects((prev) =>
+          prev.map((p) => (p.id === id ? { ...p, isOpen: true } : p))
+        );
+      }
+
+      if (id === activeProjectId) {
+        setActiveView(target.lastActiveView || 'dieline');
+        return;
+      }
+
+      hydrateProject({ ...target, isOpen: true });
+    },
+    [projects, activeProjectId, hydrateProject]
+  );
+
+  const handleCloseProject = useCallback(
+    (id: string) => {
+      const remainingOpen = projects.filter((p) => p.isOpen && p.id !== id);
+      setProjects((prev) =>
+        prev.map((p) => (p.id === id ? { ...p, isOpen: false } : p))
+      );
+
+      if (id === activeProjectId) {
+        if (remainingOpen.length > 0) {
+          const nextTab = remainingOpen[remainingOpen.length - 1];
+          hydrateProject(nextTab);
+        } else {
+          skipSyncRef.current = true;
+          disposeImportedObjects();
+          setDrawerHistories({});
+          setActiveProjectId(null);
+          setActiveView('home');
+        }
+      }
+    },
+    [projects, activeProjectId, hydrateProject, disposeImportedObjects]
+  );
+
+  const handleNewProject = useCallback(
+    (starterParams?: BoxParams) => {
+      const nextCount = projects.length + 1;
+      const baseParams = starterParams
+        ? { ...DEFAULT_BOX_PARAMS, ...starterParams }
+        : {
+            ...DEFAULT_BOX_PARAMS,
+            partName: `Untitled Project ${nextCount}`,
+            partNumber: `FC-PRJ-${String(nextCount).padStart(3, '0')}`,
+          };
+      const newDoc = createProjectDocument(baseParams, { isDirty: false });
+      setProjects((prev) => [...prev, newDoc]);
+      hydrateProject(newDoc, 'dieline');
+    },
+    [projects.length, hydrateProject]
+  );
+
+  const handleDuplicateProject = useCallback(
+    (id: string) => {
+      const src = projects.find((p) => p.id === id);
+      if (!src) return;
+      const base = id === activeProjectId ? getLiveActiveDoc() ?? src : src;
+      const dup = duplicateProjectDocument(base);
+      setProjects((prev) => [...prev, dup]);
+      showToast(`Duplicated as "${dup.params.partName}"`);
+    },
+    [projects, activeProjectId, getLiveActiveDoc, showToast]
+  );
+
+  const handleDeleteProject = useCallback(
+    (id: string) => {
+      const remaining = projects.filter((p) => p.id !== id);
+      setProjects(remaining);
+      if (id === activeProjectId) {
+        const nextOpen = remaining.find((p) => p.isOpen) ?? null;
+        if (nextOpen) {
+          hydrateProject(nextOpen);
+        } else {
+          skipSyncRef.current = true;
+          disposeImportedObjects();
+          setDrawerHistories({});
+          setActiveProjectId(null);
+          setActiveView('home');
+        }
+      }
+      showToast('Project removed from workspace');
+    },
+    [projects, activeProjectId, hydrateProject, disposeImportedObjects, showToast]
+  );
+
+  const handleSaveProject = useCallback(
+    (targetId?: string, fileNameOverride?: string) => {
+      const id = targetId ?? activeProjectId;
+      if (!id) return;
+      const src =
+        id === activeProjectId
+          ? getLiveActiveDoc()
+          : projects.find((p) => p.id === id) ?? null;
+      if (!src) return;
+
+      const { fileName, savedAt } = downloadProjectJson(src, fileNameOverride);
+      setProjects((prev) =>
+        prev.map((p) =>
+          p.id === id
+            ? {
+                ...src,
+                fileName,
+                savedAt,
+                updatedAt: savedAt,
+                isDirty: false,
+              }
+            : p
+        )
+      );
+      showToast(`Saved ${fileName}`);
+    },
+    [activeProjectId, getLiveActiveDoc, projects, showToast]
+  );
+
+  const handleTriggerOpenJson = useCallback(() => {
+    setImportError(null);
+    fileInputRef.current?.click();
+  }, []);
+
+  const handleJsonFileChange = useCallback(
+    async (e: ChangeEvent<HTMLInputElement>) => {
+      const file = e.target.files?.[0];
+      e.target.value = '';
+      if (!file) return;
+
+      try {
+        const text = await file.text();
+        const result = parseProjectJson(text, file.name);
+        if (!result.ok) {
+          setImportError(result.error);
+          setActiveView('home');
+          return;
+        }
+        setImportError(null);
+        setProjects((prev) => [...prev, result.project]);
+        hydrateProject(result.project, 'dieline');
+        showToast(`Opened ${result.project.fileName}`);
+      } catch {
+        setImportError('Could not read the selected .json file.');
+        setActiveView('home');
+      }
+    },
+    [hydrateProject, showToast]
+  );
+
+  // Ctrl+S / Cmd+S saves active project config as .json
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
+        if (activeProjectId && activeView !== 'home') {
+          e.preventDefault();
+          handleSaveProject(activeProjectId);
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [activeProjectId, activeView, handleSaveProject]);
 
   const currentSnapshotRef = useRef<CompartmentHistorySnapshot>({
     paperBodies,
@@ -444,27 +744,35 @@ export default function App() {
 
   // Auto-resize untouched base compartment planes across all drawer slots when cavity dims change
   useEffect(() => {
-    setDrawerSlots((prev) =>
-      prev.map((slot) => {
-        const nextBodies =
+    setDrawerSlots((prev) => {
+      let mutated = false;
+      const next = prev.map((slot) => {
+        const isUntouchedSingle =
           slot.paperBodies.length === 1 &&
           Object.keys(slot.paperBodies[0].mesh.faces).length === 1 &&
           slot.paperBodies[0].mesh.cutouts.length === 0 &&
           (slot.paperBodies[0].mesh.rectCutouts?.length ?? 0) === 0 &&
           (slot.paperBodies[0].mesh.meshCutouts?.length ?? 0) === 0 &&
-          !slot.paperBodies[0].mesh.isConfirmed
-            ? [{ ...slot.paperBodies[0], mesh: createInitialCompartmentMesh(params) }]
-            : slot.paperBodies;
+          !slot.paperBodies[0].mesh.isConfirmed;
+        const nextFoamHeight = Math.min(slot.foamState.foamHeight, Math.max(6, params.height - 1));
+        if (!isUntouchedSingle && nextFoamHeight === slot.foamState.foamHeight) {
+          return slot;
+        }
+        mutated = true;
+        const nextBodies = isUntouchedSingle
+          ? [{ ...slot.paperBodies[0], mesh: createInitialCompartmentMesh(params) }]
+          : slot.paperBodies;
         return {
           ...slot,
           paperBodies: nextBodies,
-          foamState: {
-            ...slot.foamState,
-            foamHeight: Math.min(slot.foamState.foamHeight, Math.max(6, params.height - 1)),
-          },
+          foamState:
+            nextFoamHeight === slot.foamState.foamHeight
+              ? slot.foamState
+              : { ...slot.foamState, foamHeight: nextFoamHeight },
         };
-      })
-    );
+      });
+      return mutated ? next : prev;
+    });
   }, [params.length, params.width, params.height, params.fitClearance]);
 
   const [customPresets, setCustomPresets] = useState<SavedPreset[]>(() => {
@@ -563,6 +871,10 @@ export default function App() {
   };
 
   const handleLoadPreset = (nextParams: BoxParams) => {
+    if (!activeProjectId) {
+      handleNewProject(nextParams);
+      return;
+    }
     const merged = { ...DEFAULT_BOX_PARAMS, ...nextParams };
     setParams(merged);
     setScope('all');
@@ -575,32 +887,102 @@ export default function App() {
     setActiveView('dieline');
   };
 
+  const handleHeaderViewChange = useCallback(
+    (nextView: WorkspaceView) => {
+      if (nextView === 'home') {
+        setActiveView('home');
+        return;
+      }
+      if (!activeProjectId) {
+        const firstOpen = openProjects[0];
+        if (firstOpen) {
+          hydrateProject(firstOpen, nextView);
+        } else {
+          const created = createProjectDocument(DEFAULT_BOX_PARAMS, { isDirty: false });
+          setProjects((prev) => [...prev, created]);
+          hydrateProject(created, nextView);
+        }
+        return;
+      }
+      setActiveView(nextView);
+    },
+    [activeProjectId, openProjects, hydrateProject]
+  );
+
   const drawerPrefix =
     params.style === 'drawer' && drawerCount > 1 ? `Drawer ${clampedDrawerIndex + 1} · ` : '';
 
+  const isHomeActive = activeView === 'home';
+
   return (
-    <div className="min-h-screen lg:h-screen lg:overflow-hidden flex flex-col p-3 gap-3 sage-atmosphere text-[#162a18]">
+    <div className="min-h-screen lg:h-screen lg:overflow-hidden flex flex-col p-3 gap-2.5 sage-atmosphere text-[#162a18]">
+      {/* Hidden native file input for opening FormaCAD .json config files */}
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept=".json,application/json"
+        onChange={handleJsonFileChange}
+        className="hidden"
+        aria-hidden="true"
+      />
+
       <Header
         activeView={activeView}
-        onChangeView={setActiveView}
+        onChangeView={handleHeaderViewChange}
         onOpenExport={() => {
+          if (isHomeActive && !activeProjectId) {
+            handleNewProject();
+            return;
+          }
           setExportFormat(activeView === 'assembly3d' ? 'glb' : 'pdf');
           setExportOpen(true);
         }}
       />
 
+      <ProjectTabBar
+        openProjects={openProjects}
+        activeProjectId={activeProjectId}
+        isHomeActive={isHomeActive}
+        onGoHome={() => setActiveView('home')}
+        onSelectProject={handleSelectProject}
+        onCloseProject={handleCloseProject}
+        onNewProject={() => handleNewProject()}
+        onOpenFile={handleTriggerOpenJson}
+        onSaveActive={() => handleSaveProject()}
+        onSaveAsActive={() => setSaveAsOpen(true)}
+      />
+
       <main className="flex-1 flex flex-col lg:flex-row gap-3 min-h-0">
-        {(activeView === 'dieline' || activeView === 'assembly3d') && (
+        {isHomeActive && (
+          <HomeView
+            projects={projects}
+            activeProjectId={activeProjectId}
+            importError={importError}
+            onDismissImportError={() => setImportError(null)}
+            onNewProject={handleNewProject}
+            onOpenJsonFile={handleTriggerOpenJson}
+            onOpenProject={handleSelectProject}
+            onSaveProjectJson={(id) => handleSaveProject(id)}
+            onDuplicateProject={handleDuplicateProject}
+            onDeleteProject={handleDeleteProject}
+          />
+        )}
+
+        {!isHomeActive && (activeView === 'dieline' || activeView === 'assembly3d') && (
           <ParameterSidebar
             params={params}
             scope={scope}
             onChangeParams={setParams}
             onChangeScope={setScope}
+            fileName={activeProject?.fileName}
+            isDirty={activeProject?.isDirty ?? false}
+            onSaveProject={() => handleSaveProject()}
+            onSaveProjectAs={() => setSaveAsOpen(true)}
             computedSummary={dieline.compensationSummary}
           />
         )}
 
-        {activeView === 'dieline' && (
+        {!isHomeActive && activeView === 'dieline' && (
           <DielineViewport
             dieline={dieline}
             params={params}
@@ -610,7 +992,7 @@ export default function App() {
           />
         )}
 
-        {activeView === 'wrap' && (
+        {!isHomeActive && activeView === 'wrap' && (
           <WrapDesignView
             params={params}
             wrapDesigns={wrapDesigns}
@@ -625,7 +1007,7 @@ export default function App() {
           />
         )}
 
-        {activeView === 'compartment' && (
+        {!isHomeActive && activeView === 'compartment' && (
           <CompartmentDesignView
             params={params}
             drawerCount={params.style === 'drawer' ? drawerCount : 1}
@@ -665,7 +1047,7 @@ export default function App() {
           />
         )}
 
-        {activeView === 'assembly3d' && (
+        {!isHomeActive && activeView === 'assembly3d' && (
           <Assembly3DView
             params={params}
             simProgress={simProgress}
@@ -686,9 +1068,11 @@ export default function App() {
           />
         )}
 
-        {activeView === 'spec' && <SpecSheetView dieline={dieline} params={params} />}
+        {!isHomeActive && activeView === 'spec' && (
+          <SpecSheetView dieline={dieline} params={params} />
+        )}
 
-        {activeView === 'presets' && (
+        {!isHomeActive && activeView === 'presets' && (
           <PresetsView
             currentParams={params}
             customPresets={customPresets}
@@ -699,6 +1083,17 @@ export default function App() {
           />
         )}
       </main>
+
+      <SaveAsModal
+        isOpen={saveAsOpen}
+        initialFileName={activeProject?.fileName ?? 'untitled-box.json'}
+        partName={params.partName}
+        onClose={() => setSaveAsOpen(false)}
+        onConfirm={(nextFileName) => {
+          setSaveAsOpen(false);
+          handleSaveProject(activeProjectId ?? undefined, nextFileName);
+        }}
+      />
 
       <ExportModal
         isOpen={exportOpen}
@@ -720,6 +1115,17 @@ export default function App() {
         }
         initialTarget={activeView === 'compartment' ? 'compartment' : 'box'}
       />
+
+      {toastMessage && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed bottom-4 right-4 z-50 inline-flex items-center gap-2 px-3.5 py-2 rounded-lg bg-[#16381c] text-[#ebf7e4] text-xs font-semibold shadow-lg border border-[#478433]/60"
+        >
+          <Check className="w-3.5 h-3.5 text-[#b2ea95]" aria-hidden="true" />
+          <span>{toastMessage}</span>
+        </div>
+      )}
     </div>
   );
 }
