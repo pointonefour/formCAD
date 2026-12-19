@@ -11,6 +11,7 @@ import {
   Box as BoxIcon,
   CheckCircle2,
   Circle,
+  CircleDot,
   Copy,
   Download,
   Eye,
@@ -28,12 +29,22 @@ import {
   Scissors,
   SlidersHorizontal,
   Square,
+  Sun,
   Trash2,
   Undo2,
   Unlock,
   Upload,
   X,
 } from 'lucide-react';
+import {
+  isLightHexColor,
+  loadInitialStudioSettings,
+  saveStudioSettings,
+  STUDIO_PRESETS,
+  StudioPresetId,
+  StudioSceneControls,
+  StudioSceneSettings,
+} from './StudioSceneControls';
 import {
   BoxParams,
   CompartmentHistorySnapshot,
@@ -53,6 +64,7 @@ import {
 } from '../types/dieline';
 import {
   addCircleCutout,
+  addCornerRelief,
   addPaperRectCutout,
   applyMultiLoopCut,
   buildOrthonormalFrameFromNormal,
@@ -63,6 +75,7 @@ import {
   computeFaceBasis3D,
   computeLoopCutPreviewSegments,
   computePaperSeamSpec,
+  convertRectCutoutToEditableHole,
   createInitialCompartmentMesh,
   CutoutProjectionFrameInput,
   deleteEdgesBatch,
@@ -77,10 +90,13 @@ import {
   getSelectionCentroid,
   getSelectionVertexIds,
   getSmallestEnclosingLoopIndex2D,
+  imprintEditableRectHole,
+  isEdgeCoplanar,
   LoopCutAxis,
   LoopCutScope,
   moveSelectionVertices,
   removeCircleCutout,
+  removeCornerRelief,
   removeMeshPolygonCutout,
   removePaperRectCutout,
   repeatEdgesArray,
@@ -94,6 +110,7 @@ import {
   toggleCutEdge,
   toggleCutEdgesBatch,
   updateCircleCutout,
+  updateCornerRelief,
   updatePaperRectCutout,
   upsertMeshPolygonCutout,
 } from '../engine/compartmentMeshEngine';
@@ -219,7 +236,8 @@ const PAPER_TOOLS: Array<{
   { id: 'extrude-edge', label: 'Extrude Edge', shortHint: 'Select one or more edges (Shift+Click) to pull skirt/flange' },
   { id: 'cut-edge', label: 'Cut Here', shortHint: 'Click interior edge to toggle CUT seam (or multi-select & batch)' },
   { id: 'circle-cut', label: 'Circle Cut (Proj)', shortHint: 'Click any face or fold crease edge to project circular cut across faces' },
-  { id: 'rect-cut', label: 'Rect Cut (Proj)', shortHint: 'Click any face or fold crease edge to project rectangular cut across faces' },
+  { id: 'rect-cut', label: 'Rect Cut (Hole)', shortHint: 'Click any face to imprint editable rectangular hole edges (extrudable, movable, scalable) or project across fold edges' },
+  { id: 'corner-relief', label: 'Corner Relief', shortHint: 'Click any corner vertex to punch a circular relief notch for cleaner folding' },
   { id: 'symmetrize', label: 'Symmetrize', shortHint: 'Hover & click a highlighted +/- X or Z axis to clip, mirror & weld mesh' },
 ];
 
@@ -283,8 +301,31 @@ export function CompartmentDesignView({
     width: number;
     depth: number;
     cornerRadius: number;
-  }>({ width: 28, depth: 18, cornerRadius: 3 });
+  }>({ width: 28, depth: 18, cornerRadius: 0 });
+  const [rectCutEditable, setRectCutEditable] = useState<boolean>(true);
+  const [cornerReliefRadiusMm, setCornerReliefRadiusMm] = useState<number>(2.5);
   const [cutoutProjMode, setCutoutProjMode] = useState<'auto' | 'top' | 'camera'>('auto');
+  const [studio, setStudio] = useState<StudioSceneSettings>(loadInitialStudioSettings);
+  const studioRef = useRef<StudioSceneSettings>(studio);
+  studioRef.current = studio;
+
+  const updateStudio = useCallback((patch: Partial<StudioSceneSettings>) => {
+    setStudio((prev) => {
+      const next: StudioSceneSettings = {
+        ...prev,
+        ...patch,
+        presetId: patch.presetId ?? 'custom',
+      };
+      saveStudioSettings(next);
+      return next;
+    });
+  }, []);
+
+  const applyStudioPreset = useCallback((id: StudioPresetId) => {
+    const next = { ...STUDIO_PRESETS[id].settings };
+    setStudio(next);
+    saveStudioSettings(next);
+  }, []);
   const [scaleFactors, setScaleFactors] = useState<{ x: number; y: number; z: number }>({
     x: 1,
     y: 1,
@@ -412,6 +453,8 @@ export function CompartmentDesignView({
   const hoveredSymDirRef = useRef<SymmetrizeDirection | null>(null);
   const circleDiameterRef = useRef(circleDiameterMm);
   const rectCutSizeRef = useRef(rectCutSize);
+  const rectCutEditableRef = useRef(rectCutEditable);
+  const cornerReliefRadiusRef = useRef(cornerReliefRadiusMm);
   const cutoutProjModeRef = useRef(cutoutProjMode);
   const cavityRef = useRef(cavity);
   const gizmoModeRef = useRef(gizmoMode);
@@ -478,6 +521,8 @@ export function CompartmentDesignView({
   snapTargetsRef.current = snapTargets;
   circleDiameterRef.current = circleDiameterMm;
   rectCutSizeRef.current = rectCutSize;
+  rectCutEditableRef.current = rectCutEditable;
+  cornerReliefRadiusRef.current = cornerReliefRadiusMm;
   cutoutProjModeRef.current = cutoutProjMode;
   cavityRef.current = cavity;
   gizmoModeRef.current = gizmoMode;
@@ -520,6 +565,12 @@ export function CompartmentDesignView({
     aaPipeline: AaPipelineController;
     orbit: OrbitControls;
     transform: TransformControls;
+    hemi: THREE.HemisphereLight;
+    ambient: THREE.AmbientLight;
+    keyLight: THREE.DirectionalLight;
+    fillLight: THREE.DirectionalLight;
+    rimLight: THREE.DirectionalLight;
+    grid: THREE.GridHelper;
     isSoftwareGl: boolean;
     boxGroup: THREE.Group;
     paperGroup: THREE.Group;
@@ -539,6 +590,7 @@ export function CompartmentDesignView({
       faceSelected: THREE.MeshStandardMaterial;
       edgeCut: THREE.LineBasicMaterial;
       edgeCrease: THREE.LineDashedMaterial;
+      edgeCoplanar: THREE.LineBasicMaterial;
       edgeUncutLoop: THREE.LineBasicMaterial;
       edgeSelected: THREE.LineBasicMaterial;
       circleDefault: THREE.MeshStandardMaterial;
@@ -690,8 +742,12 @@ export function CompartmentDesignView({
     const container = mountRef.current;
     if (!container) return;
 
+    const initStudio = studioRef.current;
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0x3e4b44);
+    scene.background = new THREE.Color(initStudio.bgColor);
+    if (initStudio.fogEnabled) {
+      scene.fog = new THREE.Fog(initStudio.bgColor, 620, 1450);
+    }
 
     const width = container.clientWidth || 800;
     const height = container.clientHeight || 540;
@@ -726,7 +782,7 @@ export function CompartmentDesignView({
     renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 1.5));
     renderer.setSize(width, height);
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.05;
+    renderer.toneMappingExposure = initStudio.exposure;
     renderer.shadowMap.enabled = !isSoftwareGl;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.shadowMap.autoUpdate = false;
@@ -764,37 +820,59 @@ export function CompartmentDesignView({
     const roomEnv = new RoomEnvironment();
     const envTarget = pmrem.fromScene(roomEnv, 0.04);
     scene.environment = envTarget.texture;
-    scene.environmentIntensity = 0.56;
+    scene.environmentIntensity = initStudio.envIntensity;
     roomEnv.dispose();
     pmrem.dispose();
 
-    // Studio key + cool hemisphere fill lighting
-    const hemi = new THREE.HemisphereLight(0xe0f2fe, 0x64748b, 0.72);
+    // Shared Studio lighting rig synced with Assembly 3D scene settings
+    const hemi = new THREE.HemisphereLight(0xf3f7ff, 0x52525b, initStudio.ambientIntensity * 0.85);
     scene.add(hemi);
 
-    const keyLight = new THREE.DirectionalLight(0xfff7ed, 1.35);
-    keyLight.position.set(160, 260, 140);
+    const ambient = new THREE.AmbientLight(0xffffff, initStudio.ambientIntensity * 0.45);
+    scene.add(ambient);
+
+    const keyAz = (initStudio.keyAzimuthDeg * Math.PI) / 180;
+    const keyEl = (initStudio.keyElevationDeg * Math.PI) / 180;
+    const keyDist = 340;
+    const keyLight = new THREE.DirectionalLight(initStudio.keyColor, initStudio.keyIntensity);
+    keyLight.position.set(
+      Math.cos(keyEl) * Math.sin(keyAz) * keyDist,
+      Math.sin(keyEl) * keyDist,
+      Math.cos(keyEl) * Math.cos(keyAz) * keyDist
+    );
     if (!isSoftwareGl) {
       keyLight.castShadow = true;
       keyLight.shadow.mapSize.set(1024, 1024);
       keyLight.shadow.camera.near = 20;
-      keyLight.shadow.camera.far = 800;
+      keyLight.shadow.camera.far = 900;
       const d = 220;
       keyLight.shadow.camera.left = -d;
       keyLight.shadow.camera.right = d;
       keyLight.shadow.camera.top = d;
       keyLight.shadow.camera.bottom = -d;
       keyLight.shadow.bias = -0.0005;
+      keyLight.shadow.radius = initStudio.shadowRadius;
     }
     scene.add(keyLight);
 
-    const rimLight = new THREE.DirectionalLight(0xdbeafe, 0.45);
+    const fillLight = new THREE.DirectionalLight(0xebf2ff, initStudio.fillIntensity);
+    fillLight.position.set(-220, 140, 180);
+    scene.add(fillLight);
+
+    const rimLight = new THREE.DirectionalLight(0xdbeafe, initStudio.rimIntensity);
     rimLight.position.set(-140, 120, -160);
     scene.add(rimLight);
 
-    // Dimmer CAD floor grid with crisp cursor contrast
-    const grid = new THREE.GridHelper(600, 30, 0x475569, 0x7c8ea3);
+    const initLightBg = isLightHexColor(initStudio.bgColor);
+    const grid = new THREE.GridHelper(
+      600,
+      30,
+      initLightBg ? 0x6b7c6d : 0x565e59,
+      initLightBg ? 0xc2d0c3 : 0x383e3b
+    );
     grid.position.y = -0.25;
+    grid.userData.isLightBg = initLightBg;
+    grid.visible = initStudio.showGrid;
     scene.add(grid);
 
     const boxGroup = new THREE.Group();
@@ -932,6 +1010,15 @@ export function CompartmentDesignView({
         polygonOffsetFactor: -2,
         polygonOffsetUnits: -2,
       }),
+      edgeCoplanar: new THREE.LineBasicMaterial({
+        color: 0x64748b,
+        transparent: true,
+        opacity: 0.16,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+        polygonOffsetUnits: -1,
+      }),
       edgeUncutLoop: new THREE.LineBasicMaterial({
         color: 0xf97316,
         polygonOffset: true,
@@ -971,6 +1058,12 @@ export function CompartmentDesignView({
       aaPipeline,
       orbit,
       transform,
+      hemi,
+      ambient,
+      keyLight,
+      fillLight,
+      rimLight,
+      grid,
       isSoftwareGl,
       boxGroup,
       paperGroup,
@@ -1770,6 +1863,7 @@ export function CompartmentDesignView({
       isFoldEdge: boolean;
       targetDesc: string;
       snapCandidate: SnapCandidate | null;
+      faceId?: string;
     } | null => {
       const state = paperMeshRef.current;
       const cam = getActiveCam();
@@ -1953,6 +2047,73 @@ export function CompartmentDesignView({
         isFoldEdge: false,
         targetDesc: `Face ${fid}`,
         snapCandidate: finalSnap,
+        faceId: fid,
+      };
+    };
+
+    const findNearestVertexHit = (
+      state: CompartmentMeshState
+    ): {
+      vertexId: string;
+      pos: THREE.Vector3;
+      normal: THREE.Vector3;
+      sharedFaceCount: number;
+    } | null => {
+      const faceHits = raycaster.intersectObjects(
+        paperGroup.children.filter((c) => c.userData.kind === 'face'),
+        false
+      );
+      const edgeHits = raycaster.intersectObjects(
+        paperGroup.children.filter((c) => c.userData.kind === 'edge'),
+        false
+      );
+      const refPt = faceHits[0]?.point ?? edgeHits[0]?.point ?? null;
+      const maxRayDistMm = 14;
+      const maxRefDistMm = 20;
+
+      let bestId: string | null = null;
+      let bestScore = Infinity;
+      const ray = raycaster.ray;
+      const tmp = new THREE.Vector3();
+
+      for (const [vid, v] of Object.entries(state.vertices)) {
+        tmp.set(v.x, v.y, v.z);
+        const rayDist = ray.distanceToPoint(tmp);
+        if (rayDist > maxRayDistMm) continue;
+        if (refPt) {
+          const refDist = refPt.distanceTo(tmp);
+          if (refDist > maxRefDistMm) continue;
+          const score = refDist * 0.7 + rayDist * 0.3;
+          if (score < bestScore) {
+            bestScore = score;
+            bestId = vid;
+          }
+        } else if (rayDist < bestScore) {
+          bestScore = rayDist;
+          bestId = vid;
+        }
+      }
+      if (!bestId) return null;
+      const v = state.vertices[bestId];
+      if (!v) return null;
+      const avgNormal = new THREE.Vector3(0, 0, 0);
+      let sharedFaceCount = 0;
+      for (const face of Object.values(state.faces)) {
+        if (!face.vertexIds.includes(bestId)) continue;
+        sharedFaceCount++;
+        const basis = computeFaceBasis3D(state, face);
+        avgNormal.add(new THREE.Vector3(basis.normal.x, basis.normal.y, basis.normal.z));
+      }
+      if (avgNormal.lengthSq() < 1e-6) {
+        avgNormal.set(0, 1, 0);
+      } else {
+        avgNormal.normalize();
+      }
+      return {
+        vertexId: bestId,
+        pos: new THREE.Vector3(v.x, v.y, v.z),
+        normal: avgNormal,
+        sharedFaceCount,
       };
     };
 
@@ -2495,6 +2656,65 @@ export function CompartmentDesignView({
           return;
         }
 
+        if (currentTool === 'corner-relief') {
+          lastLoopPreviewRef.current = null;
+          const hit = findNearestVertexHit(paperMeshRef.current);
+          if (hit) {
+            const r = cornerReliefRadiusRef.current;
+            const sig = `crelief:${hit.vertexId}:${r.toFixed(2)}`;
+            renderSnapMarker3D({
+              point: hit.pos.clone(),
+              kind: 'vertex',
+              label: `Vertex ${hit.vertexId}`,
+            });
+            setActiveSnapLabelSafe(`Vertex ${hit.vertexId}`);
+            if (sig !== lastHoverSigRef.current) {
+              disposeGroup(previewGroup);
+              lastHoverSigRef.current = sig;
+              const uHint =
+                Math.abs(hit.normal.y) > 0.85
+                  ? new THREE.Vector3(1, 0, 0)
+                  : new THREE.Vector3(0, 1, 0);
+              const uAxis = new THREE.Vector3().crossVectors(uHint, hit.normal).normalize();
+              const vAxis = new THREE.Vector3().crossVectors(hit.normal, uAxis).normalize();
+              const lift = hit.pos.clone().addScaledVector(hit.normal, 0.55);
+              const ringPts = Array.from({ length: 32 }, (_, i) => {
+                const a = (i / 32) * Math.PI * 2;
+                return lift
+                  .clone()
+                  .addScaledVector(uAxis, Math.cos(a) * r)
+                  .addScaledVector(vAxis, Math.sin(a) * r);
+              });
+              previewGroup.add(
+                new THREE.LineLoop(
+                  new THREE.BufferGeometry().setFromPoints(ringPts),
+                  new THREE.LineBasicMaterial({ color: 0xf59e0b })
+                )
+              );
+              const dot = new THREE.Mesh(
+                new THREE.SphereGeometry(Math.max(0.8, Math.min(1.8, r * 0.35)), 12, 12),
+                new THREE.MeshBasicMaterial({ color: 0xf59e0b })
+              );
+              dot.position.copy(lift);
+              previewGroup.add(dot);
+              requestRender();
+            }
+            renderer.domElement.style.cursor = 'crosshair';
+            setHoverInfoSafe(
+              `Corner Relief at ${hit.vertexId} (${hit.sharedFaceCount} face${hit.sharedFaceCount === 1 ? '' : 's'}) · R${r.toFixed(1)} mm`
+            );
+            return;
+          }
+          if (snapMarkerGroup.children.length > 0) {
+            disposeGroup(snapMarkerGroup);
+            setActiveSnapLabelSafe('');
+          }
+          clearHoverPreviewIfNeeded();
+          renderer.domElement.style.cursor = '';
+          setHoverInfoSafe('Hover a corner vertex to place a circular relief cut');
+          return;
+        }
+
         if (currentTool === 'circle-cut' || currentTool === 'rect-cut') {
           lastLoopPreviewRef.current = null;
           const target = computeProjectedCutTargetFromRay();
@@ -2617,7 +2837,13 @@ export function CompartmentDesignView({
                 ? `${isFoldEdge ? 'True-2D Fold Circle' : 'Projected Circle'} on ${targetDesc} · Ø${(r * 2).toFixed(1)} mm${
                     snapCandidate ? ` · Snap: ${snapCandidate.label}` : ''
                   }`
-                : `${isFoldEdge ? 'Projected 45° Fold Share' : 'Projected Rect'} on ${targetDesc} · ${rs.width.toFixed(0)}×${rs.depth.toFixed(0)} mm${
+                : `${
+                    isFoldEdge
+                      ? 'Projected 45° Fold Share'
+                      : rectCutEditableRef.current && rs.cornerRadius <= 0.15
+                        ? 'Editable Hole Edges'
+                        : 'Projected Rect'
+                  } on ${targetDesc} · ${rs.width.toFixed(0)}×${rs.depth.toFixed(0)} mm${
                     snapCandidate ? ` · Snap: ${snapCandidate.label}` : ''
                   }`
             );
@@ -2674,8 +2900,16 @@ export function CompartmentDesignView({
           }
           renderer.domElement.style.cursor = 'pointer';
           if (e) {
+            const edgeTypeLabel =
+              e.faceIds.length <= 1
+                ? 'Boundary CUT'
+                : e.isCut
+                  ? 'CUT HERE'
+                  : isEdgeCoplanar(paperMeshRef.current, e)
+                    ? 'Coplanar Join (No Cut/Crease)'
+                    : 'FOLD CREASE';
             setHoverInfoSafe(
-              `Edge ${eid} (${e.faceIds.length <= 1 ? 'Boundary CUT' : e.isCut ? 'CUT HERE' : 'FOLD CREASE'})${
+              `Edge ${eid} (${edgeTypeLabel})${
                 multiSelectModeRef.current ? ' · Multi-Select ON' : ''
               }`
             );
@@ -2940,10 +3174,65 @@ export function CompartmentDesignView({
         return;
       }
 
+      if (curTool === 'corner-relief') {
+        const hit = findNearestVertexHit(paperMeshRef.current);
+        if (hit) {
+          const next = addCornerRelief(
+            paperMeshRef.current,
+            hit.vertexId,
+            cornerReliefRadiusRef.current
+          );
+          commitPaperMeshRef.current(next);
+          setHoverInfoSafe(
+            `Added corner relief R${cornerReliefRadiusRef.current.toFixed(1)} mm at ${hit.vertexId}`
+          );
+        }
+        return;
+      }
+
       if (curTool === 'rect-cut') {
         const target = computeProjectedCutTargetFromRay();
         if (target) {
           const rs = rectCutSizeRef.current;
+          if (
+            rectCutEditableRef.current &&
+            rs.cornerRadius <= 0.15 &&
+            !target.isFoldEdge &&
+            target.faceId
+          ) {
+            const res = imprintEditableRectHole(
+              paperMeshRef.current,
+              target.faceId,
+              {
+                x: target.frame.center[0],
+                y: target.frame.center[1],
+                z: target.frame.center[2],
+              },
+              {
+                x: target.frame.uAxis[0],
+                y: target.frame.uAxis[1],
+                z: target.frame.uAxis[2],
+              },
+              {
+                x: target.frame.vAxis[0],
+                y: target.frame.vAxis[1],
+                z: target.frame.vAxis[2],
+              },
+              rs.width,
+              rs.depth
+            );
+            if (res.ok) {
+              commitPaperMeshRef.current(res.state);
+              setSelection({ kind: 'edge', ids: res.holeEdgeIds });
+              setHoverInfoSafe(
+                `Imprinted editable rectangular hole (${res.holeEdgeIds.length} edges selected — extrude, move, or scale)`
+              );
+              return;
+            }
+            setHoverInfoSafe(
+              `${res.reason ?? 'Rect overlaps face edge'} — placed as boolean cutout instead.`
+            );
+          }
           const next = addPaperRectCutout(
             paperMeshRef.current,
             target.frame.center[0],
@@ -3104,6 +3393,63 @@ export function CompartmentDesignView({
     setAaInfo(refs.aaPipeline.setMode(aaMode));
     refs.requestRender();
   }, [aaMode]);
+
+  // Live sync of shared Studio Scene & Lighting settings into the Insert Studio viewport
+  useEffect(() => {
+    const refs = sceneRefs.current;
+    if (!refs) return;
+    const { scene, renderer, hemi, ambient, keyLight, fillLight, rimLight, isSoftwareGl } = refs;
+
+    scene.background = new THREE.Color(studio.bgColor);
+    scene.fog = studio.fogEnabled ? new THREE.Fog(studio.bgColor, 620, 1450) : null;
+    renderer.toneMappingExposure = studio.exposure;
+    scene.environmentIntensity = studio.envIntensity;
+
+    hemi.intensity = studio.ambientIntensity * 0.85;
+    ambient.intensity = studio.ambientIntensity * 0.45;
+
+    const keyAz = (studio.keyAzimuthDeg * Math.PI) / 180;
+    const keyEl = (studio.keyElevationDeg * Math.PI) / 180;
+    const keyDist = 340;
+    keyLight.color.set(studio.keyColor);
+    keyLight.intensity = studio.keyIntensity;
+    keyLight.position.set(
+      Math.cos(keyEl) * Math.sin(keyAz) * keyDist,
+      Math.sin(keyEl) * keyDist,
+      Math.cos(keyEl) * Math.cos(keyAz) * keyDist
+    );
+    if (!isSoftwareGl) {
+      keyLight.shadow.radius = studio.shadowRadius;
+    }
+
+    fillLight.intensity = studio.fillIntensity;
+    rimLight.intensity = studio.rimIntensity;
+
+    const lightBg = isLightHexColor(studio.bgColor);
+    const oldGrid = refs.grid;
+    const prevLight = Boolean(oldGrid.userData.isLightBg);
+    if (prevLight !== lightBg) {
+      scene.remove(oldGrid);
+      oldGrid.geometry.dispose();
+      const mats = Array.isArray(oldGrid.material) ? oldGrid.material : [oldGrid.material];
+      mats.forEach((m) => m.dispose());
+      const nextGrid = new THREE.GridHelper(
+        600,
+        30,
+        lightBg ? 0x6b7c6d : 0x565e59,
+        lightBg ? 0xc2d0c3 : 0x383e3b
+      );
+      nextGrid.position.y = -0.25;
+      nextGrid.userData.isLightBg = lightBg;
+      nextGrid.visible = studio.showGrid;
+      scene.add(nextGrid);
+      refs.grid = nextGrid;
+    } else {
+      oldGrid.visible = studio.showGrid;
+    }
+
+    refs.invalidateShadows();
+  }, [studio]);
 
   /* ======================================================================== */
   /* Sync Persistent Imported Reference Meshes Into Scene (Survives BenchNav) */
@@ -3354,11 +3700,15 @@ export function CompartmentDesignView({
         const cornerLift = paperT >= 0.35 ? halfT / minDot + 0.16 : 0.18;
 
         const isUncutLoop = uncutSet.has(edge.id);
+        const isCoplanarJoin =
+          !edge.isCut && edge.faceIds.length === 2 && isEdgeCoplanar(paperMesh, edge);
         const lineMat = isUncutLoop
           ? refs.paperMaterials.edgeUncutLoop
           : edge.isCut
             ? refs.paperMaterials.edgeCut
-            : refs.paperMaterials.edgeCrease;
+            : isCoplanarJoin
+              ? refs.paperMaterials.edgeCoplanar
+              : refs.paperMaterials.edgeCrease;
 
         for (const sign of edgeLiftSigns) {
           const l = sign * cornerLift;
@@ -3374,6 +3724,7 @@ export function CompartmentDesignView({
             kind: 'edge',
             id: edge.id,
             isCut: edge.isCut,
+            isCoplanarJoin,
             isUncutLoop,
             sharedMat: true,
           };
@@ -3469,6 +3820,9 @@ export function CompartmentDesignView({
       const halfOtherT = otherT >= 0.35 ? otherT * 0.5 : 0;
       const otherLiftSigns = otherT >= 0.35 ? [1, -1] : [1];
       for (const edge of Object.values(otherBody.mesh.edges)) {
+        if (!edge.isCut && edge.faceIds.length === 2 && isEdgeCoplanar(otherBody.mesh, edge)) {
+          continue;
+        }
         const va = otherBody.mesh.vertices[edge.v0];
         const vb = otherBody.mesh.vertices[edge.v1];
         if (!va || !vb) continue;
@@ -3550,7 +3904,9 @@ export function CompartmentDesignView({
         } else {
           (child as THREE.Line).material = child.userData.isCut
             ? refs.paperMaterials.edgeCut
-            : refs.paperMaterials.edgeCrease;
+            : child.userData.isCoplanarJoin
+              ? refs.paperMaterials.edgeCoplanar
+              : refs.paperMaterials.edgeCrease;
         }
       } else if (kind === 'circle-cutout') {
         (child as THREE.Mesh).material =
@@ -5392,6 +5748,20 @@ export function CompartmentDesignView({
             </div>
           </PinnableDropdown>
 
+          <button
+            type="button"
+            onClick={() => updateStudio({ showGrid: !studio.showGrid })}
+            title={studio.showGrid ? 'Hide floor grid' : 'Show floor grid'}
+            className={`inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-lg border cursor-pointer transition-colors ${
+              studio.showGrid
+                ? 'bg-[#2b614e] border-[#2d4a32]/55 text-white'
+                : 'bg-[#ecf4e7]/90 border-[#478433]/42 text-[#243d28] hover:bg-[#c9dfc0]'
+            }`}
+          >
+            <Grid3X3 className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">Grid</span>
+          </button>
+
           <input
             ref={fileInputRef}
             type="file"
@@ -5508,6 +5878,7 @@ export function CompartmentDesignView({
                       {t.id === 'cut-edge' && <Scissors className={`w-3.5 h-3.5 shrink-0 ${active ? 'text-white' : 'text-red-600'}`} />}
                       {t.id === 'circle-cut' && <Circle className="w-3.5 h-3.5 shrink-0" />}
                       {t.id === 'rect-cut' && <Square className="w-3.5 h-3.5 shrink-0" />}
+                      {t.id === 'corner-relief' && <CircleDot className={`w-3.5 h-3.5 shrink-0 ${active ? 'text-white' : 'text-amber-600'}`} />}
                       {t.id === 'symmetrize' && <FlipHorizontal2 className={`w-3.5 h-3.5 shrink-0 ${active ? 'text-white' : 'text-[#235443]'}`} />}
                       <span>{t.label}</span>
                     </button>
@@ -6034,6 +6405,24 @@ export function CompartmentDesignView({
         {/* Right Column: Inspector + Live Real-Time Unfolded Dieline */}
         <aside className="w-full lg:w-[388px] pdf-panel border border-[#478433] rounded-[6px] flex flex-col min-h-0 shrink-0 overflow-hidden">
           <div className="overflow-y-auto max-h-[52vh] divide-y divide-[#478433]/24">
+            {/* Shared Scene & Lighting Controls (Synced with Assembly 3D) */}
+            <CollapsiblePanel
+              panelId="compartment.sceneLighting"
+              title="Scene & Lighting"
+              priority="low"
+              summary={
+                studio.presetId === 'custom'
+                  ? 'Custom'
+                  : STUDIO_PRESETS[studio.presetId].label
+              }
+            >
+              <StudioSceneControls
+                studio={studio}
+                onUpdateStudio={updateStudio}
+                onApplyPreset={applyStudioPreset}
+              />
+            </CollapsiblePanel>
+
             {mode === 'paper' ? (
               <>
                 {/* Multibody Compartment Manager */}
@@ -6981,23 +7370,27 @@ export function CompartmentDesignView({
                           className={`font-mono text-[10px] px-1.5 py-0.5 rounded font-semibold ${
                             selectedEdges.every((e) => e.isCut)
                               ? 'bg-[#452828] text-[#9b2c2c]'
-                              : selectedEdges.every((e) => !e.isCut)
-                                ? 'bg-[#263647] text-[#1e4e79]'
-                                : 'bg-[#f2e5bf] text-[#6c4f13]'
+                              : selectedEdges.every((e) => !e.isCut && isEdgeCoplanar(paperMesh, e))
+                                ? 'bg-[#dde6db] text-[#3f5943]'
+                                : selectedEdges.every((e) => !e.isCut)
+                                  ? 'bg-[#263647] text-[#1e4e79]'
+                                  : 'bg-[#f2e5bf] text-[#6c4f13]'
                           }`}
                         >
                           {selectedEdges.every((e) => e.faceIds.length <= 1)
                             ? 'OUTER CUT'
                             : selectedEdges.every((e) => e.isCut)
                               ? 'CUT HERE'
-                              : selectedEdges.every((e) => !e.isCut)
-                                ? 'FOLD CREASE'
-                                : 'MIXED'}
+                              : selectedEdges.every((e) => !e.isCut && isEdgeCoplanar(paperMesh, e))
+                                ? 'COPLANAR JOIN'
+                                : selectedEdges.every((e) => !e.isCut)
+                                  ? 'FOLD CREASE'
+                                  : 'MIXED'}
                         </span>
                       </div>
                     </div>
 
-                    {selectedEdges.some((e) => e.faceIds.length > 1) && (
+                    {selectedEdges.some((e) => e.faceIds.length > 1) ? (
                       <div className="grid grid-cols-2 gap-1.5">
                         <button
                           type="button"
@@ -7030,6 +7423,10 @@ export function CompartmentDesignView({
                           Fold Crease
                         </button>
                       </div>
+                    ) : (
+                      <p className="text-[10px] leading-snug text-[#48664d] bg-[#e6f0e1]/80 border border-[#478433]/30 rounded px-2 py-1">
+                        Cut boundary edge — extrudable, movable &amp; scalable (not cuttable). Extrude to form a folded tab/slit.
+                      </p>
                     )}
 
                     <div className="pt-1 border-t border-emerald-200/70 space-y-1.5">
@@ -7322,8 +7719,14 @@ export function CompartmentDesignView({
                   panelId="compartment.paperCutouts"
                   title="Projected Cutouts"
                   priority="low"
-                  autoReveal={tool === 'circle-cut' || tool === 'rect-cut' || selection?.kind === 'circle' || selection?.kind === 'rect'}
-                  summary={`${paperMesh.cutouts.length}c · ${(paperMesh.rectCutouts ?? []).length}r`}
+                  autoReveal={
+                    tool === 'circle-cut' ||
+                    tool === 'rect-cut' ||
+                    tool === 'corner-relief' ||
+                    selection?.kind === 'circle' ||
+                    selection?.kind === 'rect'
+                  }
+                  summary={`${paperMesh.cutouts.length}c · ${(paperMesh.rectCutouts ?? []).length}r · ${(paperMesh.cornerReliefs ?? []).length}cr`}
                 >
                 <div className="space-y-3">
                 {/* Projected Cutout Ray Mode (Shared across Perpendicular / Folded Faces) */}
@@ -7702,6 +8105,22 @@ export function CompartmentDesignView({
                     </label>
                   </div>
 
+                  <label className="flex items-center justify-between gap-2 text-[11px] text-[#e6f0e1] bg-[#1b2721]/80 border border-[#478433]/40 rounded px-2 py-1 cursor-pointer">
+                    <span className="flex items-center gap-1.5">
+                      <input
+                        type="checkbox"
+                        disabled={isConfirmed || rectCutSize.cornerRadius > 0.15}
+                        checked={rectCutEditable && rectCutSize.cornerRadius <= 0.15}
+                        onChange={(e) => setRectCutEditable(e.target.checked)}
+                        className="accent-[#478433]"
+                      />
+                      <span>Editable Hole Edges (Extrudable)</span>
+                    </span>
+                    {rectCutSize.cornerRadius > 0.15 && (
+                      <span className="text-[9px] text-amber-300">Set Fillet R = 0</span>
+                    )}
+                  </label>
+
                   {(paperMesh.rectCutouts ?? []).map((rc) => {
                     const active = selectedPaperRect?.id === rc.id;
                     const arr = rc.arrayRepeat;
@@ -7758,6 +8177,30 @@ export function CompartmentDesignView({
                               />
                               <span>Thru</span>
                             </label>
+                            {rc.cornerRadius <= 0.15 && !isConfirmed && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  const res = convertRectCutoutToEditableHole(paperMesh, rc.id);
+                                  if (res.ok) {
+                                    commitPaperMesh(res.state);
+                                    setSelection({ kind: 'edge', ids: res.holeEdgeIds });
+                                    setHoverInfoSafe(
+                                      `Converted ${rc.label || rc.id} to ${res.holeEdgeIds.length} editable hole edges`
+                                    );
+                                  } else {
+                                    setHoverInfoSafe(
+                                      res.reason ?? 'Could not convert rectangle cutout to editable edges.'
+                                    );
+                                  }
+                                }}
+                                title="Convert sharp rectangle cutout into real editable boundary edges (extrudable, movable, scalable)"
+                                className="px-1 py-0.5 rounded border border-emerald-500/60 bg-emerald-50 text-emerald-800 hover:bg-emerald-100 text-[9px] font-semibold cursor-pointer"
+                              >
+                                To Editable Edges
+                              </button>
+                            )}
                             <button
                               type="button"
                               onClick={(e) => {
@@ -7957,6 +8400,98 @@ export function CompartmentDesignView({
                       </div>
                     );
                   })}
+                </div>
+
+                {/* Corner Relief Cuts (Vertex-Centered Circular Reliefs for Clean Folding) */}
+                <div className="p-2.5 rounded-lg border border-[#478433]/38 bg-[#ecf4e7]/88 space-y-2 text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold text-[#1e3521] flex items-center gap-1.5">
+                      <CircleDot className="w-3.5 h-3.5 text-amber-600" />
+                      <span>Corner Relief Cuts ({(paperMesh.cornerReliefs ?? []).length})</span>
+                    </span>
+                    <button
+                      type="button"
+                      disabled={isConfirmed}
+                      onClick={() => setTool('corner-relief')}
+                      className={`px-2 py-0.5 rounded border text-[10px] font-semibold cursor-pointer disabled:opacity-40 ${
+                        tool === 'corner-relief'
+                          ? 'bg-amber-600 border-amber-700 text-white'
+                          : 'bg-[#e6f0e1] border-[#478433]/40 text-[#2d4a32] hover:bg-[#c9dfc0]'
+                      }`}
+                    >
+                      {tool === 'corner-relief' ? 'Tool Active' : 'Pick Corner'}
+                    </button>
+                  </div>
+                  <div className="flex items-center justify-between gap-2 text-[11px]">
+                    <span className="text-[#48664d]">
+                      Click any corner vertex to punch a circular relief
+                    </span>
+                    <label className="inline-flex items-center gap-1 shrink-0">
+                      <span className="text-[10px] text-[#39573f]">R mm</span>
+                      <input
+                        type="number"
+                        min={0.5}
+                        max={20}
+                        step={0.5}
+                        disabled={isConfirmed}
+                        value={cornerReliefRadiusMm}
+                        onChange={(e) =>
+                          setCornerReliefRadiusMm(
+                            Math.max(0.5, Math.min(20, parseFloat(e.target.value) || 2))
+                          )
+                        }
+                        className="w-14 px-1.5 py-0.5 border border-[#478433]/40 rounded font-mono text-xs bg-[#e6f0e1]"
+                      />
+                    </label>
+                  </div>
+                  {(paperMesh.cornerReliefs ?? []).map((cr) => (
+                    <div
+                      key={cr.id}
+                      className="flex items-center justify-between gap-2 bg-[#e6f0e1] border border-[#478433]/38 rounded px-2 py-1 text-[11px]"
+                    >
+                      <span className="truncate font-medium text-[#1e3521]">
+                        {cr.label || `Relief R${cr.radius.toFixed(1)}`}{' '}
+                        <span className="font-mono text-[9px] text-[#48664d]">
+                          ({cr.vertexId})
+                        </span>
+                      </span>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <label className="inline-flex items-center gap-1 text-[10px] text-[#39573f]">
+                          <span>R</span>
+                          <input
+                            type="number"
+                            min={0.5}
+                            max={20}
+                            step={0.5}
+                            disabled={isConfirmed}
+                            value={cr.radius}
+                            onFocus={armContinuousHistory}
+                            onBlur={disarmContinuousHistory}
+                            onChange={(e) => {
+                              armContinuousHistory();
+                              onChangePaperMesh(
+                                updateCornerRelief(paperMesh, cr.id, {
+                                  radius: Math.max(0.5, Math.min(20, parseFloat(e.target.value) || 1)),
+                                })
+                              );
+                            }}
+                            className="w-12 px-1 py-0.5 border border-[#478433]/38 rounded font-mono bg-white/80"
+                          />
+                        </label>
+                        <button
+                          type="button"
+                          disabled={isConfirmed}
+                          onClick={() =>
+                            commitPaperMesh(removeCornerRelief(paperMesh, cr.id))
+                          }
+                          className="p-0.5 text-red-600 hover:bg-[#f6dfdf] disabled:opacity-40 rounded cursor-pointer"
+                          aria-label="Remove corner relief cut"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
                 </div>
 
                 {/* Active Mesh Polygon Boolean Cutouts (Non-destructive until confirmed) */}

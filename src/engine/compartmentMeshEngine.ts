@@ -1,3 +1,4 @@
+import polygonClipping, { MultiPolygon, Polygon, Ring } from 'polygon-clipping';
 import {
   BoxParams,
   CadEntity,
@@ -7,6 +8,7 @@ import {
   CompartmentMeshState,
   CompartmentUnfoldResult,
   CompartmentVertex,
+  CornerReliefCut,
   CreaseMethod,
   FoamArrayModifier,
   GeneratedDieline,
@@ -154,6 +156,7 @@ export function createInitialCompartmentMesh(
     faces,
     cutouts: [],
     rectCutouts: [],
+    cornerReliefs: [],
     meshCutouts: [],
     deckHeight,
     clearance,
@@ -241,6 +244,7 @@ export function cloneCompartmentState(state: CompartmentMeshState): CompartmentM
     ),
     cutouts: state.cutouts.map((c) => clonePaperCutoutProjection(c)),
     rectCutouts: (state.rectCutouts ?? []).map((r) => clonePaperCutoutProjection(r)),
+    cornerReliefs: (state.cornerReliefs ?? []).map((cr) => ({ ...cr })),
     meshCutouts: (state.meshCutouts ?? []).map((mc) => ({
       ...mc,
       contours: mc.contours.map((loop) => loop.map(([x, z]) => [x, z] as [number, number])),
@@ -1748,6 +1752,371 @@ export function removePaperRectCutout(
   return state;
 }
 
+export function addCornerRelief(
+  prev: CompartmentMeshState,
+  vertexId: string,
+  radiusMm = 2.0,
+  label?: string
+): CompartmentMeshState {
+  if (!prev.vertices[vertexId]) return prev;
+  const cleanRadius = Math.max(0.5, Math.min(20, Number(radiusMm.toFixed(2))));
+  const state = cloneCompartmentState(prev);
+  const existing = state.cornerReliefs ?? [];
+  const dup = existing.find((cr) => cr.vertexId === vertexId);
+  if (dup) {
+    state.cornerReliefs = existing.map((cr) =>
+      cr.id === dup.id ? { ...cr, radius: cleanRadius } : cr
+    );
+    return state;
+  }
+  const id = allocId(state, 'cr');
+  state.cornerReliefs = [
+    ...existing,
+    {
+      id,
+      vertexId,
+      radius: cleanRadius,
+      label: label ?? `Relief R${cleanRadius.toFixed(1)}`,
+    },
+  ];
+  return state;
+}
+
+export function updateCornerRelief(
+  prev: CompartmentMeshState,
+  reliefId: string,
+  patch: Partial<CornerReliefCut>
+): CompartmentMeshState {
+  const state = cloneCompartmentState(prev);
+  state.cornerReliefs = (state.cornerReliefs ?? []).map((cr) => {
+    if (cr.id !== reliefId) return cr;
+    const radius =
+      patch.radius !== undefined
+        ? Math.max(0.5, Math.min(20, Number(patch.radius.toFixed(2))))
+        : cr.radius;
+    return {
+      ...cr,
+      ...patch,
+      radius,
+      label: patch.label ?? `Relief R${radius.toFixed(1)}`,
+    };
+  });
+  return state;
+}
+
+export function removeCornerRelief(
+  prev: CompartmentMeshState,
+  reliefId: string
+): CompartmentMeshState {
+  const state = cloneCompartmentState(prev);
+  state.cornerReliefs = (state.cornerReliefs ?? []).filter((cr) => cr.id !== reliefId);
+  return state;
+}
+
+/**
+ * Checks whether an edge is an interior hole cutout boundary (a boundary edge whose vertices are
+ * not strictly on the outer sheet silhouette — or any 1-face edge). All 1-face boundary edges are
+ * locked as CUT (non-toggleable with Cut Here) while remaining extrudable, movable, and scalable.
+ */
+export function isBoundaryCutEdgeLocked(edge: CompartmentEdge): boolean {
+  return edge.faceIds.length <= 1;
+}
+
+export const COPLANAR_ANGLE_RAD = 0.05; // ~2.86° threshold: coplanar joins never emit cut or crease lines
+
+export function getEdgeDihedralRad(
+  state: CompartmentMeshState,
+  edge: CompartmentEdge
+): number | null {
+  if (edge.faceIds.length !== 2) return null;
+  const fA = state.faces[edge.faceIds[0]];
+  const fB = state.faces[edge.faceIds[1]];
+  if (!fA || !fB) return null;
+  const bA = computeFaceBasis3D(state, fA);
+  const bB = computeFaceBasis3D(state, fB);
+  const dot = Math.max(-1, Math.min(1, dotVec3(bA.normal, bB.normal)));
+  return Math.acos(dot);
+}
+
+export function isEdgeCoplanar(
+  state: CompartmentMeshState,
+  edge: CompartmentEdge
+): boolean {
+  const rad = getEdgeDihedralRad(state, edge);
+  return rad !== null && rad <= COPLANAR_ANGLE_RAD;
+}
+
+/**
+ * Imprints a sharp rectangular opening directly into a planar face's real mesh topology:
+ * - Zero T-junctions on neighboring faces (mitered surrounding quads share original outer vertices).
+ * - Creates 4 real editable internal hole edges (`faceIds.length === 1`, `isCut: true` locked).
+ *   Those edges can be selected, moved, scaled, or extruded into vertical walls/flaps/tabs.
+ * - Corner-to-corner bridge seams remain coplanar topology joins (`isCut: false`) with zero cut or
+ *   crease lines in the unfolded dieline until actually bent beyond the coplanar angle threshold.
+ */
+export function imprintEditableRectHole(
+  prev: CompartmentMeshState,
+  faceId: string,
+  centerWorld: Vec3,
+  uAxisWorld: Vec3,
+  vAxisWorld: Vec3,
+  widthMm: number,
+  depthMm: number
+): { state: CompartmentMeshState; holeEdgeIds: string[]; ok: boolean; reason?: string } {
+  const face = prev.faces[faceId];
+  if (!face || face.vertexIds.length < 3) {
+    return { state: prev, holeEdgeIds: [], ok: false, reason: 'Target face not found.' };
+  }
+  const basis = computeFaceBasis3D(prev, face);
+  const outer2D = ensureCCW(basis.verts2D);
+  if (outer2D.length < 3) {
+    return { state: prev, holeEdgeIds: [], ok: false, reason: 'Degenerate face geometry.' };
+  }
+
+  // Project cutout rectangle center and axes into face's local 2D plane
+  const toLocal = (w: Vec3): Vec2 => {
+    const d = {
+      x: w.x - basis.origin.x,
+      y: w.y - basis.origin.y,
+      z: w.z - basis.origin.z,
+    };
+    return { x: dotVec3(d, basis.uAxis), y: dotVec3(d, basis.vAxis) };
+  };
+
+  const cLocal = toLocal(centerWorld);
+  const rawU = {
+    x: dotVec3(uAxisWorld, basis.uAxis),
+    y: dotVec3(uAxisWorld, basis.vAxis),
+  };
+  const uLen = Math.hypot(rawU.x, rawU.y);
+  const dirU = uLen > 1e-4 ? { x: rawU.x / uLen, y: rawU.y / uLen } : { x: 1, y: 0 };
+  const dirV = { x: -dirU.y, y: dirU.x };
+  // Preserve right-handed orientation relative to vAxisWorld
+  const rawV = {
+    x: dotVec3(vAxisWorld, basis.uAxis),
+    y: dotVec3(vAxisWorld, basis.vAxis),
+  };
+  if (dirV.x * rawV.x + dirV.y * rawV.y < 0) {
+    dirV.x = -dirV.x;
+    dirV.y = -dirV.y;
+  }
+
+  const hw = Math.max(2, widthMm * 0.5);
+  const hd = Math.max(2, depthMm * 0.5);
+
+  const holeLocalCorners: Vec2[] = [
+    { x: cLocal.x - dirU.x * hw - dirV.x * hd, y: cLocal.y - dirU.y * hw - dirV.y * hd },
+    { x: cLocal.x + dirU.x * hw - dirV.x * hd, y: cLocal.y + dirU.y * hw - dirV.y * hd },
+    { x: cLocal.x + dirU.x * hw + dirV.x * hd, y: cLocal.y + dirU.y * hw + dirV.y * hd },
+    { x: cLocal.x - dirU.x * hw + dirV.x * hd, y: cLocal.y - dirU.y * hw + dirV.y * hd },
+  ];
+
+  // Validate all 4 corners lie strictly inside the target face with safe margin
+  const margin = 0.75;
+  for (const hc of holeLocalCorners) {
+    if (!pointInPolygon2D(hc, basis.verts2D) || minDistanceToPolygonBoundary(hc, basis.verts2D) < margin) {
+      return {
+        state: prev,
+        holeEdgeIds: [],
+        ok: false,
+        reason: 'Editable rectangle hole must fit inside the target face with >= 0.75 mm margin.',
+      };
+    }
+  }
+
+  // Ensure holeCorners share the exact same winding (CCW/CW) as face.vertexIds so no bridge quad twists
+  const faceSignedArea = signedArea2D(basis.verts2D);
+  const holeSignedArea = signedArea2D(holeLocalCorners);
+  let orderedHole2D = [...holeLocalCorners];
+  if ((faceSignedArea >= 0 && holeSignedArea < 0) || (faceSignedArea < 0 && holeSignedArea >= 0)) {
+    orderedHole2D.reverse();
+  }
+
+  // Rotate hole corners to minimize total bridge distance to face's original vertices (cleanest non-crossing miter)
+  const vids = face.vertexIds;
+  const n = vids.length;
+  const bestHole = orderedHole2D;
+
+  const state = cloneCompartmentState(prev);
+  const overrideCutMap = new Map<string, boolean>();
+  for (const e of Object.values(state.edges)) {
+    overrideCutMap.set(edgeVertexKey(e.v0, e.v1), e.isCut);
+  }
+
+  const localToWorld = (p: Vec2): Vec3 => ({
+    x: Number((basis.origin.x + basis.uAxis.x * p.x + basis.vAxis.x * p.y).toFixed(3)),
+    y: Number((basis.origin.y + basis.uAxis.y * p.x + basis.vAxis.y * p.y).toFixed(3)),
+    z: Number((basis.origin.z + basis.uAxis.z * p.x + basis.vAxis.z * p.y).toFixed(3)),
+  });
+
+  // Allocate the 4 real internal hole vertices
+  const holeVids: string[] = [];
+  for (let i = 0; i < 4; i++) {
+    const wp = localToWorld(bestHole[i]);
+    const hid = allocId(state, 'v');
+    state.vertices[hid] = { id: hid, x: wp.x, y: wp.y, z: wp.z };
+    holeVids.push(hid);
+  }
+
+  // Replace parent face with clean manifold surrounding strips (zero T-junctions on outer edges!)
+  delete state.faces[faceId];
+
+  if (n === 4) {
+    // Pick cyclic shift of holeVids minimizing sum of squared diagonal lengths to vids[0..3]
+    let bestShift = 0;
+    let bestScore = Infinity;
+    for (let s = 0; s < 4; s++) {
+      let score = 0;
+      for (let i = 0; i < 4; i++) {
+        const op = basis.verts2D[i];
+        const hp = bestHole[(i + s) % 4];
+        score += (op.x - hp.x) ** 2 + (op.y - hp.y) ** 2;
+      }
+      if (score < bestScore) {
+        bestScore = score;
+        bestShift = s;
+      }
+    }
+    const matchedH = [0, 1, 2, 3].map((i) => holeVids[(i + bestShift) % 4]);
+
+    for (let i = 0; i < 4; i++) {
+      const next = (i + 1) % 4;
+      const stripId = allocId(state, 'f');
+      state.faces[stripId] = {
+        id: stripId,
+        vertexIds: [vids[i], vids[next], matchedH[next], matchedH[i]],
+        isRootDeck: Boolean(face.isRootDeck),
+        label: face.label ? `${face.label} Frame` : 'Cut Frame',
+      };
+      // All 4 coplanar corner-to-corner bridge seams stay non-cut, non-crease topology joins
+      // so the flat laser-cut rectangle hole has zero extraneous cut or crease lines.
+      overrideCutMap.set(edgeVertexKey(vids[i], matchedH[i]), false);
+      // Hole edges stay CUT boundary edges (faceIds.length === 1, non-toggleable with Cut Here)
+      overrideCutMap.set(edgeVertexKey(matchedH[i], matchedH[next]), true);
+    }
+
+    const rebuilt = rebuildCompartmentEdges(state, overrideCutMap);
+    const holeEdgeIds = [0, 1, 2, 3].map((i) => {
+      const key = edgeVertexKey(matchedH[i], matchedH[(i + 1) % 4]);
+      return `e_${key.replace('|', '_')}`;
+    });
+    return { state: rebuilt, holeEdgeIds, ok: true };
+  }
+
+  // General convex N-gon (n > 4 or n === 3): bridge outer edge i to closest hole corner in monotonic cyclic order
+  const outerToHoleIdx: number[] = [];
+  for (let i = 0; i < n; i++) {
+    const op = basis.verts2D[i];
+    let bestJ = 0;
+    let bestD = Infinity;
+    for (let j = 0; j < 4; j++) {
+      const hp = bestHole[j];
+      const d = (op.x - hp.x) ** 2 + (op.y - hp.y) ** 2;
+      if (d < bestD) {
+        bestD = d;
+        bestJ = j;
+      }
+    }
+    outerToHoleIdx.push(bestJ);
+  }
+
+  let cutSlitPlaced = false;
+  for (let i = 0; i < n; i++) {
+    const next = (i + 1) % n;
+    const hA = outerToHoleIdx[i];
+    const hB = outerToHoleIdx[next];
+    const steps: number[] = [hA];
+    let cursor = hA;
+    for (let g = 0; g < 4 && cursor !== hB; g++) {
+      cursor = (cursor + 1) % 4;
+      steps.push(cursor);
+    }
+    if (steps.length === 1) {
+      const triId = allocId(state, 'f');
+      state.faces[triId] = {
+        id: triId,
+        vertexIds: [vids[i], vids[next], holeVids[hA]],
+        isRootDeck: Boolean(face.isRootDeck),
+        label: face.label ? `${face.label} Frame` : 'Cut Frame',
+      };
+      overrideCutMap.set(edgeVertexKey(vids[i], holeVids[hA]), false);
+    } else {
+      for (let s = 0; s < steps.length - 1; s++) {
+        const fid = allocId(state, 'f');
+        if (s === 0) {
+          state.faces[fid] = {
+            id: fid,
+            vertexIds: [vids[i], vids[next], holeVids[steps[s + 1]], holeVids[steps[s]]],
+            isRootDeck: Boolean(face.isRootDeck),
+            label: face.label ? `${face.label} Frame` : 'Cut Frame',
+          };
+          overrideCutMap.set(edgeVertexKey(vids[i], holeVids[steps[s]]), false);
+        } else {
+          state.faces[fid] = {
+            id: fid,
+            vertexIds: [vids[next], holeVids[steps[s + 1]], holeVids[steps[s]]],
+            isRootDeck: Boolean(face.isRootDeck),
+            label: face.label ? `${face.label} Frame` : 'Cut Frame',
+          };
+        }
+        overrideCutMap.set(edgeVertexKey(holeVids[steps[s]], holeVids[steps[s + 1]]), true);
+      }
+    }
+  }
+
+  const rebuilt = rebuildCompartmentEdges(state, overrideCutMap);
+  const holeEdgeIds = [0, 1, 2, 3].map((i) => {
+    const key = edgeVertexKey(holeVids[i], holeVids[(i + 1) % 4]);
+    return `e_${key.replace('|', '_')}`;
+  });
+  return { state: rebuilt, holeEdgeIds, ok: true };
+}
+
+/**
+ * Converts a sharp existing PaperRectCutout overlay into real editable mesh hole edges on its enclosing face.
+ */
+export function convertRectCutoutToEditableHole(
+  prev: CompartmentMeshState,
+  rectId: string
+): { state: CompartmentMeshState; holeEdgeIds: string[]; ok: boolean; reason?: string } {
+  const rc = (prev.rectCutouts ?? []).find((r) => r.id === rectId);
+  if (!rc) {
+    return { state: prev, holeEdgeIds: [], ok: false, reason: 'Rectangle cutout not found.' };
+  }
+  const frame = getPaperCutoutProjectionFrame(prev, rc);
+  for (const face of Object.values(prev.faces)) {
+    const basis = computeFaceBasis3D(prev, face);
+    const denom = dotVec3(frame.normal, basis.normal);
+    if (Math.abs(denom) < 0.85) continue;
+    const d = {
+      x: frame.center.x - basis.origin.x,
+      y: frame.center.y - basis.origin.y,
+      z: frame.center.z - basis.origin.z,
+    };
+    const planeDist = Math.abs(dotVec3(d, basis.normal));
+    if (planeDist > 2.5) continue;
+    const res = imprintEditableRectHole(
+      prev,
+      face.id,
+      frame.center,
+      frame.uAxis,
+      frame.vAxis,
+      rc.width,
+      rc.depth
+    );
+    if (res.ok) {
+      res.state.rectCutouts = (res.state.rectCutouts ?? []).filter((r) => r.id !== rectId);
+      return res;
+    }
+  }
+  return {
+    state: prev,
+    holeEdgeIds: [],
+    ok: false,
+    reason: 'Rectangle must sit inside a single planar face with >= 0.75 mm margin to convert to editable edges.',
+  };
+}
+
 export function setPaperThicknessSettings(
   prev: CompartmentMeshState,
   patch: {
@@ -2616,7 +2985,7 @@ export function computePaperSeamSpec(
   const kFactor = Math.max(0.2, Math.min(0.65, state.kFactor ?? params.kFactor ?? 0.42));
 
   const theta = Math.max(0, Math.min(Math.PI, dihedralRad));
-  const isFlatCoplanar = theta <= 0.08; // < ~4.6 deg -> coplanar split, no kerf gap
+  const isFlatCoplanar = theta <= COPLANAR_ANGLE_RAD; // < ~2.86 deg -> coplanar split, no kerf gap
   const thetaRatio = Math.max(0.15, Math.min(2.0, theta / (Math.PI * 0.5)));
 
   if (method === 'v-groove') {
@@ -2661,9 +3030,100 @@ export function computePaperSeamSpec(
   };
 }
 
+function sanitizeRing2D(pts: Vec2[], minDist = 0.02): Vec2[] {
+  const out: Vec2[] = [];
+  for (const p of pts) {
+    if (!Number.isFinite(p.x) || !Number.isFinite(p.y)) continue;
+    if (out.length === 0) {
+      out.push({ x: p.x, y: p.y });
+    } else {
+      const prev = out[out.length - 1];
+      if (Math.hypot(p.x - prev.x, p.y - prev.y) >= minDist) {
+        out.push({ x: p.x, y: p.y });
+      }
+    }
+  }
+  if (out.length >= 2) {
+    const first = out[0];
+    const last = out[out.length - 1];
+    if (Math.hypot(first.x - last.x, first.y - last.y) < minDist) {
+      out.pop();
+    }
+  }
+  return out;
+}
+
+function ringToClippingPoly(loop: Vec2[]): Polygon | null {
+  const clean = sanitizeRing2D(loop, 0.015);
+  if (clean.length < 3 || Math.abs(signedArea2D(clean)) < 0.04) return null;
+  const ccw = ensureCCW(clean);
+  const ring: Ring = ccw.map((p) => [p.x, p.y]);
+  ring.push([ccw[0].x, ccw[0].y]);
+  return [ring];
+}
+
+function clippingRingToVec2(ring: Ring): Vec2[] {
+  const pts: Vec2[] = ring.map(([x, y]) => ({ x, y }));
+  if (pts.length >= 2) {
+    const a = pts[0];
+    const b = pts[pts.length - 1];
+    if (Math.hypot(a.x - b.x, a.y - b.y) < 1e-4) pts.pop();
+  }
+  return sanitizeRing2D(pts, 0.015);
+}
+
+function makeCircleRing2D(cx: number, cy: number, r: number, segs = 36): Vec2[] {
+  const ring: Vec2[] = [];
+  for (let i = 0; i < segs; i++) {
+    const ang = (i / segs) * Math.PI * 2;
+    ring.push({ x: cx + Math.cos(ang) * r, y: cy + Math.sin(ang) * r });
+  }
+  return ring;
+}
+
+function polygonBBox2D(pts: Vec2[]): { minX: number; maxX: number; minY: number; maxY: number } {
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  for (const p of pts) {
+    if (p.x < minX) minX = p.x;
+    if (p.x > maxX) maxX = p.x;
+    if (p.y < minY) minY = p.y;
+    if (p.y > maxY) maxY = p.y;
+  }
+  return { minX, maxX, minY, maxY };
+}
+
+function bboxOverlaps(
+  a: { minX: number; maxX: number; minY: number; maxY: number },
+  b: { minX: number; maxX: number; minY: number; maxY: number },
+  pad = 0.06
+): boolean {
+  return !(
+    a.maxX < b.minX - pad ||
+    a.minX > b.maxX + pad ||
+    a.maxY < b.minY - pad ||
+    a.minY > b.maxY + pad
+  );
+}
+
+function circleIntersectsPoly2D(
+  circle: { cx: number; cy: number; r: number },
+  poly: Vec2[]
+): boolean {
+  const center = { x: circle.cx, y: circle.cy };
+  if (pointInPolygon2D(center, poly)) return true;
+  if (minDistanceToPolygonBoundary(center, poly) <= circle.r + 0.08) return true;
+  if (poly.some((p) => Math.hypot(p.x - circle.cx, p.y - circle.cy) <= circle.r + 0.08)) return true;
+  return false;
+}
+
 /**
  * Projects CircleCutouts, PaperRectCutouts (with array repeat & arbitrary 3D projection rays
- * including fold-edge shared bisectors), and MeshPolygonCutouts onto a face's local 2D plane.
+ * including fold-edge shared bisectors), CornerReliefCuts, and MeshPolygonCutouts onto a face's local 2D plane.
+ * Uses exact polygon-clipping union/difference whenever any cutouts overlap each other or cross edges,
+ * guaranteeing zero overlapping holes, zero deformed triangles, and manifold geometry.
  */
 export function getFaceCutoutsInLocal2D(
   state: CompartmentMeshState,
@@ -2679,8 +3139,16 @@ export function getFaceCutoutsInLocal2D(
   const basis = computeFaceBasis3D(state, face);
   const meshCutouts = state.meshCutouts ?? [];
   const rectCutouts = state.rectCutouts ?? [];
+  const cornerReliefs = (state.cornerReliefs ?? []).filter((cr) =>
+    face.vertexIds.includes(cr.vertexId)
+  );
 
-  if (state.cutouts.length === 0 && rectCutouts.length === 0 && meshCutouts.length === 0) {
+  if (
+    state.cutouts.length === 0 &&
+    rectCutouts.length === 0 &&
+    meshCutouts.length === 0 &&
+    cornerReliefs.length === 0
+  ) {
     return {
       basis,
       clipped: {
@@ -2750,7 +3218,7 @@ export function getFaceCutoutsInLocal2D(
     return { accepts: true, denom };
   };
 
-  // 1. Circular Cutouts (straight-on exact analytic circles, developable fold-edge 2D circles, or oblique projected ellipses)
+  // 1. Circular Cutouts
   for (const c of state.cutouts) {
     const frame = getPaperCutoutProjectionFrame(state, c);
     const { accepts, denom } = checkFaceAcceptsProjection(frame, c.radius);
@@ -2763,7 +3231,6 @@ export function getFaceCutoutsInLocal2D(
 
     for (let instIdx = 0; instIdx < offsets.length; instIdx++) {
       const off = offsets[instIdx];
-      // For fold-edge cuts, compensate perpendicular v-offset by |denom| so each unfolded sheet gets an un-stretched 2D circle
       const vScale = isFoldEdgeAligned ? Math.abs(denom) : 1;
       const instCenter: Vec3 = {
         x: frame.center.x + frame.uAxis.x * off.du + frame.vAxis.x * (off.dv * vScale),
@@ -2799,7 +3266,7 @@ export function getFaceCutoutsInLocal2D(
     }
   }
 
-  // 2. Parametric Rectangular Cutouts (with corner radius, array repeat & full 3D/fold projection)
+  // 2. Parametric Rectangular Cutouts
   for (const rc of rectCutouts) {
     const frame = getPaperCutoutProjectionFrame(state, rc);
     const halfSpan = Math.max(rc.width, rc.depth) * 0.5;
@@ -2835,12 +3302,19 @@ export function getFaceCutoutsInLocal2D(
     }
   }
 
-  const circleResult =
-    exactLocalCircles.length > 0
-      ? subtractCirclesFromPolygon2D(basis.verts2D, exactLocalCircles)
-      : { outerLoops: [basis.verts2D], holes: [] };
+  // 3. Corner Relief Cuts (circular relief punch centered directly on the corner vertex)
+  for (const cr of cornerReliefs) {
+    const vIdx = face.vertexIds.indexOf(cr.vertexId);
+    if (vIdx < 0) continue;
+    const vp = basis.verts2D[vIdx];
+    if (!vp) continue;
+    projectedPolys.push({
+      id: cr.id,
+      ring: makeCircleRing2D(vp.x, vp.y, cr.radius, 32),
+    });
+  }
 
-  // 3. Imported Mesh Polygon Cutouts (horizontal XZ deck/floor slice or silhouette)
+  // 4. Imported Mesh Polygon Cutouts (horizontal XZ deck/floor slice or silhouette)
   if (meshCutouts.length > 0 && Math.abs(basis.normal.y) > 0.45) {
     const getAvgY = (f: CompartmentFace) => {
       const vs = f.vertexIds.map((id) => state.vertices[id]).filter(Boolean);
@@ -2890,25 +3364,155 @@ export function getFaceCutoutsInLocal2D(
     }
   }
 
-  if (projectedPolys.length === 0) {
+  // Partition exact circles: keep purely isolated interior circles as true analytic circles
+  // (crisp DXF/SVG <circle> export), and route ALL overlapping / straddling cutouts through
+  // exact polygon-clipping union + difference so holes NEVER overlap or deform triangles.
+  const faceBBox = polygonBBox2D(basis.verts2D);
+  const isolatedCircles: Array<{ cx: number; cy: number; r: number; id: string }> = [];
+  const booleanPolys: Polygon[] = [];
+  const polyBBoxes = projectedPolys.map((p) => polygonBBox2D(p.ring));
+
+  for (let i = 0; i < exactLocalCircles.length; i++) {
+    const ci = exactLocalCircles[i];
+    const cBox = {
+      minX: ci.cx - ci.r,
+      maxX: ci.cx + ci.r,
+      minY: ci.cy - ci.r,
+      maxY: ci.cy + ci.r,
+    };
+    if (!bboxOverlaps(cBox, faceBBox, 0.05)) continue;
+
+    const strictlyInsideFace =
+      pointInPolygon2D({ x: ci.cx, y: ci.cy }, basis.verts2D) &&
+      minDistanceToPolygonBoundary({ x: ci.cx, y: ci.cy }, basis.verts2D) >= ci.r + 0.08;
+
+    let overlapsOther = false;
+    if (strictlyInsideFace) {
+      for (let j = 0; j < exactLocalCircles.length; j++) {
+        if (i === j) continue;
+        const cj = exactLocalCircles[j];
+        if (Math.hypot(ci.cx - cj.cx, ci.cy - cj.cy) <= ci.r + cj.r + 0.08) {
+          overlapsOther = true;
+          break;
+        }
+      }
+      if (!overlapsOther) {
+        for (let k = 0; k < projectedPolys.length; k++) {
+          if (bboxOverlaps(cBox, polyBBoxes[k], 0.08) && circleIntersectsPoly2D(ci, projectedPolys[k].ring)) {
+            overlapsOther = true;
+            break;
+          }
+        }
+      }
+    }
+
+    if (strictlyInsideFace && !overlapsOther) {
+      isolatedCircles.push(ci);
+    } else {
+      const cp = ringToClippingPoly(makeCircleRing2D(ci.cx, ci.cy, ci.r, 40));
+      if (cp) booleanPolys.push(cp);
+    }
+  }
+
+  for (let k = 0; k < projectedPolys.length; k++) {
+    if (!bboxOverlaps(polyBBoxes[k], faceBBox, 0.05)) continue;
+    const pp = ringToClippingPoly(projectedPolys[k].ring);
+    if (pp) booleanPolys.push(pp);
+  }
+
+  const analyticHoles = isolatedCircles.map((circle) => {
+    const segs = 40;
+    const ring: Vec2[] = [];
+    for (let i = 0; i < segs; i++) {
+      const ang = -(i / segs) * Math.PI * 2;
+      ring.push({
+        x: circle.cx + Math.cos(ang) * circle.r,
+        y: circle.cy + Math.sin(ang) * circle.r,
+      });
+    }
+    return { center: { x: circle.cx, y: circle.cy }, r: circle.r, ring, id: circle.id };
+  });
+
+  if (booleanPolys.length === 0) {
     return {
       basis,
       clipped: {
-        ...circleResult,
+        outerLoops: [basis.verts2D],
+        holes: analyticHoles,
         polyHoles: [],
       },
     };
   }
 
-  const polyResult = subtractPolygonsFromLoops2D(circleResult.outerLoops, projectedPolys);
-  return {
-    basis,
-    clipped: {
-      outerLoops: polyResult.outerLoops,
-      holes: circleResult.holes,
-      polyHoles: polyResult.polyHoles,
-    },
-  };
+  const facePoly = ringToClippingPoly(basis.verts2D);
+  if (!facePoly) {
+    return {
+      basis,
+      clipped: {
+        outerLoops: [],
+        holes: [],
+        polyHoles: [],
+      },
+    };
+  }
+
+  try {
+    let diffResult: MultiPolygon;
+    if (booleanPolys.length === 1) {
+      diffResult = polygonClipping.difference(facePoly, booleanPolys[0]);
+    } else {
+      const mergedCutouts = polygonClipping.union(booleanPolys[0], ...booleanPolys.slice(1));
+      diffResult =
+        mergedCutouts.length > 0
+          ? polygonClipping.difference(facePoly, mergedCutouts)
+          : [facePoly];
+    }
+
+    const outerLoops: Vec2[][] = [];
+    const polyHoles: Array<{ id: string; ring: Vec2[] }> = [];
+    let holeCounter = 0;
+
+    for (const polyRings of diffResult) {
+      if (polyRings.length === 0) continue;
+      const outer = clippingRingToVec2(polyRings[0]);
+      if (outer.length < 3 || Math.abs(signedArea2D(outer)) < 0.05) continue;
+      outerLoops.push(ensureCCW(outer));
+
+      for (let h = 1; h < polyRings.length; h++) {
+        const holePts = clippingRingToVec2(polyRings[h]);
+        if (holePts.length < 3 || Math.abs(signedArea2D(holePts)) < 0.05) continue;
+        // CW winding for Three.js Shape.holes & consistent unfolder orientation
+        const cw = signedArea2D(holePts) > 0 ? [...holePts].reverse() : holePts;
+        holeCounter += 1;
+        polyHoles.push({ id: `bh_${face.id}_${holeCounter}`, ring: cw });
+      }
+    }
+
+    // Re-filter analytic holes in case a merged outer loop dropped an island
+    const survivingHoles = analyticHoles.filter(
+      (h) => getSmallestEnclosingLoopIndex2D(h.center, outerLoops) >= 0
+    );
+
+    return {
+      basis,
+      clipped: {
+        outerLoops,
+        holes: survivingHoles,
+        polyHoles,
+      },
+    };
+  } catch {
+    // Fallback to previous non-crashing clipper only if polygon-clipping encounters extreme floating input
+    const fallbackPoly = subtractPolygonsFromLoops2D([basis.verts2D], projectedPolys);
+    return {
+      basis,
+      clipped: {
+        outerLoops: fallbackPoly.outerLoops,
+        holes: analyticHoles,
+        polyHoles: fallbackPoly.polyHoles,
+      },
+    };
+  }
 }
 
 /* ========================================================================== */
@@ -3002,23 +3606,62 @@ export function findUncutLoopEdgeIds(state: CompartmentMeshState): string[] {
 
   const visited = new Set<string>();
   const spanned = new Set<string>();
+  const parentInfo = new Map<string, { parentId: string | null; isCoplanarEdge: boolean; depth: number }>();
   const uncutLoopEdgeIds: string[] = [];
+
+  const isTreeCycleStrictlyCoplanar = (aId: string, bId: string, closingEdge: CompartmentEdge): boolean => {
+    if (!isEdgeCoplanar(state, closingEdge)) return false;
+    let u = aId;
+    let v = bId;
+    let dU = parentInfo.get(u)?.depth ?? 0;
+    let dV = parentInfo.get(v)?.depth ?? 0;
+    while (dU > dV) {
+      const info = parentInfo.get(u);
+      if (!info || !info.parentId || !info.isCoplanarEdge) return false;
+      u = info.parentId;
+      dU = info.depth;
+    }
+    while (dV > dU) {
+      const info = parentInfo.get(v);
+      if (!info || !info.parentId || !info.isCoplanarEdge) return false;
+      v = info.parentId;
+      dV = info.depth;
+    }
+    while (u !== v) {
+      const infoU = parentInfo.get(u);
+      const infoV = parentInfo.get(v);
+      if (!infoU || !infoU.parentId || !infoU.isCoplanarEdge) return false;
+      if (!infoV || !infoV.parentId || !infoV.isCoplanarEdge) return false;
+      u = infoU.parentId;
+      v = infoV.parentId;
+    }
+    return true;
+  };
 
   for (const root of orderedFaces) {
     if (visited.has(root.id)) continue;
     visited.add(root.id);
+    parentInfo.set(root.id, { parentId: null, isCoplanarEdge: true, depth: 0 });
     const queue: string[] = [root.id];
     while (queue.length > 0) {
       const currId = queue.shift()!;
+      const currDepth = parentInfo.get(currId)?.depth ?? 0;
       for (const { neighborId, edge } of foldNeighbors.get(currId) ?? []) {
         if (visited.has(neighborId)) {
           if (!spanned.has(edge.id) && !uncutLoopEdgeIds.includes(edge.id)) {
-            uncutLoopEdgeIds.push(edge.id);
+            if (!isTreeCycleStrictlyCoplanar(currId, neighborId, edge)) {
+              uncutLoopEdgeIds.push(edge.id);
+            }
           }
           continue;
         }
         spanned.add(edge.id);
         visited.add(neighborId);
+        parentInfo.set(neighborId, {
+          parentId: currId,
+          isCoplanarEdge: isEdgeCoplanar(state, edge),
+          depth: currDepth + 1,
+        });
         queue.push(neighborId);
       }
     }
@@ -3081,6 +3724,7 @@ export function unfoldCompartmentToDieline(
   const placedFaces = new Map<string, Map<string, Vec2>>();
   const placedPolygons = new Map<string, Vec2[]>();
   const spannedEdgeIds = new Set<string>();
+  const seamlessCoplanarEdgeIds = new Set<string>();
   const uncutLoopEdgeIds: string[] = [];
 
   interface SpannedHingeInfo {
@@ -3094,6 +3738,7 @@ export function unfoldCompartmentToDieline(
     outward2: Vec2;
     hingeGap: number;
     dihedralRad: number;
+    isCoplanar: boolean;
     seamSpec: ReturnType<typeof computePaperSeamSpec>;
   }
   const spannedHinges = new Map<string, SpannedHingeInfo>();
@@ -3145,8 +3790,31 @@ export function unfoldCompartmentToDieline(
 
       for (const { neighborId, edge } of neighbors) {
         if (placedFaces.has(neighborId)) {
-          if (!spannedEdgeIds.has(edge.id) && !uncutLoopEdgeIds.includes(edge.id)) {
-            uncutLoopEdgeIds.push(edge.id);
+          if (!spannedEdgeIds.has(edge.id) && !seamlessCoplanarEdgeIds.has(edge.id)) {
+            const alreadyMap = placedFaces.get(neighborId);
+            const nextFaceCheck = state.faces[neighborId];
+            const pCurr = currMap.get(edge.v0);
+            const qCurr = currMap.get(edge.v1);
+            const pAlready = alreadyMap?.get(edge.v0);
+            const qAlready = alreadyMap?.get(edge.v1);
+            let isCoplanarClosure = false;
+            if (nextFaceCheck && pCurr && qCurr && pAlready && qAlready) {
+              const nextBasisCheck = computeFaceBasis3D(state, nextFaceCheck);
+              const nDotCheck = Math.max(
+                -1,
+                Math.min(1, dotVec3(currBasis.normal, nextBasisCheck.normal))
+              );
+              const dihedralCheck = Math.acos(nDotCheck);
+              isCoplanarClosure =
+                dihedralCheck <= COPLANAR_ANGLE_RAD &&
+                Math.hypot(pCurr.x - pAlready.x, pCurr.y - pAlready.y) < 0.08 &&
+                Math.hypot(qCurr.x - qAlready.x, qCurr.y - qAlready.y) < 0.08;
+            }
+            if (isCoplanarClosure) {
+              seamlessCoplanarEdgeIds.add(edge.id);
+            } else if (!uncutLoopEdgeIds.includes(edge.id)) {
+              uncutLoopEdgeIds.push(edge.id);
+            }
           }
           continue;
         }
@@ -3287,6 +3955,7 @@ export function unfoldCompartmentToDieline(
           outward2,
           hingeGap,
           dihedralRad,
+          isCoplanar: dihedralRad <= COPLANAR_ANGLE_RAD,
           seamSpec,
         });
         placedFaces.set(neighborId, nextMap);
@@ -3336,18 +4005,22 @@ export function unfoldCompartmentToDieline(
       clipped.outerLoops.length !== 1 ||
       clipped.outerLoops[0].length !== basis.verts2D.length;
 
-    // Collect this face's spanned fold hinges in unfolded 2D coords
+    // Collect this face's spanned fold hinges and seamless coplanar closing seams in unfolded 2D coords
     const faceHinges: Array<{ hinge: SpannedHingeInfo; p1: Vec2; p2: Vec2 }> = [];
+    const faceSeamlessCoplanar: Array<{ p1: Vec2; p2: Vec2 }> = [];
     for (let i = 0; i < face.vertexIds.length; i++) {
       const aId = face.vertexIds[i];
       const bId = face.vertexIds[(i + 1) % face.vertexIds.length];
       const edge = state.edges[`e_${aId < bId ? aId : bId}_${aId < bId ? bId : aId}`];
       if (!edge) continue;
-      const hinge = spannedHinges.get(edge.id);
-      if (!hinge) continue;
       const p1 = poly[i];
       const p2 = poly[(i + 1) % poly.length];
-      if (p1 && p2) faceHinges.push({ hinge, p1, p2 });
+      const hinge = spannedHinges.get(edge.id);
+      if (hinge && p1 && p2) {
+        faceHinges.push({ hinge, p1, p2 });
+      } else if (seamlessCoplanarEdgeIds.has(edge.id) && p1 && p2) {
+        faceSeamlessCoplanar.push({ p1, p2 });
+      }
     }
 
     if (!hasStraddlingCut) {
@@ -3362,6 +4035,8 @@ export function unfoldCompartmentToDieline(
 
         if (edge && spannedEdgeIds.has(edge.id)) {
           recordHingeInterval(edge.id, face.id, 0, 1);
+        } else if (edge && seamlessCoplanarEdgeIds.has(edge.id)) {
+          // Seamless coplanar join across flat faces: neither a cut line nor a crease line
         } else {
           entities.push({
             kind: 'line',
@@ -3383,7 +4058,7 @@ export function unfoldCompartmentToDieline(
           const len = Math.hypot(p2.x - p1.x, p2.y - p1.y);
           if (len < 0.05) continue;
 
-          // If segment lies collinearly on a spanned fold hinge, record intact fold interval instead of emitting CUT
+          // If segment lies collinearly on a spanned fold hinge or seamless coplanar seam, skip emitting CUT
           let matchedHinge = false;
           for (const fh of faceHinges) {
             const pA =
@@ -3395,6 +4070,14 @@ export function unfoldCompartmentToDieline(
               recordHingeInterval(fh.hinge.edgeId, face.id, check.t0, check.t1);
               matchedHinge = true;
               break;
+            }
+          }
+          if (!matchedHinge) {
+            for (const sc of faceSeamlessCoplanar) {
+              if (isSegmentCollinearOnEdge2D(p1, p2, sc.p1, sc.p2).onEdge) {
+                matchedHinge = true;
+                break;
+              }
             }
           }
           if (!matchedHinge) {
@@ -3484,6 +4167,10 @@ export function unfoldCompartmentToDieline(
   };
 
   for (const [edgeId, info] of spannedHinges.entries()) {
+    // Coplanar joining seams (dihedral <= COPLANAR_ANGLE_RAD) are flat mesh topology only —
+    // never emit crease, V-groove, or cut lines where there is no physical bend.
+    if (info.isCoplanar) continue;
+
     const rec = hingeIntactIntervals.get(edgeId);
     const intervals = rec
       ? intersectIntervalLists(rec.a, rec.b)

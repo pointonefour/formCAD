@@ -227,6 +227,7 @@ export type CompartmentTool =
   | 'cut-edge'
   | 'circle-cut'
   | 'rect-cut'
+  | 'corner-relief'
   | 'symmetrize';
 
 export interface CompartmentVertex {
@@ -299,12 +300,20 @@ export interface MeshPolygonCutout {
   contours: Array<Array<[number, number]>>;
 }
 
+export interface CornerReliefCut {
+  id: string;
+  vertexId: string;
+  radius: number; // mm circular relief punch centered on the corner vertex
+  label?: string;
+}
+
 export interface CompartmentMeshState {
   vertices: Record<string, CompartmentVertex>;
   edges: Record<string, CompartmentEdge>;
   faces: Record<string, CompartmentFace>;
   cutouts: CircleCutout[];
   rectCutouts?: PaperRectCutout[];
+  cornerReliefs?: CornerReliefCut[];
   meshCutouts: MeshPolygonCutout[];
   deckHeight: number;
   clearance: number;
