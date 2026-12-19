@@ -11,7 +11,7 @@ import {
   WrapPlacement,
   WrapTargetId,
 } from '../types/dieline';
-import { computeRteMetrics, formatDim } from './presets';
+import { computeDrawerMetrics, computeRteMetrics, formatDim } from './presets';
 
 function addLine(
   entities: CadEntity[],
@@ -1081,9 +1081,9 @@ function buildMagneticOuterCase(
 function buildDrawerSleeve(
   originX: number,
   originY: number,
-  trayOuterL: number,
-  trayOuterW: number,
-  trayOuterH: number,
+  _trayOuterL: number,
+  _trayOuterW: number,
+  _trayOuterH: number,
   params: BoxParams
 ): {
   entities: CadEntity[];
@@ -1094,7 +1094,6 @@ function buildDrawerSleeve(
   const entities: CadEntity[] = [];
   const T = params.boardThickness;
   const unit = params.unit;
-  const wT = params.wrapThickness;
   const clear = params.fitClearance;
   const isVGroove = params.creaseMethod === 'v-groove';
 
@@ -1103,14 +1102,8 @@ function buildDrawerSleeve(
   const vGrooveKerf = isVGroove ? 2 * vGrooveDepth * Math.tan(halfAngleRad) : 0;
   const bendAllowance = (Math.PI / 2) * params.kFactor * T;
 
-  // Drawer slides along W axis (front/back open), sleeve wraps around L & H
-  // Add + T to sleeveInnerH to account for the Sleeve's internal folded glue lap thickness
-  const sleeveInnerL = trayOuterL + 2 * wT + 2 * clear;
-  const sleeveInnerH = trayOuterH + 2 * wT + T + 2 * clear;
-  const sleeveLength = trayOuterW + 2 * wT + 1.0;
-
-  const panelTopOuter = sleeveInnerL + 2 * T;
-  const panelSideOuter = sleeveInnerH + 2 * T;
+  const dm = computeDrawerMetrics(params);
+  const { sleeveInnerL, sleeveInnerH, sleeveLength, panelTopOuter, panelSideOuter } = dm;
 
   // Panel widths along X: Top -> Right Side -> Bottom -> Left Side -> Glue Flap
   const pW1 = isVGroove ? panelTopOuter : sleeveInnerL + bendAllowance;
@@ -1258,7 +1251,10 @@ function buildDrawerSleeve(
     summary: {
       id: 'SLEEVE-01',
       code: 'SLEEVE-01',
-      name: 'Outer Rigid Drawer Sleeve',
+      name:
+        dm.count > 1
+          ? `Outer Rigid Sleeve (${dm.count} Drawers · ${dm.layout === 'horizontal' ? 'Side-by-Side' : 'Stacked'})`
+          : 'Outer Rigid Drawer Sleeve',
       innerDimensions: { l: sleeveInnerL, w: sleeveLength, h: sleeveInnerH },
       outerDimensions: { l: panelTopOuter, w: sleeveLength, h: panelSideOuter },
       flatBlankWidth: x5 - x0,
@@ -1270,7 +1266,10 @@ function buildDrawerSleeve(
       cutLengthMm,
       creaseLengthMm,
       areaSqM: ((x5 - x0) * sleeveLength) / 1_000_000,
-      notes: `4-panel continuous sleeve · clearance ${formatDim(clear, unit, 2)}${unit}/side + wrap allowance`,
+      notes:
+        dm.count > 1
+          ? `${dm.count}-drawer ${dm.layout === 'horizontal' ? 'horizontal' : 'stacked'} sleeve · ${dm.count - 1} divider board${dm.count - 1 > 1 ? 's' : ''} (${formatDim(T, unit, 2)}${unit}) · clearance ${formatDim(clear, unit, 2)}${unit}/side`
+          : `4-panel continuous sleeve · clearance ${formatDim(clear, unit, 2)}${unit}/side + wrap allowance`,
     },
   };
 }
@@ -1954,27 +1953,32 @@ export function generateRigidBoxDieline(params: BoxParams, scope: PartScope = 'a
       wrapPlacements.push(bookCase.wrapPlacement);
     }
   } else if (params.style === 'drawer') {
-    const trayOuterL = params.length + 2 * T;
-    const trayOuterW = params.width + 2 * T;
-    const trayOuterH = params.height + T;
+    const dm = computeDrawerMetrics(params);
+    const { trayOuterL, trayOuterW, trayOuterH } = dm;
 
     if (scope === 'all' || scope === 'primary') {
-      const drawer = buildRigidTray({
-        originX: cursorX,
-        originY: 0,
-        innerL: params.length,
-        innerW: params.width,
-        innerH: params.height,
-        params,
-        partCode: 'DRAWER-01',
-        partTitle: 'Inner Drawer Tray',
-        thumbNotch: true,
-        wrapTarget: 'base',
-      });
-      entities.push(...drawer.entities);
-      components.push(drawer.summary);
-      if (drawer.wrapPlacement) wrapPlacements.push(drawer.wrapPlacement);
-      cursorX = drawer.bounds.maxX + partGap;
+      for (let i = 0; i < dm.count; i++) {
+        const trayCode = `DRAWER-0${i + 1}`;
+        const trayTitle =
+          dm.count > 1 ? `Inner Drawer Tray ${i + 1}/${dm.count}` : 'Inner Drawer Tray';
+        const drawer = buildRigidTray({
+          originX: cursorX,
+          originY: 0,
+          innerL: params.length,
+          innerW: params.width,
+          innerH: params.height,
+          params: i === 0 ? params : { ...params, includeWrap: false },
+          partCode: trayCode,
+          partTitle: trayTitle,
+          thumbNotch: true,
+          wrapTarget: i === 0 ? 'base' : undefined,
+        });
+        entities.push(...drawer.entities);
+        components.push(drawer.summary);
+        if (i === 0 && drawer.wrapPlacement) wrapPlacements.push(drawer.wrapPlacement);
+        cursorX = drawer.bounds.maxX + partGap * 0.7;
+      }
+      cursorX += partGap * 0.3;
     }
 
     if (scope === 'all' || scope === 'secondary') {
@@ -1982,6 +1986,69 @@ export function generateRigidBoxDieline(params: BoxParams, scope: PartScope = 'a
       entities.push(...sleeve.entities);
       components.push(sleeve.summary);
       if (sleeve.wrapPlacement) wrapPlacements.push(sleeve.wrapPlacement);
+      cursorX = sleeve.bounds.maxX + partGap;
+
+      // Internal rigid divider boards when multiple drawers share one sleeve
+      if (dm.count > 1) {
+        const divCount = dm.count - 1;
+        const divW = dm.layout === 'horizontal' ? dm.sleeveInnerH : dm.sleeveInnerL - 0.6;
+        const divH = dm.sleeveLength - 2;
+        let divY = 0;
+        for (let d = 0; d < divCount; d++) {
+          const divEntities: CadEntity[] = [];
+          addRect(divEntities, 'CUT', cursorX, divY, divW, divH);
+          addText(
+            divEntities,
+            'DIMENSIONS',
+            cursorX + divW / 2,
+            divY + divH / 2,
+            `DIVIDER 0${d + 1}`,
+            3.0,
+            'center'
+          );
+          if (d === 0) {
+            addDim(
+              divEntities,
+              cursorX,
+              divY,
+              cursorX + divW,
+              divY,
+              -10,
+              `DIV W: ${formatDim(divW, params.unit, 1)} ${params.unit}`
+            );
+            addDim(
+              divEntities,
+              cursorX + divW,
+              divY,
+              cursorX + divW,
+              divY + divH,
+              10,
+              `DIV L: ${formatDim(divH, params.unit, 1)} ${params.unit}`
+            );
+          }
+          entities.push(...divEntities);
+          const { cutLengthMm, creaseLengthMm } = measureLengths(divEntities);
+          components.push({
+            id: `DIVIDER-0${d + 1}`,
+            code: `DIVIDER-0${d + 1}`,
+            name:
+              dm.layout === 'horizontal'
+                ? `Sleeve Vertical Divider ${d + 1}`
+                : `Sleeve Shelf Divider ${d + 1}`,
+            innerDimensions: { l: divW, w: divH, h: T },
+            outerDimensions: { l: divW, w: divH, h: T },
+            flatBlankWidth: divW,
+            flatBlankHeight: divH,
+            creaseOffset: 0,
+            vGrooveKerf: 0,
+            cutLengthMm,
+            creaseLengthMm,
+            areaSqM: (divW * divH) / 1_000_000,
+            notes: `Separates drawer ${d + 1} and drawer ${d + 2} inside sleeve (${formatDim(T, params.unit, 2)}${params.unit} rigid board)`,
+          });
+          divY += divH + 20;
+        }
+      }
     }
   } else if (params.style === 'rte') {
     const carton = buildReverseTuckCarton(cursorX, 0, params);

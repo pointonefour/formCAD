@@ -6,7 +6,7 @@ import {
   WrapSurfaceDesign,
   WrapTargetId,
 } from '../types/dieline';
-import { computeRteMetrics } from './presets';
+import { computeDrawerMetrics, computeRteMetrics } from './presets';
 
 export interface WrapUvPanel {
   id: string;
@@ -681,15 +681,8 @@ export function getWrapTemplateLayout(
   }
 
   if (params.style === 'drawer' && targetId === 'sleeve') {
-    const trayOuterL = params.length + 2 * T;
-    const trayOuterW = params.width + 2 * T;
-    const trayOuterH = params.height + T;
-    const sleeveInnerL = trayOuterL + 2 * wT + 2 * clear;
-    const sleeveInnerH = trayOuterH + 2 * wT + T + 2 * clear;
-    const sleeveLength = trayOuterW + 2 * wT + 1.0;
-
-    const pTop = sleeveInnerL + 2 * T;
-    const pSide = sleeveInnerH + 2 * T;
+    const dm = computeDrawerMetrics(params);
+    const { sleeveLength, panelTopOuter: pTop, panelSideOuter: pSide } = dm;
     const coreW = pTop + pSide + pTop + pSide;
     const sheetWidth = coreW + 2 * turnIn;
     const sheetHeight = sleeveLength + 2 * turnIn;

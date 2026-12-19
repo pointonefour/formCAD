@@ -29,6 +29,8 @@ export interface BoxParams {
   magneticFlap: number;
   thumbNotchRadius: number;
   rteBottomSeal?: 'tuck' | 'glued';
+  drawerCount?: number;
+  drawerLayout?: 'vertical' | 'horizontal';
   // Material & thickness compensation (mm)
   boardThickness: number;
   creaseMethod: CreaseMethod;
@@ -400,10 +402,19 @@ export interface PaperCompartmentBody {
   mesh: CompartmentMeshState;
 }
 
+export interface DrawerCompartmentConfig {
+  mode: CompartmentMode;
+  paperBodies: PaperCompartmentBody[];
+  activePaperBodyId: string;
+  foamState: FoamDesignState;
+  importedMeshes: ImportedMeshMeta[];
+}
+
 export interface CompartmentHistorySnapshot {
   paperBodies: PaperCompartmentBody[];
   activePaperBodyId: string;
   foamState: FoamDesignState;
   importedMeshes: ImportedMeshMeta[];
 }
+
 

@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Maximize2, Minus, Plus, Grid, Moon, Sun, Info } from 'lucide-react';
+import { Maximize2, Minus, Plus, Grid, Moon, Sun, Layers } from 'lucide-react';
 import {
   BoxParams,
   CadDimension,
@@ -9,6 +9,7 @@ import {
 } from '../types/dieline';
 import { formatDim } from '../engine/presets';
 import { createDefaultWrapDesigns, hasCustomWrapDesign } from '../engine/wrapUvEngine';
+import { CollapsiblePanel, PinnableDropdown } from './ui/CollapsiblePanel';
 
 interface DielineViewportProps {
   dieline: GeneratedDieline;
@@ -18,15 +19,15 @@ interface DielineViewportProps {
   wrapDesigns?: WrapDesignMap;
 }
 
-const LAYER_META: Array<{ id: LayerName; label: string; colorClass: string; strokeLight: string; strokeDark: string }> = [
-  { id: 'CUT', label: 'Cut', colorClass: 'bg-red-600', strokeLight: '#DC2626', strokeDark: '#F87171' },
-  { id: 'CREASE', label: 'Crease', colorClass: 'bg-blue-600', strokeLight: '#2563EB', strokeDark: '#60A5FA' },
-  { id: 'V_GROOVE', label: 'V-Groove', colorClass: 'bg-cyan-600', strokeLight: '#0891B2', strokeDark: '#22D3EE' },
-  { id: 'WRAP_CUT', label: 'Wrap', colorClass: 'bg-amber-600', strokeLight: '#D97706', strokeDark: '#FBBF24' },
+const LAYER_META: Array<{ id: LayerName; label: string; colorClass: string; strokeLight: string; strokeDark: string; primary?: boolean }> = [
+  { id: 'CUT', label: 'Cut', colorClass: 'bg-red-600', strokeLight: '#DC2626', strokeDark: '#F87171', primary: true },
+  { id: 'CREASE', label: 'Crease', colorClass: 'bg-blue-600', strokeLight: '#2563EB', strokeDark: '#60A5FA', primary: true },
+  { id: 'V_GROOVE', label: 'V-Groove', colorClass: 'bg-cyan-600', strokeLight: '#0891B2', strokeDark: '#22D3EE', primary: true },
+  { id: 'WRAP_CUT', label: 'Wrap', colorClass: 'bg-amber-600', strokeLight: '#D97706', strokeDark: '#FBBF24', primary: true },
   { id: 'ADVERT_ZONE', label: 'Advert Zone', colorClass: 'bg-emerald-600', strokeLight: '#16A34A', strokeDark: '#4ADE80' },
   { id: 'BLEED', label: 'Bleed', colorClass: 'bg-pink-600', strokeLight: '#DB2777', strokeDark: '#F472B6' },
   { id: 'DIMENSIONS', label: 'Dims', colorClass: 'bg-slate-600', strokeLight: '#475569', strokeDark: '#94A3B8' },
-  { id: 'TITLE_BLOCK', label: 'Title Block', colorClass: 'bg-slate-900', strokeLight: '#0F172A', strokeDark: '#CBD5E1' },
+  { id: 'TITLE_BLOCK', label: 'Title Block', colorClass: 'bg-[#5c7265]', strokeLight: '#16211B', strokeDark: '#CBD5E1' },
 ];
 
 export function DielineViewport({
@@ -37,16 +38,14 @@ export function DielineViewport({
   wrapDesigns,
 }: DielineViewportProps) {
   const containerRef = useRef<HTMLDivElement>(null);
-  const [darkCanvas, setDarkCanvas] = useState(false);
+  const [darkCanvas, setDarkCanvas] = useState(true);
   const [showGrid, setShowGrid] = useState(true);
-  const [showCrossSection, setShowCrossSection] = useState(true);
   const cursorXRef = useRef<HTMLSpanElement>(null);
   const cursorYRef = useRef<HTMLSpanElement>(null);
   const defaultWrapDesigns = useMemo(() => createDefaultWrapDesigns(), []);
 
   const activeBounds = visibleLayers.has('TITLE_BLOCK') ? dieline.sheetBounds : dieline.bounds;
 
-  // ViewBox camera state in CAD mm coordinates
   const [viewBox, setViewBox] = useState<{ x: number; y: number; w: number; h: number }>({
     x: activeBounds.minX - 20,
     y: activeBounds.minY - 20,
@@ -85,7 +84,6 @@ export function DielineViewport({
     });
   };
 
-  // Refit whenever style or sheet dimensions change significantly
   useEffect(() => {
     fitToViewport();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -168,12 +166,10 @@ export function DielineViewport({
     panStartRef.current = null;
   };
 
-  // Scale-invariant stroke width for crisp screen rendering regardless of zoom
   const baseStroke = useMemo(() => Math.max(0.35, viewBox.w * 0.0014), [viewBox.w]);
 
   const zoomPercent = useMemo(() => {
     const cw = containerRef.current?.clientWidth || 1000;
-    // 96 dpi => ~3.78 px/mm
     return Math.round((cw / (viewBox.w * 3.7795)) * 100);
   }, [viewBox.w]);
 
@@ -186,7 +182,7 @@ export function DielineViewport({
 
   const strokeColorFor = (layer: LayerName) => {
     const meta = LAYER_META.find((m) => m.id === layer);
-    return darkCanvas ? meta?.strokeDark ?? '#E2E8F0' : meta?.strokeLight ?? '#0F172A';
+    return darkCanvas ? meta?.strokeDark ?? '#E2E8F0' : meta?.strokeLight ?? '#16211B';
   };
 
   const dashFor = (layer: LayerName) => {
@@ -253,65 +249,85 @@ export function DielineViewport({
   };
 
   return (
-    <div className="flex-1 flex flex-col min-w-0 bg-slate-100 h-[calc(100vh-3.5rem)]">
-      {/* Top Canvas Control Toolbar */}
-      <div className="h-11 bg-white border-b border-slate-200 px-4 flex items-center justify-between gap-4 shrink-0 overflow-x-auto">
+    <div className="flex-1 flex flex-col min-w-0 h-[calc(100vh-3.5rem)]">
+      {/* Top Frosted Canvas Control Toolbar */}
+      <div className="h-12 sage-glass border-b border-[#3a4a41] px-4 flex items-center justify-between gap-3 shrink-0 z-20">
+        {/* Primary CAD Layers + Pinnable All-Layers Dropdown */}
         <div className="flex items-center gap-1.5 shrink-0">
-          {LAYER_META.map((layer) => {
+          {LAYER_META.filter((l) => l.primary).map((layer) => {
             const active = visibleLayers.has(layer.id);
             return (
               <button
                 key={layer.id}
                 type="button"
                 onClick={() => onToggleLayer(layer.id)}
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                   active
-                    ? 'bg-slate-50 border-slate-300 text-slate-900'
-                    : 'bg-white border-slate-200 text-slate-400 hover:text-slate-600'
+                    ? 'bg-[#28362e]/92 border-[#B5C6B8] text-[#dce4dd]'
+                    : 'bg-[#2b3932]/55 border-[#D8E2D9] text-[#76897D] hover:text-[#edf2ee]'
                 }`}
               >
                 <span
-                  className={`w-2 h-2 rounded-xs ${active ? layer.colorClass : 'bg-slate-300'}`}
+                  className={`w-2 h-2 rounded-xs ${active ? layer.colorClass : 'bg-[#46574d]'}`}
                   aria-hidden="true"
                 />
                 <span>{layer.label}</span>
               </button>
             );
           })}
+
+          <PinnableDropdown
+            panelId="dieline.layers"
+            label="All Layers"
+            icon={<Layers className="w-3.5 h-3.5 text-[#9ac3ad]" />}
+            badge={`${visibleLayers.size}/${LAYER_META.length}`}
+            align="left"
+            widthClass="w-64"
+          >
+            <div className="grid grid-cols-2 gap-1.5">
+              {LAYER_META.map((layer) => {
+                const active = visibleLayers.has(layer.id);
+                return (
+                  <button
+                    key={layer.id}
+                    type="button"
+                    onClick={() => onToggleLayer(layer.id)}
+                    className={`inline-flex items-center gap-2 px-2.5 py-1.5 text-xs font-medium rounded-lg border transition-colors text-left cursor-pointer ${
+                      active
+                        ? 'bg-[#34453c] border-[#577c68] text-[#dce4dd]'
+                        : 'bg-[#2a3831]/70 border-[#D8E2D9] text-[#6B7E72] hover:bg-[#36483e]'
+                    }`}
+                  >
+                    <span
+                      className={`w-2 h-2 rounded-xs shrink-0 ${active ? layer.colorClass : 'bg-[#46574d]'}`}
+                    />
+                    <span className="truncate">{layer.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </PinnableDropdown>
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
-          <div className="hidden xl:flex items-center gap-2 px-2.5 py-1 bg-slate-50 border border-slate-200 rounded font-mono text-[11px] text-slate-600 tabular-nums">
+          <div className="hidden xl:flex items-center gap-2 px-2.5 py-1 bg-[#27352d]/85 border border-[#3a4a41] rounded-lg font-mono text-[11px] text-[#a2b3a6] tabular-nums">
             <span>
-              X: <span ref={cursorXRef}>0.0</span>
+              X <span ref={cursorXRef} className="text-[#dce4dd]">0.0</span>
             </span>
+            <span className="text-[#BAC7BC]">·</span>
             <span>
-              Y: <span ref={cursorYRef}>0.0</span>
+              Y <span ref={cursorYRef} className="text-[#dce4dd]">0.0</span>
             </span>
-            <span className="text-slate-400">{params.unit}</span>
+            <span className="text-[#7c8f81]">{params.unit}</span>
           </div>
 
           <button
             type="button"
-            onClick={() => setShowCrossSection((v) => !v)}
-            className={`inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded border transition-colors whitespace-nowrap cursor-pointer ${
-              showCrossSection
-                ? 'bg-blue-50 border-blue-200 text-blue-700'
-                : 'bg-white border-slate-200 text-slate-600 hover:text-slate-900'
-            }`}
-            title="Toggle material thickness & crease cross-section diagram"
-          >
-            <Info className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>Fold Profile</span>
-          </button>
-
-          <button
-            type="button"
             onClick={() => setShowGrid((g) => !g)}
-            className={`p-1.5 rounded border transition-colors cursor-pointer ${
+            className={`p-1.5 rounded-lg border transition-colors cursor-pointer ${
               showGrid
-                ? 'bg-slate-100 border-slate-300 text-slate-900'
-                : 'bg-white border-slate-200 text-slate-500 hover:text-slate-900'
+                ? 'bg-[#2b3c33] border-[#577c68] text-[#c9e0d3]'
+                : 'bg-[#27352d]/85 border-[#3a4a41] text-[#93a497] hover:text-[#edf2ee]'
             }`}
             title="Toggle drafting grid"
             aria-label="Toggle drafting grid"
@@ -322,30 +338,30 @@ export function DielineViewport({
           <button
             type="button"
             onClick={() => setDarkCanvas((d) => !d)}
-            className="p-1.5 rounded border border-slate-200 bg-white text-slate-600 hover:text-slate-900 transition-colors cursor-pointer"
-            title={darkCanvas ? 'Switch to Technical Sheet Light' : 'Switch to CAD Dark'}
+            className="p-1.5 rounded-lg border border-[#3a4a41] bg-[#27352d]/85 text-[#93a497] hover:text-[#edf2ee] transition-colors cursor-pointer"
+            title={darkCanvas ? 'Switch to Light Paper Sheet' : 'Switch to Dark CAD Sheet'}
             aria-label="Toggle canvas theme"
           >
             {darkCanvas ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
           </button>
 
-          <div className="inline-flex items-center border border-slate-200 rounded bg-white">
+          <div className="inline-flex items-center border border-[#3a4a41] rounded-lg bg-[#27352d]/88 overflow-hidden">
             <button
               type="button"
               onClick={() => zoomBy(1.25)}
-              className="p-1.5 text-slate-600 hover:text-slate-900 hover:bg-slate-50 cursor-pointer"
+              className="p-1.5 text-[#a2b3a6] hover:text-[#edf2ee] hover:bg-[#36483e] cursor-pointer"
               title="Zoom out"
               aria-label="Zoom out"
             >
               <Minus className="w-3.5 h-3.5" />
             </button>
-            <span className="px-2 text-xs font-mono tabular-nums text-slate-700 border-x border-slate-200">
+            <span className="px-2 text-xs font-mono tabular-nums text-[#dce4dd] border-x border-[#3a4a41]">
               {zoomPercent}%
             </span>
             <button
               type="button"
               onClick={() => zoomBy(0.8)}
-              className="p-1.5 text-slate-600 hover:text-slate-900 hover:bg-slate-50 cursor-pointer"
+              className="p-1.5 text-[#a2b3a6] hover:text-[#edf2ee] hover:bg-[#36483e] cursor-pointer"
               title="Zoom in"
               aria-label="Zoom in"
             >
@@ -354,7 +370,7 @@ export function DielineViewport({
             <button
               type="button"
               onClick={fitToViewport}
-              className="p-1.5 text-slate-600 hover:text-slate-900 hover:bg-slate-50 border-l border-slate-200 cursor-pointer"
+              className="p-1.5 text-[#a2b3a6] hover:text-[#edf2ee] hover:bg-[#36483e] border-l border-[#3a4a41] cursor-pointer"
               title="Fit drawing to screen"
               aria-label="Fit drawing to screen"
             >
@@ -368,7 +384,7 @@ export function DielineViewport({
       <div
         ref={containerRef}
         className={`relative flex-1 overflow-hidden ${
-          darkCanvas ? 'bg-[#0B1120]' : 'bg-[#F1F5F9]'
+          darkCanvas ? 'bg-[#0F1714]' : 'bg-[#E7EDE8]'
         }`}
       >
         <svg
@@ -385,7 +401,7 @@ export function DielineViewport({
               <path
                 d="M 10 0 L 0 0 0 10"
                 fill="none"
-                stroke={darkCanvas ? '#1E293B' : '#E2E8F0'}
+                stroke={darkCanvas ? '#1B2822' : '#DFE7E0'}
                 strokeWidth={baseStroke * 0.4}
               />
             </pattern>
@@ -394,7 +410,7 @@ export function DielineViewport({
               <path
                 d="M 50 0 L 0 0 0 50"
                 fill="none"
-                stroke={darkCanvas ? '#334155' : '#CBD5E1'}
+                stroke={darkCanvas ? '#2A3C33' : '#C9D6CB'}
                 strokeWidth={baseStroke * 0.65}
               />
             </pattern>
@@ -413,14 +429,13 @@ export function DielineViewport({
               })}
           </defs>
 
-          {/* Technical Paper Sheet backing */}
           <rect
             x={activeBounds.minX}
             y={activeBounds.minY}
             width={activeBounds.width}
             height={activeBounds.height}
-            fill={darkCanvas ? '#0F172A' : '#FFFFFF'}
-            stroke={darkCanvas ? '#334155' : '#CBD5E1'}
+            fill={darkCanvas ? '#141E1A' : '#FFFFFF'}
+            stroke={darkCanvas ? '#2A3C33' : '#C6D4C8'}
             strokeWidth={baseStroke * 0.8}
           />
 
@@ -435,7 +450,6 @@ export function DielineViewport({
             />
           )}
 
-          {/* Wrap / Carton Print Artwork Preview inside die-cut contours */}
           {wrapDesigns &&
             dieline.wrapPlacements.map((p, idx) => {
               const showArtwork =
@@ -521,7 +535,6 @@ export function DielineViewport({
               );
             })}
 
-          {/* Render CAD Entities */}
           {dieline.entities.map((e, idx) => {
             if (!visibleLayers.has(e.layer)) return null;
             const col = strokeColorFor(e.layer);
@@ -594,7 +607,7 @@ export function DielineViewport({
                   : darkCanvas
                     ? '#CBD5E1'
                     : e.layer === 'TITLE_BLOCK'
-                      ? '#0F172A'
+                      ? '#16211B'
                       : '#334155';
               return (
                 <text
@@ -619,57 +632,46 @@ export function DielineViewport({
           })}
         </svg>
 
-        {/* Live Fold & Thickness Compensation Cross-Section Inset */}
-        {showCrossSection && (
-          <div
-            className={`absolute top-3 right-3 w-72 rounded-md border p-3 shadow-sm ${
-              darkCanvas
-                ? 'bg-slate-900/95 border-slate-700 text-slate-100'
-                : 'bg-white/95 border-slate-200 text-slate-900'
-            }`}
+        {/* Low Priority Pinnable Floating Frosted Card: Fold & Thickness Profile */}
+        <div className="absolute top-3 right-3 w-72 z-10">
+          <CollapsiblePanel
+            panelId="dieline.foldProfile"
+            title={
+              params.creaseMethod === 'v-groove'
+                ? '90° V-Groove Profile'
+                : 'Double-Crease Profile'
+            }
+            priority="low"
+            variant="card"
+            summary={`T=${formatDim(params.boardThickness, params.unit, 2)}${params.unit}`}
+            bodyClassName="p-3"
           >
-            <div className="flex items-center justify-between mb-2">
-              <span className="text-xs font-semibold">
-                {params.creaseMethod === 'v-groove'
-                  ? '90° V-Groove Cross-Section'
-                  : 'Double-Crease Compensation'}
-              </span>
-              <span className="font-mono text-[11px] text-blue-600 font-medium tabular-nums">
-                T={formatDim(params.boardThickness, params.unit, 2)}
-                {params.unit}
-              </span>
-            </div>
-
             <svg viewBox="0 0 240 84" className="w-full h-20 block">
               {params.creaseMethod === 'v-groove' ? (
                 <>
-                  {/* Greyboard slab with milled V-notch */}
                   <polygon
                     points="12,18 96,18 120,46 144,18 228,18 228,54 12,54"
-                    fill={darkCanvas ? '#1E293B' : '#E2E8F0'}
-                    stroke={darkCanvas ? '#64748B' : '#475569'}
+                    fill="#DCE5DD"
+                    stroke="#4B5D52"
                     strokeWidth="1.2"
                   />
-                  {/* Remaining web indicator */}
                   <line x1="120" y1="46" x2="120" y2="54" stroke="#0891B2" strokeWidth="1.5" strokeDasharray="2 1.5" />
-                  {/* Kerf span arrow */}
                   <line x1="96" y1="12" x2="144" y2="12" stroke="#0891B2" strokeWidth="1.2" />
                   <line x1="96" y1="8" x2="96" y2="18" stroke="#0891B2" strokeWidth="0.9" />
                   <line x1="144" y1="8" x2="144" y2="18" stroke="#0891B2" strokeWidth="0.9" />
                   <text x="120" y="9" textAnchor="middle" fontSize="8.5" fontFamily="JetBrains Mono" fill="#0891B2">
                     KERF {formatDim(dieline.compensationSummary.vGrooveKerf, params.unit, 2)}{params.unit}
                   </text>
-                  <text x="20" y="70" fontSize="8" fontFamily="JetBrains Mono" fill={darkCanvas ? '#94A3B8' : '#475569'}>
+                  <text x="20" y="70" fontSize="8" fontFamily="JetBrains Mono" fill="#4B5D52">
                     DEPTH: {formatDim(dieline.compensationSummary.vGrooveDepth, params.unit, 2)}{params.unit} · WEB: {formatDim(params.vGrooveWeb, params.unit, 2)}{params.unit}
                   </text>
                 </>
               ) : (
                 <>
-                  {/* Double-crease heavy board cross-section */}
                   <path
                     d="M 12,24 L 92,24 Q 98,30 104,24 L 136,24 Q 142,30 148,24 L 228,24 L 228,52 L 12,52 Z"
-                    fill={darkCanvas ? '#1E293B' : '#E2E8F0'}
-                    stroke={darkCanvas ? '#64748B' : '#475569'}
+                    fill="#DCE5DD"
+                    stroke="#4B5D52"
                     strokeWidth="1.2"
                   />
                   <line x1="98" y1="14" x2="98" y2="56" stroke="#2563EB" strokeWidth="1.2" strokeDasharray="3 2" />
@@ -678,54 +680,54 @@ export function DielineViewport({
                   <text x="120" y="9" textAnchor="middle" fontSize="8.5" fontFamily="JetBrains Mono" fill="#2563EB">
                     GAP Δ = {formatDim(dieline.compensationSummary.doubleCreaseGap, params.unit, 2)}{params.unit}
                   </text>
-                  <text x="20" y="70" fontSize="8" fontFamily="JetBrains Mono" fill={darkCanvas ? '#94A3B8' : '#475569'}>
+                  <text x="20" y="70" fontSize="8" fontFamily="JetBrains Mono" fill="#4B5D52">
                     K={params.kFactor.toFixed(2)} · 90° BA={formatDim(dieline.compensationSummary.bendAllowance, params.unit, 2)}{params.unit}
                   </text>
                 </>
               )}
             </svg>
-          </div>
-        )}
+          </CollapsiblePanel>
+        </div>
       </div>
 
-      {/* Bottom Engineering Readout Bar */}
-      <div className="bg-white border-t border-slate-200 px-4 py-2.5 flex flex-wrap items-center justify-between gap-6 text-xs shrink-0">
+      {/* Bottom Frosted Engineering Readout Bar */}
+      <div className="sage-glass border-t border-[#3a4a41] px-4 py-2.5 flex flex-wrap items-center justify-between gap-6 text-xs shrink-0">
         <div className="flex flex-wrap items-center gap-6">
           <div>
-            <span className="text-slate-500 mr-2">Parts</span>
-            <span className="font-mono font-semibold text-slate-900 tabular-nums">
+            <span className="text-[#93a497] mr-2">Parts</span>
+            <span className="font-mono font-semibold text-[#dce4dd] tabular-nums">
               {dieline.components.map((c) => c.code).join(' · ')}
             </span>
           </div>
           <div>
-            <span className="text-slate-500 mr-2">Primary Blank</span>
-            <span className="font-mono font-semibold text-slate-900 tabular-nums">
+            <span className="text-[#93a497] mr-2">Primary Blank</span>
+            <span className="font-mono font-semibold text-[#dce4dd] tabular-nums">
               {dieline.components[0]
                 ? `${formatDim(dieline.components[0].flatBlankWidth, params.unit, 1)} × ${formatDim(dieline.components[0].flatBlankHeight, params.unit, 1)} ${params.unit}`
                 : '—'}
             </span>
           </div>
           <div>
-            <span className="text-slate-500 mr-2">Cut Length</span>
-            <span className="font-mono font-semibold text-slate-900 tabular-nums">
+            <span className="text-[#93a497] mr-2">Cut Length</span>
+            <span className="font-mono font-semibold text-[#dce4dd] tabular-nums">
               {formatDim(totals.totalCut, params.unit, 1)} {params.unit}
             </span>
           </div>
           <div>
-            <span className="text-slate-500 mr-2">Crease / Groove</span>
-            <span className="font-mono font-semibold text-slate-900 tabular-nums">
+            <span className="text-[#93a497] mr-2">Crease / Groove</span>
+            <span className="font-mono font-semibold text-[#dce4dd] tabular-nums">
               {formatDim(totals.totalCrease, params.unit, 1)} {params.unit}
             </span>
           </div>
           <div>
-            <span className="text-slate-500 mr-2">Net Board Area</span>
-            <span className="font-mono font-semibold text-slate-900 tabular-nums">
+            <span className="text-[#93a497] mr-2">Net Board Area</span>
+            <span className="font-mono font-semibold text-[#dce4dd] tabular-nums">
               {totals.totalArea.toFixed(4)} m²
             </span>
           </div>
         </div>
-        <div className="text-[11px] text-slate-500 hidden md:block">
-          Drag to pan · Scroll to zoom · 1:1 true physical coordinates
+        <div className="text-[11px] text-[#93a497] hidden md:block">
+          Drag to pan · Scroll to zoom · 1:1 physical coordinates
         </div>
       </div>
     </div>

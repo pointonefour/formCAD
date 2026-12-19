@@ -1,5 +1,5 @@
 import { BoxParams, WrapTargetId } from '../types/dieline';
-import { computeRteMetrics } from './presets';
+import { computeDrawerMetrics, computeRteMetrics } from './presets';
 
 export interface Vec3 {
   x: number;
@@ -615,6 +615,7 @@ export function buildBox3DScene(
   wallFoldRad: number;
   flapFoldRad: number;
   cavityRootTransform: Mat4;
+  drawerCavityTransforms?: Mat4[];
   compartmentSeatProgress: number;
 } {
   const T = params.boardThickness;
@@ -1583,14 +1584,19 @@ export function buildBox3DScene(
     };
   }
 
-  // Drawer & Rigid Sleeve:
-  // Unfolded sleeve spans X from -(panelTopW/2 + panelSideW + glueLapW) to +(panelTopW/2 + panelSideW + panelTopW)
-  const trayOuterL = params.length + 2 * T;
-  const trayOuterW = params.width + 2 * T;
-  const trayOuterH = params.height + T;
-  const sleeveInnerL = trayOuterL + 2 * wT + 2 * clear;
-  const sleeveInnerH = trayOuterH + 2 * wT + T + 2 * clear;
-  const sleeveLength = trayOuterW + 2 * wT + 1.0;
+  // Drawer & Rigid Sleeve (Single or Multi-Drawer with Clash-Free Staged Choreography):
+  const dm = computeDrawerMetrics(params);
+  const {
+    count: drawerCount,
+    trayOuterL,
+    trayOuterW,
+    trayOuterH,
+    sleeveInnerL,
+    sleeveInnerH,
+    sleeveLength,
+    slotOffsets,
+    dividers,
+  } = dm;
 
   const bendAllowance = (Math.PI / 2) * params.kFactor * T;
   const panelTopW = isVGroove ? sleeveInnerL + 2 * T : sleeveInnerL + bendAllowance;
@@ -1598,65 +1604,205 @@ export function buildBox3DScene(
   const gap = isVGroove ? 0 : T;
   const glueLapW = Math.max(4, params.glueFlapLength);
 
-  // Sleeve stays grounded at X=0, Z=0; Drawer flat-folds on left (-X); Compartment sits flat on right (+X)
-  const drawerFlatX = -(panelTopW * 0.5 + panelSideW + glueLapW + trayOuterL * 0.5 + trayOuterH + 34);
-  const compFlatX = +(panelTopW * 0.5 + panelSideW + panelTopW + params.length * 0.5 + 34);
+  // Sleeve folds grounded at X=0, Z=0 (0..38% when multi-drawer, 0..54% when single drawer)
+  const sleeveEnd = drawerCount > 1 ? 38 : 54;
+  const sScale = sleeveEnd / 54;
+  const sleeveLeftFold = easeInOut(simProgress / (18 * sScale)) * (Math.PI / 2);
+  const sleeveFlapFold = easeInOut((simProgress - 16 * sScale) / (16 * sScale)) * (Math.PI / 2);
+  const sleeveRightFold = easeInOut((simProgress - 30 * sScale) / (12 * sScale)) * (Math.PI / 2);
+  const sleeveTopFold = easeInOut((simProgress - 40 * sScale) / (14 * sScale)) * (Math.PI / 2);
+  const sleeveRoot = matTranslate(-panelTopW / 2, 0, 0);
 
-  const pDrLong = easeInOut(simProgress / 18);
-  const pDrFlap = easeInOut((simProgress - 16) / 16);
-  const pDrShort = easeInOut((simProgress - 32) / 18);
+  // Flat-fold staging geometry (guaranteed zero overlap between adjacent drawers & sleeve)
+  const trayFlatHalfW = trayOuterL * 0.5 + trayOuterH;
+  const drawerStepX = trayOuterL + 2 * trayOuterH + 18;
+  const drawerBaseFlatX = -(panelTopW * 0.5 + panelSideW + glueLapW + trayFlatHalfW + 30);
 
-  // Compartment: lifts 90° UP from +X pad -> travels horizontally over folded Drawer -> drops 90° DOWN inside Drawer
-  const compPos = stagedPickPlace(
-    simProgress,
-    48,
-    53,
-    59,
-    64,
-    { x: compFlatX, y: 0, z: 0 },
-    { x: drawerFlatX, y: T, z: 0 },
-    Math.max(trayOuterH, sleeveInnerH) + 28
-  );
+  const compStepX = params.length + 24;
+  const compBaseFlatX = +(panelTopW * 0.5 + panelSideW + panelTopW + params.length * 0.5 + 30);
 
-  // Drawer + Compartment staged entry/exit:
-  // 64..73%: Drawer pulls straight forward +Z (0 -> sleeveClearZ) clearing sleeve opening lane
-  // 73..82%: Drawer aligns horizontally along X (drawerFlatX -> 0) and rises slightly to sleeve floor Y = T + wT + clear
-  // 82..100%: Drawer slides strictly -Z (90° normal to the sleeve's +Z opening facet, zero X/Y drift!) into sleeve
-  const sleeveClearZ = sleeveLength + 26;
-  const pOutLane = easeInOut((simProgress - 64) / 9);
-  const pAlignX = easeInOut((simProgress - 73) / 9);
-  const pAxialSlideIn = easeInOut((simProgress - 82) / 18);
+  const sleeveClearZ = sleeveLength + 28;
+  const drawerCavityTransforms: Mat4[] = [];
 
-  const drawerX = drawerFlatX * (1 - pAlignX);
-  const drawerY = (T + wT + clear) * pAlignX;
-  const drawerZ = sleeveClearZ * pOutLane * (1 - pAxialSlideIn);
+  let avgLong = 0;
+  let avgShort = 0;
+  let avgFlap = 0;
+  let lastSeatProgress = 0;
 
-  const drawerTray = buildFoldingTray({
-    rootTransform: matTranslate(drawerX, drawerY, drawerZ),
-    innerL: params.length,
-    innerW: params.width,
-    innerH: params.height,
-    T,
-    isVGroove,
-    kFactor: params.kFactor,
-    glueFlapLength: params.glueFlapLength,
-    flapOrientation: 'east-west',
-    wallFoldRad: ((pDrLong + pDrShort) * 0.5) * (Math.PI / 2),
-    longWallFoldRad: pDrLong * (Math.PI / 2),
-    shortWallFoldRad: pDrShort * (Math.PI / 2),
-    flapFoldRad: pDrFlap * (Math.PI / 2),
-    boardColor: '#E2E8F0',
-    flapColor: flapCol,
-    edgeColor: '#475569',
-    partGroup: 'base',
-    objectPrefix: 'DRAWER_01',
-    wrapTarget: 'base',
-    wrapThickness: wT,
-    wrapTurnIn: params.wrapTurnIn,
-    isFlippedLid: false,
-  });
-  allSlabs.push(...drawerTray.slabs);
-  allHinges.push(...drawerTray.hinges);
+  if (drawerCount === 1) {
+    // Exact classic single-drawer timing
+    const drawerFlatX = drawerBaseFlatX;
+    const compFlatX = compBaseFlatX;
+
+    const pDrLong = easeInOut(simProgress / 18);
+    const pDrFlap = easeInOut((simProgress - 16) / 16);
+    const pDrShort = easeInOut((simProgress - 32) / 18);
+    avgLong = pDrLong;
+    avgShort = pDrShort;
+    avgFlap = pDrFlap;
+
+    const compPos = stagedPickPlace(
+      simProgress,
+      48,
+      53,
+      59,
+      64,
+      { x: compFlatX, y: 0, z: 0 },
+      { x: drawerFlatX, y: T, z: 0 },
+      Math.max(trayOuterH, sleeveInnerH) + 28
+    );
+
+    const pOutLane = easeInOut((simProgress - 64) / 9);
+    const pAlignX = easeInOut((simProgress - 73) / 9);
+    const pAxialSlideIn = easeInOut((simProgress - 82) / 18);
+
+    const drawerX = drawerFlatX * (1 - pAlignX);
+    const drawerY = (T + wT + clear) * pAlignX;
+    const drawerZ = sleeveClearZ * pOutLane * (1 - pAxialSlideIn);
+
+    const drawerTray = buildFoldingTray({
+      rootTransform: matTranslate(drawerX, drawerY, drawerZ),
+      innerL: params.length,
+      innerW: params.width,
+      innerH: params.height,
+      T,
+      isVGroove,
+      kFactor: params.kFactor,
+      glueFlapLength: params.glueFlapLength,
+      flapOrientation: 'east-west',
+      wallFoldRad: ((pDrLong + pDrShort) * 0.5) * (Math.PI / 2),
+      longWallFoldRad: pDrLong * (Math.PI / 2),
+      shortWallFoldRad: pDrShort * (Math.PI / 2),
+      flapFoldRad: pDrFlap * (Math.PI / 2),
+      boardColor: '#E2E8F0',
+      flapColor: flapCol,
+      edgeColor: '#475569',
+      partGroup: 'base',
+      objectPrefix: 'DRAWER_01',
+      wrapTarget: 'base',
+      wrapThickness: wT,
+      wrapTurnIn: params.wrapTurnIn,
+      isFlippedLid: false,
+    });
+    allSlabs.push(...drawerTray.slabs);
+    allHinges.push(...drawerTray.hinges);
+
+    const activeCompX = compPos.pDown < 1 ? compPos.x : drawerX;
+    const activeCompY = compPos.pDown < 1 ? compPos.y : drawerY + T;
+    const activeCompZ = compPos.pDown < 1 ? compPos.z : drawerZ;
+    drawerCavityTransforms.push(matTranslate(activeCompX, activeCompY, activeCompZ));
+    lastSeatProgress = compPos.pDown;
+  } else {
+    // Multi-drawer clash-free choreography:
+    //  - 0..30%:  All N drawers fold simultaneously on non-overlapping -X staging lanes
+    //  - 0..38%:  Outer sleeve folds around X=0, Y=0, Z=0
+    //  - 34..42%: Internal divider shelves slide straight in from -Z (opposite side of drawers!)
+    //  - 28..56%: Each compartment lifts high over the sleeve one-by-one (0..N-1) and seats inside its drawer
+    //  - 56..100%: Drawers enter strictly sequentially (0..N-1):
+    //      Phase A: pull straight forward +Z to sleeveClearZ (clear of all parked drawers & sleeve!)
+    //      Phase B: glide +X to slotOffsets[i].x and lift Y to slotOffsets[i].y (at Z = sleeveClearZ)
+    //      Phase C: slide strictly -Z along its own dedicated bay straight into the sleeve
+    const compWinStart = 28;
+    const compWinSpan = 28 / drawerCount;
+    const slideWinStart = 56;
+    const slideWinSpan = 44 / drawerCount;
+
+    const pDrLong = easeInOut(simProgress / 12);
+    const pDrFlap = easeInOut((simProgress - 10) / 10);
+    const pDrShort = easeInOut((simProgress - 18) / 12);
+    avgLong = pDrLong;
+    avgShort = pDrShort;
+    avgFlap = pDrFlap;
+
+    const drawerCols = Math.min(2, drawerCount);
+    const compCols = Math.min(2, drawerCount);
+
+    for (let i = 0; i < drawerCount; i++) {
+      // Dedicated non-overlapping X lane (never crosses another drawer when pulling +Z)
+      const drawerFlatX = drawerBaseFlatX - i * drawerStepX;
+      // Compact compartment grid on +X (lifts straight up over everything)
+      const compCol = i % compCols;
+      const compRow = Math.floor(i / compCols);
+      const compFlatX = compBaseFlatX + compCol * compStepX;
+      const compFlatZ = (compRow - (Math.ceil(drawerCount / compCols) - 1) * 0.5) * (params.width + 24);
+      // Slight elevation separation per compartment index prevents any mid-air graze
+      const liftY = Math.max(trayOuterH, sleeveInnerH) + 30 + (i % drawerCols) * 16;
+
+      const cw0 = compWinStart + i * compWinSpan;
+      const compPos = stagedPickPlace(
+        simProgress,
+        cw0,
+        cw0 + compWinSpan * 0.28,
+        cw0 + compWinSpan * 0.72,
+        cw0 + compWinSpan,
+        { x: compFlatX, y: 0, z: compFlatZ },
+        { x: drawerFlatX, y: T, z: 0 },
+        liftY
+      );
+
+      const sw0 = slideWinStart + i * slideWinSpan;
+      const pOutLane = easeInOut((simProgress - sw0) / (slideWinSpan * 0.28));
+      const pAlign = easeInOut((simProgress - (sw0 + slideWinSpan * 0.28)) / (slideWinSpan * 0.30));
+      const pAxialSlideIn = easeInOut((simProgress - (sw0 + slideWinSpan * 0.58)) / (slideWinSpan * 0.42));
+
+      const slot = slotOffsets[i] ?? { x: 0, y: T + wT + clear };
+      const drawerX = drawerFlatX + (slot.x - drawerFlatX) * pAlign;
+      const drawerY = slot.y * pAlign;
+      const drawerZ = sleeveClearZ * pOutLane * (1 - pAxialSlideIn);
+
+      const drawerTray = buildFoldingTray({
+        rootTransform: matTranslate(drawerX, drawerY, drawerZ),
+        innerL: params.length,
+        innerW: params.width,
+        innerH: params.height,
+        T,
+        isVGroove,
+        kFactor: params.kFactor,
+        glueFlapLength: params.glueFlapLength,
+        flapOrientation: 'east-west',
+        wallFoldRad: ((pDrLong + pDrShort) * 0.5) * (Math.PI / 2),
+        longWallFoldRad: pDrLong * (Math.PI / 2),
+        shortWallFoldRad: pDrShort * (Math.PI / 2),
+        flapFoldRad: pDrFlap * (Math.PI / 2),
+        boardColor: i % 2 === 0 ? '#E2E8F0' : '#DCE4E8',
+        flapColor: flapCol,
+        edgeColor: '#475569',
+        partGroup: 'base',
+        objectPrefix: `DRAWER_0${i + 1}`,
+        wrapTarget: 'base',
+        wrapThickness: wT,
+        wrapTurnIn: params.wrapTurnIn,
+        isFlippedLid: false,
+      });
+      allSlabs.push(...drawerTray.slabs);
+      allHinges.push(...drawerTray.hinges);
+
+      const activeCompX = compPos.pDown < 1 ? compPos.x : drawerX;
+      const activeCompY = compPos.pDown < 1 ? compPos.y : drawerY + T;
+      const activeCompZ = compPos.pDown < 1 ? compPos.z : drawerZ;
+      drawerCavityTransforms.push(matTranslate(activeCompX, activeCompY, activeCompZ));
+      lastSeatProgress = compPos.pDown;
+    }
+
+    // Internal rigid divider shelves / walls slide in gently from -Z (34..46%) — zero clash with +Z drawers!
+    const pDivSlide = easeInOut((simProgress - 34) / 12);
+    const divBackZ = -(sleeveLength + 24) * (1 - pDivSlide);
+    for (const d of dividers) {
+      allSlabs.push({
+        x0: d.x0,
+        x1: d.x1,
+        y0: d.y0,
+        y1: d.y1,
+        z0: d.z0 + divBackZ,
+        z1: d.z1 + divBackZ,
+        m: matIdentity(),
+        color: '#CBD5E1',
+        edgeColor: '#475569',
+        partGroup: 'sleeve',
+        objectName: d.label,
+      });
+    }
+  }
 
   const sTopW = sleeveInnerL + 2 * T;
   const sSideW = sleeveInnerH + 2 * T;
@@ -1675,13 +1821,6 @@ export function buildBox3DScene(
     (xMm + sSheetW / 2) / sSheetW,
     (yMm + sSheetH / 2) / sSheetH,
   ];
-
-  // Sleeve folds at X=0, Y=0, Z=0 before Drawer enters (0..54%)
-  const sleeveLeftFold = easeInOut(simProgress / 18) * (Math.PI / 2);
-  const sleeveFlapFold = easeInOut((simProgress - 16) / 16) * (Math.PI / 2);
-  const sleeveRightFold = easeInOut((simProgress - 30) / 12) * (Math.PI / 2);
-  const sleeveTopFold = easeInOut((simProgress - 40) / 14) * (Math.PI / 2);
-  const sleeveRoot = matTranslate(-panelTopW / 2, 0, 0);
 
   allSlabs.push({
     x0: 0,
@@ -1805,18 +1944,19 @@ export function buildBox3DScene(
     objectName: 'SLEEVE_01_GlueLap',
   });
 
-  // Once Drawer is aligned & sliding in (pOutLane > 0), Compartment follows Drawer directly along (drawerX, drawerY + T, drawerZ)
-  const activeCompX = compPos.pDown < 1 ? compPos.x : drawerX;
-  const activeCompY = compPos.pDown < 1 ? compPos.y : drawerY + T;
-  const activeCompZ = drawerZ;
+  const spreadX =
+    drawerCount > 1
+      ? Math.abs(drawerBaseFlatX - (drawerCount - 1) * drawerStepX) + compBaseFlatX + params.length * 1.5
+      : sCoreW + trayOuterL * 2 + 120;
 
   return {
     slabs: allSlabs,
     hinges: allHinges,
-    sceneScaleRef: Math.max(sCoreW + trayOuterL * 2 + 120, sleeveLength * 2.2, 340),
-    wallFoldRad: ((pDrLong + pDrShort) * 0.5) * (Math.PI / 2),
-    flapFoldRad: pDrFlap * (Math.PI / 2),
-    cavityRootTransform: matTranslate(activeCompX, activeCompY, activeCompZ),
-    compartmentSeatProgress: compPos.pDown,
+    sceneScaleRef: Math.max(spreadX * 0.78, sleeveInnerH * 2.4, sleeveLength * 2.2, 340),
+    wallFoldRad: ((avgLong + avgShort) * 0.5) * (Math.PI / 2),
+    flapFoldRad: avgFlap * (Math.PI / 2),
+    cavityRootTransform: drawerCavityTransforms[0] ?? matIdentity(),
+    drawerCavityTransforms,
+    compartmentSeatProgress: lastSeatProgress,
   };
 }

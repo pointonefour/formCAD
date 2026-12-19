@@ -11,6 +11,8 @@ export const DEFAULT_BOX_PARAMS: BoxParams = {
   magneticFlap: 45,
   thumbNotchRadius: 10,
   rteBottomSeal: 'tuck',
+  drawerCount: 1,
+  drawerLayout: 'vertical',
   boardThickness: 2.0,
   creaseMethod: 'v-groove',
   vGrooveAngle: 90,
@@ -270,6 +272,143 @@ export function computeRteMetrics(params: BoxParams): RteMetrics {
     yBotCover,
     yBotGlue,
     yBotTip,
+  };
+}
+
+export function getDrawerCount(params: Pick<BoxParams, 'style' | 'drawerCount'>): number {
+  if (params.style !== 'drawer') return 1;
+  return Math.max(1, Math.min(6, Math.round(params.drawerCount ?? 1)));
+}
+
+export interface DrawerMetrics {
+  count: number;
+  layout: 'vertical' | 'horizontal';
+  T: number;
+  wT: number;
+  clear: number;
+  trayOuterL: number;
+  trayOuterW: number;
+  trayOuterH: number;
+  trayWrappedL: number;
+  trayWrappedH: number;
+  dividerT: number;
+  sleeveInnerL: number;
+  sleeveInnerH: number;
+  sleeveLength: number;
+  panelTopOuter: number;
+  panelSideOuter: number;
+  slotOffsets: Array<{ x: number; y: number }>;
+  dividers: Array<{
+    x0: number;
+    x1: number;
+    y0: number;
+    y1: number;
+    z0: number;
+    z1: number;
+    label: string;
+  }>;
+}
+
+/**
+ * Shared multi-drawer sleeve geometry metrics synchronized across
+ * 2D CAD dieline, Wrap UV layout, and clash-free 3D assembly animation.
+ */
+export function computeDrawerMetrics(params: BoxParams): DrawerMetrics {
+  const count = getDrawerCount(params);
+  const layout: 'vertical' | 'horizontal' =
+    params.drawerLayout === 'horizontal' ? 'horizontal' : 'vertical';
+  const T = params.boardThickness;
+  const wT = params.wrapThickness;
+  const clear = params.fitClearance;
+
+  const trayOuterL = params.length + 2 * T;
+  const trayOuterW = params.width + 2 * T;
+  const trayOuterH = params.height + T;
+  const trayWrappedL = trayOuterL + 2 * wT;
+  const trayWrappedH = trayOuterH + 2 * wT;
+  const dividerT = count > 1 ? T : 0;
+
+  let sleeveInnerL: number;
+  let sleeveInnerH: number;
+  const sleeveLength = trayOuterW + 2 * wT + 1.0;
+
+  const slotOffsets: Array<{ x: number; y: number }> = [];
+  const dividers: DrawerMetrics['dividers'] = [];
+
+  if (layout === 'horizontal') {
+    sleeveInnerL =
+      count * trayWrappedL + (count - 1) * dividerT + (count + 1) * clear;
+    sleeveInnerH = trayWrappedH + T + 2 * clear;
+
+    const pitchX = trayWrappedL + clear + dividerT;
+    const startX = -sleeveInnerL / 2 + clear + trayWrappedL / 2;
+    const slotY = T + wT + clear;
+
+    for (let i = 0; i < count; i++) {
+      const cx = startX + i * pitchX;
+      slotOffsets.push({ x: cx, y: slotY });
+      if (i < count - 1) {
+        const dx0 = cx + trayWrappedL / 2 + clear * 0.5;
+        dividers.push({
+          x0: dx0,
+          x1: dx0 + dividerT,
+          y0: T,
+          y1: T + sleeveInnerH,
+          z0: -sleeveLength / 2 + 1,
+          z1: sleeveLength / 2 - 1,
+          label: `DIVIDER_V_${i + 1}`,
+        });
+      }
+    }
+  } else {
+    // Vertical stack (default): N drawers stacked along Y inside a single tall rigid sleeve
+    sleeveInnerL = trayWrappedL + 2 * clear;
+    sleeveInnerH =
+      count * trayWrappedH + (count - 1) * dividerT + (count + 1) * clear + T;
+
+    const pitchY = trayWrappedH + clear + dividerT;
+    const startY = T + wT + clear;
+
+    for (let i = 0; i < count; i++) {
+      const sy = startY + i * pitchY;
+      slotOffsets.push({ x: 0, y: sy });
+      if (i < count - 1) {
+        const dy0 = T + clear + (i + 1) * trayWrappedH + i * (dividerT + clear) + clear * 0.5;
+        dividers.push({
+          x0: -sleeveInnerL / 2 + 0.3,
+          x1: sleeveInnerL / 2 - 0.3,
+          y0: dy0,
+          y1: dy0 + dividerT,
+          z0: -sleeveLength / 2 + 1,
+          z1: sleeveLength / 2 - 1,
+          label: `DIVIDER_H_${i + 1}`,
+        });
+      }
+    }
+  }
+
+  const panelTopOuter = sleeveInnerL + 2 * T;
+  const panelSideOuter = sleeveInnerH + 2 * T;
+
+  return {
+    count,
+    layout,
+    T,
+    wT,
+    clear,
+    trayOuterL,
+    trayOuterW,
+    trayOuterH,
+    trayWrappedL,
+    trayWrappedH,
+    dividerT,
+    sleeveInnerL,
+    sleeveInnerH,
+    sleeveLength,
+    panelTopOuter,
+    panelSideOuter,
+    slotOffsets,
+    dividers,
   };
 }
 

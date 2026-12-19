@@ -1,13 +1,30 @@
 @import "tailwindcss";
 
 @theme {
+  --font-display: "Outfit", "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif;
   --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  --color-sage-canvas: #1c2520;
+  --color-sage-mist: #242f29;
+  --color-sage-surface: #2a3730;
+  --color-sage-border: #3a4a41;
+  --color-sage-ink: #d7dfd8;
+  --color-sage-muted: #93a397;
+  --color-sage-accent: #3f6351;
+  --color-sage-accent-hover: #4d7561;
 }
 
 @layer base {
   html {
     font-family: var(--font-sans);
+    color: #d7dfd8;
+    background-color: #1c2520;
+    color-scheme: dark;
+  }
+
+  h1, h2, h3, .font-display {
+    font-family: var(--font-display);
   }
 
   input[type="number"]::-webkit-inner-spin-button,
@@ -19,8 +36,69 @@
   input[type="number"] {
     -moz-appearance: textfield;
   }
+
+  select option {
+    background-color: #242f29;
+    color: #d7dfd8;
+  }
+}
+
+/* Calm low-value pine-slate sage atmosphere — zero glare for long CAD sessions */
+.sage-atmosphere {
+  background-color: #1c2520;
+  background-image:
+    radial-gradient(circle at 14% 12%, rgba(62, 92, 76, 0.24) 0%, transparent 46%),
+    radial-gradient(circle at 86% 84%, rgba(50, 76, 63, 0.22) 0%, transparent 48%),
+    radial-gradient(circle at 50% 48%, rgba(42, 56, 48, 0.28) 0%, transparent 65%);
+}
+
+/* Frosted low-value glass surfaces for HTML panels, sidebars, headers, and modals (never over WebGL) */
+.sage-glass {
+  background-color: rgba(34, 45, 39, 0.82);
+  backdrop-filter: blur(18px) saturate(112%);
+  -webkit-backdrop-filter: blur(18px) saturate(112%);
+}
+
+.sage-glass-subtle {
+  background-color: rgba(29, 39, 34, 0.78);
+  backdrop-filter: blur(12px) saturate(108%);
+  -webkit-backdrop-filter: blur(12px) saturate(108%);
+}
+
+/* Frosted-look mineral HUD surface safe for active WebGL canvas overlays (no backdrop-filter stall) */
+.sage-hud-surface {
+  background-color: rgba(31, 41, 36, 0.92);
+  box-shadow:
+    0 12px 30px -10px rgba(8, 14, 11, 0.55),
+    inset 0 1px 0 rgba(215, 223, 216, 0.08);
 }
 
 .tabular-nums {
   font-variant-numeric: tabular-nums;
+}
+
+/* Minimal calm dark-sage scrollbar */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(147, 163, 151, 0.24);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(95, 134, 113, 0.48);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
 }

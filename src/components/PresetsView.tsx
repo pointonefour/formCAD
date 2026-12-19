@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { BookmarkPlus, Trash2, ArrowUpRight } from 'lucide-react';
 import { BoxParams, SavedPreset } from '../types/dieline';
 import { formatDim } from '../engine/presets';
+import { CollapsiblePanel } from './ui/CollapsiblePanel';
 
 interface PresetsViewProps {
   currentParams: BoxParams;
@@ -43,74 +44,84 @@ export function PresetsView({
   };
 
   return (
-    <div className="flex-1 bg-slate-50 h-[calc(100vh-3.5rem)] overflow-y-auto p-6 lg:p-8">
-      <div className="max-w-5xl mx-auto space-y-8">
-        <div>
-          <h1 className="text-2xl font-bold text-slate-900">Packaging Specification Library</h1>
-          <p className="text-sm text-slate-600 mt-1">
+    <div className="flex-1 sage-atmosphere h-[calc(100vh-3.5rem)] overflow-y-auto p-6 lg:p-8">
+      <div className="max-w-5xl mx-auto space-y-6">
+        <div className="pb-4 border-b border-[#3a4a41]">
+          <h1 className="font-display text-2xl font-bold text-[#dce4dd] tracking-tight">
+            Packaging Specification Library
+          </h1>
+          <p className="text-sm text-[#a2b3a6] mt-1">
             Load industry-standard rigid box and folding carton templates or save your active dimensions locally.
           </p>
         </div>
 
-        {/* Save Active Configuration */}
-        <form
-          onSubmit={handleSave}
-          className="bg-white border border-slate-200 rounded-md p-4 flex flex-wrap items-end gap-3"
+        {/* Save Active Configuration (Low Priority Collapsible) */}
+        <CollapsiblePanel
+          panelId="presets.save"
+          title="Save Active Configuration"
+          priority="low"
+          variant="card"
+          summary={currentParams.partNumber}
         >
-          <label className="flex-1 min-w-[200px]">
-            <span className="text-xs font-medium text-slate-700 block mb-1">Specification Name</span>
-            <input
-              type="text"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder="e.g. Custom Serum Shoulder Box"
-              className="w-full h-9 px-3 text-sm text-slate-900 bg-slate-50 border border-slate-200 rounded focus:outline-none focus:bg-white focus:border-blue-600"
-            />
-          </label>
-          <label className="flex-1 min-w-[200px]">
-            <span className="text-xs font-medium text-slate-700 block mb-1">Notes (Optional)</span>
-            <input
-              type="text"
-              value={notes}
-              onChange={(e) => setNotes(e.target.value)}
-              placeholder="Board grade, finish, client reference..."
-              className="w-full h-9 px-3 text-sm text-slate-900 bg-slate-50 border border-slate-200 rounded focus:outline-none focus:bg-white focus:border-blue-600"
-            />
-          </label>
-          <button
-            type="submit"
-            className="inline-flex items-center gap-2 h-9 px-4 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded transition-colors cursor-pointer whitespace-nowrap"
-          >
-            <BookmarkPlus className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>Save Current Spec</span>
-          </button>
-        </form>
+          <form onSubmit={handleSave} className="flex flex-wrap items-end gap-3">
+            <label className="flex-1 min-w-[200px]">
+              <span className="text-xs font-medium text-[#aebfae] block mb-1">Specification Name</span>
+              <input
+                type="text"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="e.g. Custom Serum Shoulder Box"
+                className="w-full h-9 px-3 text-sm text-[#dce4dd] bg-[#28362e]/92 border border-[#405147] rounded-lg focus:outline-none focus:bg-[#2d3d34] focus:border-[#638f78]"
+              />
+            </label>
+            <label className="flex-1 min-w-[200px]">
+              <span className="text-xs font-medium text-[#aebfae] block mb-1">Notes (Optional)</span>
+              <input
+                type="text"
+                value={notes}
+                onChange={(e) => setNotes(e.target.value)}
+                placeholder="Board grade, finish, client reference..."
+                className="w-full h-9 px-3 text-sm text-[#dce4dd] bg-[#28362e]/92 border border-[#405147] rounded-lg focus:outline-none focus:bg-[#2d3d34] focus:border-[#638f78]"
+              />
+            </label>
+            <button
+              type="submit"
+              className="inline-flex items-center gap-2 h-9 px-4 text-xs font-semibold text-white bg-[#3f6351] hover:bg-[#4d7561] rounded-lg transition-colors cursor-pointer whitespace-nowrap shadow-xs"
+            >
+              <BookmarkPlus className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Save Current Spec</span>
+            </button>
+          </form>
+        </CollapsiblePanel>
 
         {/* Custom Saved Specs */}
-        <section>
-          <h2 className="text-sm font-semibold text-slate-900 mb-3">
-            Saved Custom Specifications ({customPresets.length})
-          </h2>
+        <CollapsiblePanel
+          panelId="presets.custom"
+          title="Saved Custom Specifications"
+          priority="high"
+          variant="card"
+          summary={`${customPresets.length}`}
+        >
           {customPresets.length === 0 ? (
-            <div className="bg-white border border-slate-200 rounded-md p-6 text-sm text-slate-500">
-              No custom specifications saved yet. Adjust dimensions in Dieline Studio and save your configuration above.
+            <div className="bg-[#27352d]/88 border border-[#3a4a41] rounded-lg p-5 text-sm text-[#8c9e90]">
+              No custom specifications saved yet. Expand "Save Active Configuration" above to archive your active dimensions.
             </div>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
               {customPresets.map((preset) => (
                 <div
                   key={preset.id}
-                  className="bg-white border border-slate-200 rounded-md p-4 flex items-center justify-between gap-4"
+                  className="bg-[#28362e]/92 border border-[#3a4a41] rounded-lg p-4 flex items-center justify-between gap-4 hover:border-[#9DB5A3] transition-colors"
                 >
                   <div className="min-w-0">
-                    <div className="text-sm font-semibold text-slate-900 truncate">{preset.name}</div>
-                    <div className="text-xs text-slate-500 font-mono mt-0.5 truncate">{preset.description}</div>
+                    <div className="text-sm font-semibold text-[#dce4dd] truncate">{preset.name}</div>
+                    <div className="text-xs text-[#8c9e90] font-mono mt-0.5 truncate">{preset.description}</div>
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
                     <button
                       type="button"
                       onClick={() => onLoadPreset(preset.params)}
-                      className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-blue-700 bg-blue-50 hover:bg-blue-100 rounded border border-blue-200 cursor-pointer"
+                      className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-[#c9e0d3] bg-[#293830] hover:bg-[#D2E4D6] rounded-lg border border-[#2D5A47]/25 cursor-pointer"
                     >
                       <span>Load</span>
                       <ArrowUpRight className="w-3.5 h-3.5" aria-hidden="true" />
@@ -118,7 +129,7 @@ export function PresetsView({
                     <button
                       type="button"
                       onClick={() => onDeletePreset(preset.id)}
-                      className="p-1.5 text-slate-400 hover:text-red-600 rounded border border-slate-200 hover:border-red-200 cursor-pointer"
+                      className="p-1.5 text-[#7c8f81] hover:text-red-600 rounded-lg border border-[#3a4a41] hover:border-red-200 cursor-pointer"
                       aria-label={`Delete ${preset.name}`}
                     >
                       <Trash2 className="w-3.5 h-3.5" />
@@ -128,27 +139,30 @@ export function PresetsView({
               ))}
             </div>
           )}
-        </section>
+        </CollapsiblePanel>
 
         {/* Standard Reference Templates */}
-        <section>
-          <h2 className="text-sm font-semibold text-slate-900 mb-3">
-            Reference Box &amp; Carton Templates
-          </h2>
+        <CollapsiblePanel
+          panelId="presets.builtin"
+          title="Reference Box & Carton Templates"
+          priority="high"
+          variant="card"
+          summary={`${builtinPresets.length}`}
+        >
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
             {builtinPresets.map((preset) => (
               <div
                 key={preset.id}
-                className="bg-white border border-slate-200 rounded-md p-4 flex items-center justify-between gap-4"
+                className="bg-[#28362e]/92 border border-[#3a4a41] rounded-lg p-4 flex items-center justify-between gap-4 hover:border-[#9DB5A3] transition-colors"
               >
                 <div className="min-w-0">
-                  <div className="text-sm font-semibold text-slate-900 truncate">{preset.name}</div>
-                  <div className="text-xs text-slate-500 font-mono mt-0.5 truncate">{preset.description}</div>
+                  <div className="text-sm font-semibold text-[#dce4dd] truncate">{preset.name}</div>
+                  <div className="text-xs text-[#8c9e90] font-mono mt-0.5 truncate">{preset.description}</div>
                 </div>
                 <button
                   type="button"
                   onClick={() => onLoadPreset(preset.params)}
-                  className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-slate-800 bg-slate-100 hover:bg-slate-200 rounded border border-slate-200 shrink-0 cursor-pointer"
+                  className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-[#d3ddd4] bg-[#26322b] hover:bg-[#DFEAE1] rounded-lg border border-[#3a4a41] shrink-0 cursor-pointer"
                 >
                   <span>Load Template</span>
                   <ArrowUpRight className="w-3.5 h-3.5" aria-hidden="true" />
@@ -156,7 +170,7 @@ export function PresetsView({
               </div>
             ))}
           </div>
-        </section>
+        </CollapsiblePanel>
       </div>
     </div>
   );

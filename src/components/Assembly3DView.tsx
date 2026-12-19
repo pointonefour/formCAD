@@ -14,11 +14,13 @@ import {
   PackageOpen,
   Camera,
   Package,
+  SlidersHorizontal,
 } from 'lucide-react';
 import {
   BoxParams,
   CompartmentMeshState,
   CompartmentMode,
+  DrawerCompartmentConfig,
   FoamDesignState,
   ImportedMeshMeta,
   PaperCompartmentBody,
@@ -57,6 +59,7 @@ import {
   AaPipelineInfo,
   createAaPipeline,
 } from '../utils/threeAaComposer';
+import { CollapsiblePanel, PinnableDropdown } from './ui/CollapsiblePanel';
 
 interface Assembly3DViewProps {
   params: BoxParams;
@@ -69,6 +72,7 @@ interface Assembly3DViewProps {
   paperBodies?: PaperCompartmentBody[];
   paperMesh?: CompartmentMeshState;
   foamState?: FoamDesignState;
+  drawerCompartments?: DrawerCompartmentConfig[];
   importedMeshes?: ImportedMeshMeta[];
   importedMeshObjectsRef?: React.MutableRefObject<Map<string, THREE.Group>>;
 }
@@ -150,6 +154,7 @@ export function Assembly3DView({
   paperBodies,
   paperMesh,
   foamState,
+  drawerCompartments,
   importedMeshes = [],
   importedMeshObjectsRef,
 }: Assembly3DViewProps) {
@@ -202,6 +207,7 @@ export function Assembly3DView({
     wallFoldRad,
     flapFoldRad,
     cavityRootTransform,
+    drawerCavityTransforms,
   } = useMemo(
     () => buildBox3DScene(params, simProgress, showFlapsHighlight),
     [params, simProgress, showFlapsHighlight]
@@ -304,9 +310,9 @@ export function Assembly3DView({
     container.appendChild(renderer.domElement);
 
     const scene = new THREE.Scene();
-    const bgColor = new THREE.Color('#94a3b8');
+    const bgColor = new THREE.Color('#46534c');
     scene.background = bgColor;
-    scene.fog = new THREE.Fog('#94a3b8', sceneScaleRef * 5.2, sceneScaleRef * 14);
+    scene.fog = new THREE.Fog('#46534c', sceneScaleRef * 5.2, sceneScaleRef * 14);
 
     const pmremGen = new THREE.PMREMGenerator(renderer);
     const roomEnv = new RoomEnvironment();
@@ -1127,283 +1133,338 @@ export function Assembly3DView({
       ctx.hingeGroup.add(hLines);
     }
 
-    // 3. Internal Compartment (Multibody Paper Compartments or Foam Cuboid) visible across all 0..100% phases
-    const cavMat4 = new THREE.Matrix4();
-    mat4ToThree(cavityRootTransform, cavMat4);
-    ctx.cavityGroup.matrixAutoUpdate = false;
-    ctx.cavityGroup.matrix.copy(cavMat4);
+    // 3. Internal Compartment(s) (Single or Multi-Drawer Per-Slot Paper/Foam) across all 0..100% phases
+    ctx.cavityGroup.matrixAutoUpdate = true;
+    ctx.cavityGroup.matrix.identity();
+    ctx.cavityGroup.position.set(0, 0, 0);
+    ctx.cavityGroup.rotation.set(0, 0, 0);
+    ctx.cavityGroup.scale.set(1, 1, 1);
     ctx.cavityGroup.updateMatrixWorld(true);
 
+    const buildSlotList = (): Array<{
+      transform: Mat4;
+      mode: CompartmentMode;
+      bodies?: PaperCompartmentBody[];
+      fallbackMesh?: CompartmentMeshState;
+      foam?: FoamDesignState;
+      products: ImportedMeshMeta[];
+    }> => {
+      if (
+        params.style === 'drawer' &&
+        drawerCompartments &&
+        drawerCompartments.length > 0 &&
+        drawerCavityTransforms &&
+        drawerCavityTransforms.length > 0
+      ) {
+        return drawerCavityTransforms.map((tMat, idx) => {
+          const cfg = drawerCompartments[idx] ?? drawerCompartments[0];
+          return {
+            transform: tMat,
+            mode: cfg.mode,
+            bodies: cfg.paperBodies,
+            fallbackMesh: cfg.paperBodies[0]?.mesh,
+            foam: cfg.foamState,
+            products: cfg.importedMeshes ?? [],
+          };
+        });
+      }
+      return [
+        {
+          transform: cavityRootTransform,
+          mode: compartmentMode,
+          bodies: paperBodies,
+          fallbackMesh: paperMesh,
+          foam: foamState,
+          products: importedMeshes,
+        },
+      ];
+    };
+
     if (showCompartment) {
-      const activeBodies: Array<{ colorHex: string; mesh: CompartmentMeshState }> =
-        compartmentMode === 'paper'
-          ? paperBodies && paperBodies.length > 0
-            ? paperBodies.filter((b) => b.visible)
-            : paperMesh
-              ? [{ colorHex: '#f5ebd6', mesh: paperMesh }]
-              : []
-          : [];
+      const slotList = buildSlotList();
+      const { innerL, innerW } = getCavityInteriorBounds(params);
 
-      if (compartmentMode === 'paper' && activeBodies.length > 0) {
-        const cutSegs: number[] = [];
-        const creaseSegs: number[] = [];
+      for (const slot of slotList) {
+        const slotGroup = new THREE.Group();
+        const slotMat4 = new THREE.Matrix4();
+        mat4ToThree(slot.transform, slotMat4);
+        slotGroup.matrixAutoUpdate = false;
+        slotGroup.matrix.copy(slotMat4);
+        ctx.cavityGroup.add(slotGroup);
 
-        for (const body of activeBodies) {
-          const bodyMesh = body.mesh;
-          const paperT = Math.max(
-            0.2,
-            Math.min(6.0, bodyMesh.paperThicknessMm ?? Math.min(params.boardThickness, 3.0))
-          );
-          const bodyMat = new THREE.MeshStandardMaterial({
-            color: body.colorHex,
-            roughness: 0.78,
-            metalness: 0.02,
-            side: paperT >= 0.35 ? THREE.FrontSide : THREE.DoubleSide,
-            polygonOffset: true,
-            polygonOffsetFactor: 1,
-            polygonOffsetUnits: 1,
-          });
-          ctx.dynamicPaperMaterials.push(bodyMat);
+        const activeBodies: Array<{ colorHex: string; mesh: CompartmentMeshState }> =
+          slot.mode === 'paper'
+            ? slot.bodies && slot.bodies.length > 0
+              ? slot.bodies.filter((b) => b.visible)
+              : slot.fallbackMesh
+                ? [{ colorHex: '#f5ebd6', mesh: slot.fallbackMesh }]
+                : []
+            : [];
 
-          for (const face of Object.values(bodyMesh.faces)) {
-            const { basis, clipped } = getFaceCutoutsInLocal2D(bodyMesh, face);
-            const validLoops = clipped.outerLoops.filter((loop) => loop.length >= 3);
-            if (validLoops.length === 0) continue;
+        if (slot.mode === 'paper' && activeBodies.length > 0) {
+          const cutSegs: number[] = [];
+          const creaseSegs: number[] = [];
 
-            const shapes: THREE.Shape[] = validLoops.map((loop) => {
-              const s = new THREE.Shape();
-              s.moveTo(loop[0].x, loop[0].y);
-              for (let i = 1; i < loop.length; i++) s.lineTo(loop[i].x, loop[i].y);
-              s.closePath();
-              return s;
+          for (const body of activeBodies) {
+            const bodyMesh = body.mesh;
+            const paperT = Math.max(
+              0.2,
+              Math.min(6.0, bodyMesh.paperThicknessMm ?? Math.min(params.boardThickness, 3.0))
+            );
+            const bodyMat = new THREE.MeshStandardMaterial({
+              color: body.colorHex,
+              roughness: 0.78,
+              metalness: 0.02,
+              side: paperT >= 0.35 ? THREE.FrontSide : THREE.DoubleSide,
+              polygonOffset: true,
+              polygonOffsetFactor: 1,
+              polygonOffsetUnits: 1,
             });
+            ctx.dynamicPaperMaterials.push(bodyMat);
 
-            for (const hole of clipped.holes) {
-              const ownerIdx = getSmallestEnclosingLoopIndex2D(hole.center, validLoops);
-              if (ownerIdx >= 0) {
-                const p = new THREE.Path();
-                p.absarc(hole.center.x, hole.center.y, hole.r, 0, Math.PI * 2, true);
-                shapes[ownerIdx].holes.push(p);
+            for (const face of Object.values(bodyMesh.faces)) {
+              const { basis, clipped } = getFaceCutoutsInLocal2D(bodyMesh, face);
+              const validLoops = clipped.outerLoops.filter((loop) => loop.length >= 3);
+              if (validLoops.length === 0) continue;
+
+              const shapes: THREE.Shape[] = validLoops.map((loop) => {
+                const s = new THREE.Shape();
+                s.moveTo(loop[0].x, loop[0].y);
+                for (let i = 1; i < loop.length; i++) s.lineTo(loop[i].x, loop[i].y);
+                s.closePath();
+                return s;
+              });
+
+              for (const hole of clipped.holes) {
+                const ownerIdx = getSmallestEnclosingLoopIndex2D(hole.center, validLoops);
+                if (ownerIdx >= 0) {
+                  const p = new THREE.Path();
+                  p.absarc(hole.center.x, hole.center.y, hole.r, 0, Math.PI * 2, true);
+                  shapes[ownerIdx].holes.push(p);
+                }
+              }
+              for (const pHole of clipped.polyHoles) {
+                if (pHole.ring.length < 3) continue;
+                const ownerIdx = getSmallestEnclosingLoopIndex2D(pHole.ring[0], validLoops);
+                if (ownerIdx >= 0) {
+                  const p = new THREE.Path();
+                  p.moveTo(pHole.ring[0].x, pHole.ring[0].y);
+                  for (let i = 1; i < pHole.ring.length; i++) p.lineTo(pHole.ring[i].x, pHole.ring[i].y);
+                  p.closePath();
+                  shapes[ownerIdx].holes.push(p);
+                }
+              }
+
+              if (!wireframe) {
+                const sheetGeo =
+                  paperT >= 0.35
+                    ? new THREE.ExtrudeGeometry(shapes, {
+                        depth: paperT,
+                        bevelEnabled: false,
+                        curveSegments: 16,
+                      })
+                    : new THREE.ShapeGeometry(shapes, 20);
+                if (paperT >= 0.35) {
+                  sheetGeo.translate(0, 0, -paperT * 0.5);
+                }
+                const posAttr = sheetGeo.getAttribute('position');
+                for (let i = 0; i < posAttr.count; i++) {
+                  const lx = posAttr.getX(i);
+                  const ly = posAttr.getY(i);
+                  const lz = posAttr.getZ(i);
+                  posAttr.setXYZ(
+                    i,
+                    basis.origin.x + basis.uAxis.x * lx + basis.vAxis.x * ly + basis.normal.x * lz,
+                    basis.origin.y + basis.uAxis.y * lx + basis.vAxis.y * ly + basis.normal.y * lz,
+                    basis.origin.z + basis.uAxis.z * lx + basis.vAxis.z * ly + basis.normal.z * lz
+                  );
+                }
+                posAttr.needsUpdate = true;
+                sheetGeo.computeVertexNormals();
+                const fMesh = new THREE.Mesh(sheetGeo, bodyMat);
+                fMesh.castShadow = true;
+                fMesh.receiveShadow = true;
+                slotGroup.add(fMesh);
+              }
+
+              const halfT = paperT >= 0.35 ? paperT * 0.5 : 0;
+              const nLift = halfT + 0.14;
+              const liftSigns = paperT >= 0.35 ? [1, -1] : [1];
+              const local2DTo3D = (lx: number, ly: number, sign = 1): [number, number, number] => [
+                basis.origin.x + basis.uAxis.x * lx + basis.vAxis.x * ly + basis.normal.x * (nLift * sign),
+                basis.origin.y + basis.uAxis.y * lx + basis.vAxis.y * ly + basis.normal.y * (nLift * sign),
+                basis.origin.z + basis.uAxis.z * lx + basis.vAxis.z * ly + basis.normal.z * (nLift * sign),
+              ];
+
+              for (const hole of clipped.holes) {
+                const segs = 28;
+                for (const sign of liftSigns) {
+                  for (let s = 0; s < segs; s++) {
+                    const a0 = (s / segs) * Math.PI * 2;
+                    const a1 = ((s + 1) / segs) * Math.PI * 2;
+                    cutSegs.push(
+                      ...local2DTo3D(hole.center.x + Math.cos(a0) * hole.r, hole.center.y + Math.sin(a0) * hole.r, sign),
+                      ...local2DTo3D(hole.center.x + Math.cos(a1) * hole.r, hole.center.y + Math.sin(a1) * hole.r, sign)
+                    );
+                  }
+                }
+              }
+              for (const pHole of clipped.polyHoles) {
+                if (pHole.ring.length < 3) continue;
+                for (const sign of liftSigns) {
+                  for (let i = 0; i < pHole.ring.length; i++) {
+                    const va = pHole.ring[i];
+                    const vb = pHole.ring[(i + 1) % pHole.ring.length];
+                    cutSegs.push(...local2DTo3D(va.x, va.y, sign), ...local2DTo3D(vb.x, vb.y, sign));
+                  }
+                }
               }
             }
-            for (const pHole of clipped.polyHoles) {
-              if (pHole.ring.length < 3) continue;
-              const ownerIdx = getSmallestEnclosingLoopIndex2D(pHole.ring[0], validLoops);
-              if (ownerIdx >= 0) {
-                const p = new THREE.Path();
-                p.moveTo(pHole.ring[0].x, pHole.ring[0].y);
-                for (let i = 1; i < pHole.ring.length; i++) p.lineTo(pHole.ring[i].x, pHole.ring[i].y);
-                p.closePath();
-                shapes[ownerIdx].holes.push(p);
-              }
-            }
 
-            if (!wireframe) {
-              const sheetGeo =
-                paperT >= 0.35
-                  ? new THREE.ExtrudeGeometry(shapes, {
-                      depth: paperT,
-                      bevelEnabled: false,
-                      curveSegments: 16,
-                    })
-                  : new THREE.ShapeGeometry(shapes, 20);
-              if (paperT >= 0.35) {
-                sheetGeo.translate(0, 0, -paperT * 0.5);
-              }
-              const posAttr = sheetGeo.getAttribute('position');
-              for (let i = 0; i < posAttr.count; i++) {
-                const lx = posAttr.getX(i);
-                const ly = posAttr.getY(i);
-                const lz = posAttr.getZ(i);
-                posAttr.setXYZ(
-                  i,
-                  basis.origin.x + basis.uAxis.x * lx + basis.vAxis.x * ly + basis.normal.x * lz,
-                  basis.origin.y + basis.uAxis.y * lx + basis.vAxis.y * ly + basis.normal.y * lz,
-                  basis.origin.z + basis.uAxis.z * lx + basis.vAxis.z * ly + basis.normal.z * lz
-                );
-              }
-              posAttr.needsUpdate = true;
-              sheetGeo.computeVertexNormals();
-              const fMesh = new THREE.Mesh(sheetGeo, bodyMat);
-              fMesh.castShadow = true;
-              fMesh.receiveShadow = true;
-              ctx.cavityGroup.add(fMesh);
-            }
+            if (wireframe || outlineMode !== 'off') {
+              const halfT = paperT >= 0.35 ? paperT * 0.5 : 0;
+              const liftSigns = paperT >= 0.35 ? [1, -1] : [1];
+              for (const edge of Object.values(bodyMesh.edges)) {
+                const va = bodyMesh.vertices[edge.v0];
+                const vb = bodyMesh.vertices[edge.v1];
+                if (!va || !vb) continue;
 
-            const halfT = paperT >= 0.35 ? paperT * 0.5 : 0;
-            const nLift = halfT + 0.14;
-            const liftSigns = paperT >= 0.35 ? [1, -1] : [1];
-            const local2DTo3D = (lx: number, ly: number, sign = 1): [number, number, number] => [
-              basis.origin.x + basis.uAxis.x * lx + basis.vAxis.x * ly + basis.normal.x * (nLift * sign),
-              basis.origin.y + basis.uAxis.y * lx + basis.vAxis.y * ly + basis.normal.y * (nLift * sign),
-              basis.origin.z + basis.uAxis.z * lx + basis.vAxis.z * ly + basis.normal.z * (nLift * sign),
-            ];
-
-            for (const hole of clipped.holes) {
-              const segs = 28;
-              for (const sign of liftSigns) {
-                for (let s = 0; s < segs; s++) {
-                  const a0 = (s / segs) * Math.PI * 2;
-                  const a1 = ((s + 1) / segs) * Math.PI * 2;
-                  cutSegs.push(
-                    ...local2DTo3D(hole.center.x + Math.cos(a0) * hole.r, hole.center.y + Math.sin(a0) * hole.r, sign),
-                    ...local2DTo3D(hole.center.x + Math.cos(a1) * hole.r, hole.center.y + Math.sin(a1) * hole.r, sign)
+                let nx = 0;
+                let ny = 0;
+                let nz = 0;
+                for (const fid of edge.faceIds) {
+                  const f = bodyMesh.faces[fid];
+                  if (!f) continue;
+                  const b = computeFaceBasis3D(bodyMesh, f);
+                  nx += b.normal.x;
+                  ny += b.normal.y;
+                  nz += b.normal.z;
+                }
+                const nLen = Math.hypot(nx, ny, nz);
+                if (nLen > 0.1) {
+                  nx /= nLen;
+                  ny /= nLen;
+                  nz /= nLen;
+                } else {
+                  nx = 0;
+                  ny = 1;
+                  nz = 0;
+                }
+                let minDot = 1.0;
+                for (const fid of edge.faceIds) {
+                  const f = bodyMesh.faces[fid];
+                  if (!f) continue;
+                  const b = computeFaceBasis3D(bodyMesh, f);
+                  const d = Math.abs(nx * b.normal.x + ny * b.normal.y + nz * b.normal.z);
+                  if (d > 0.25 && d < minDot) minDot = d;
+                }
+                const cornerLift = paperT >= 0.35 ? halfT / minDot + 0.14 : 0.14;
+                const target = edge.isCut ? cutSegs : creaseSegs;
+                for (const sign of liftSigns) {
+                  const l = sign * cornerLift;
+                  target.push(
+                    va.x + nx * l,
+                    va.y + ny * l,
+                    va.z + nz * l,
+                    vb.x + nx * l,
+                    vb.y + ny * l,
+                    vb.z + nz * l
                   );
                 }
               }
             }
-            for (const pHole of clipped.polyHoles) {
-              if (pHole.ring.length < 3) continue;
-              for (const sign of liftSigns) {
-                for (let i = 0; i < pHole.ring.length; i++) {
-                  const va = pHole.ring[i];
-                  const vb = pHole.ring[(i + 1) % pHole.ring.length];
-                  cutSegs.push(...local2DTo3D(va.x, va.y, sign), ...local2DTo3D(vb.x, vb.y, sign));
+          }
+
+          if (cutSegs.length > 0 && (wireframe || outlineMode !== 'off')) {
+            const g = new THREE.BufferGeometry();
+            g.setAttribute('position', new THREE.Float32BufferAttribute(cutSegs, 3));
+            const cutLines = new THREE.LineSegments(g, ctx.paperCutMat);
+            cutLines.renderOrder = 10;
+            slotGroup.add(cutLines);
+          }
+          if (creaseSegs.length > 0 && (wireframe || outlineMode !== 'off')) {
+            const g = new THREE.BufferGeometry();
+            g.setAttribute('position', new THREE.Float32BufferAttribute(creaseSegs, 3));
+            const creaseLines = new THREE.LineSegments(g, ctx.paperCreaseMat);
+            creaseLines.renderOrder = 10;
+            slotGroup.add(creaseLines);
+          }
+        } else if (slot.mode === 'foam' && slot.foam) {
+          const tiers = buildFoamBooleanTiers(slot.foam, innerL, innerW);
+
+          for (const tier of tiers) {
+            if (tier.elevationY <= 0.2) continue;
+            const mat = tier.cutDepth === 0 ? ctx.foamMat : ctx.foamFloorMat;
+
+            for (const poly of tier.polygons) {
+              if (poly.outer.length < 3) continue;
+              const shape = new THREE.Shape();
+              poly.outer.forEach(([px, pz], idx) => {
+                if (idx === 0) shape.moveTo(px, -pz);
+                else shape.lineTo(px, -pz);
+              });
+              shape.closePath();
+
+              for (const holePts of poly.holes) {
+                if (holePts.length < 3) continue;
+                const hole = new THREE.Path();
+                holePts.forEach(([px, pz], idx) => {
+                  if (idx === 0) hole.moveTo(px, -pz);
+                  else hole.lineTo(px, -pz);
+                });
+                hole.closePath();
+                shape.holes.push(hole);
+              }
+
+              try {
+                const tierGeom = new THREE.ExtrudeGeometry(shape, {
+                  depth: tier.elevationY,
+                  bevelEnabled: false,
+                  curveSegments: 8,
+                });
+                tierGeom.rotateX(-Math.PI / 2);
+
+                if (!wireframe) {
+                  const tierMesh = new THREE.Mesh(tierGeom, mat);
+                  tierMesh.castShadow = tier.cutDepth === 0;
+                  tierMesh.receiveShadow = true;
+                  slotGroup.add(tierMesh);
                 }
-              }
-            }
-          }
 
-          if (wireframe || outlineMode !== 'off') {
-            const halfT = paperT >= 0.35 ? paperT * 0.5 : 0;
-            const liftSigns = paperT >= 0.35 ? [1, -1] : [1];
-            for (const edge of Object.values(bodyMesh.edges)) {
-              const va = bodyMesh.vertices[edge.v0];
-              const vb = bodyMesh.vertices[edge.v1];
-              if (!va || !vb) continue;
+                if (wireframe || compEdgeOpacity > 0) {
+                  const edgesGeo = new THREE.EdgesGeometry(tierGeom, 28);
+                  slotGroup.add(new THREE.LineSegments(edgesGeo, ctx.compEdgeMat));
+                }
 
-              let nx = 0;
-              let ny = 0;
-              let nz = 0;
-              for (const fid of edge.faceIds) {
-                const f = bodyMesh.faces[fid];
-                if (!f) continue;
-                const b = computeFaceBasis3D(bodyMesh, f);
-                nx += b.normal.x;
-                ny += b.normal.y;
-                nz += b.normal.z;
-              }
-              const nLen = Math.hypot(nx, ny, nz);
-              if (nLen > 0.1) {
-                nx /= nLen;
-                ny /= nLen;
-                nz /= nLen;
-              } else {
-                nx = 0;
-                ny = 1;
-                nz = 0;
-              }
-              let minDot = 1.0;
-              for (const fid of edge.faceIds) {
-                const f = bodyMesh.faces[fid];
-                if (!f) continue;
-                const b = computeFaceBasis3D(bodyMesh, f);
-                const d = Math.abs(nx * b.normal.x + ny * b.normal.y + nz * b.normal.z);
-                if (d > 0.25 && d < minDot) minDot = d;
-              }
-              const cornerLift = paperT >= 0.35 ? halfT / minDot + 0.14 : 0.14;
-              const target = edge.isCut ? cutSegs : creaseSegs;
-              for (const sign of liftSigns) {
-                const l = sign * cornerLift;
-                target.push(
-                  va.x + nx * l,
-                  va.y + ny * l,
-                  va.z + nz * l,
-                  vb.x + nx * l,
-                  vb.y + ny * l,
-                  vb.z + nz * l
-                );
+                if (wireframe) {
+                  tierGeom.dispose();
+                }
+              } catch {
+                // Skip malformed tier polygon cleanly
               }
             }
           }
         }
 
-        if (cutSegs.length > 0 && (wireframe || outlineMode !== 'off')) {
-          const g = new THREE.BufferGeometry();
-          g.setAttribute('position', new THREE.Float32BufferAttribute(cutSegs, 3));
-          const cutLines = new THREE.LineSegments(g, ctx.paperCutMat);
-          cutLines.renderOrder = 10;
-          ctx.cavityGroup.add(cutLines);
-        }
-        if (creaseSegs.length > 0 && (wireframe || outlineMode !== 'off')) {
-          const g = new THREE.BufferGeometry();
-          g.setAttribute('position', new THREE.Float32BufferAttribute(creaseSegs, 3));
-          const creaseLines = new THREE.LineSegments(g, ctx.paperCreaseMat);
-          creaseLines.renderOrder = 10;
-          ctx.cavityGroup.add(creaseLines);
-        }
-      } else if (compartmentMode === 'foam' && foamState) {
-        const { innerL, innerW } = getCavityInteriorBounds(params);
-        const tiers = buildFoamBooleanTiers(foamState, innerL, innerW);
-
-        for (const tier of tiers) {
-          if (tier.elevationY <= 0.2) continue;
-          const mat = tier.cutDepth === 0 ? ctx.foamMat : ctx.foamFloorMat;
-
-          for (const poly of tier.polygons) {
-            if (poly.outer.length < 3) continue;
-            const shape = new THREE.Shape();
-            poly.outer.forEach(([px, pz], idx) => {
-              if (idx === 0) shape.moveTo(px, -pz);
-              else shape.lineTo(px, -pz);
-            });
-            shape.closePath();
-
-            for (const holePts of poly.holes) {
-              if (holePts.length < 3) continue;
-              const hole = new THREE.Path();
-              holePts.forEach(([px, pz], idx) => {
-                if (idx === 0) hole.moveTo(px, -pz);
-                else hole.lineTo(px, -pz);
-              });
-              hole.closePath();
-              shape.holes.push(hole);
-            }
-
-            try {
-              const tierGeom = new THREE.ExtrudeGeometry(shape, {
-                depth: tier.elevationY,
-                bevelEnabled: false,
-                curveSegments: 8,
-              });
-              tierGeom.rotateX(-Math.PI / 2);
-
-              if (!wireframe) {
-                const tierMesh = new THREE.Mesh(tierGeom, mat);
-                tierMesh.castShadow = tier.cutDepth === 0;
-                tierMesh.receiveShadow = true;
-                ctx.cavityGroup.add(tierMesh);
-              }
-
-              if (wireframe || compEdgeOpacity > 0) {
-                const edgesGeo = new THREE.EdgesGeometry(tierGeom, 28);
-                ctx.cavityGroup.add(new THREE.LineSegments(edgesGeo, ctx.compEdgeMat));
-              }
-
-              if (wireframe) {
-                tierGeom.dispose();
-              }
-            } catch {
-              // Skip malformed tier polygon cleanly
-            }
+        // Optional imported product reference meshes riding inside this compartment slot
+        if (showProducts && slot.products.length > 0 && importedMeshObjectsRef) {
+          const prodContainer = new THREE.Group();
+          prodContainer.matrixAutoUpdate = false;
+          prodContainer.matrix.copy(slotMat4);
+          ctx.productsGroup.add(prodContainer);
+          for (const meta of slot.products) {
+            const srcGroup = importedMeshObjectsRef.current.get(meta.id);
+            if (!srcGroup) continue;
+            const clone = srcGroup.clone(true);
+            clone.position.set(meta.position[0], meta.position[1], meta.position[2]);
+            clone.rotation.set(
+              THREE.MathUtils.degToRad(meta.rotationDeg[0]),
+              THREE.MathUtils.degToRad(meta.rotationDeg[1]),
+              THREE.MathUtils.degToRad(meta.rotationDeg[2])
+            );
+            clone.scale.setScalar(meta.scale);
+            prodContainer.add(clone);
           }
-        }
-      }
-
-      // Optional imported product reference meshes riding inside the compartment
-      if (showProducts && importedMeshes.length > 0 && importedMeshObjectsRef) {
-        for (const meta of importedMeshes) {
-          const srcGroup = importedMeshObjectsRef.current.get(meta.id);
-          if (!srcGroup) continue;
-          const clone = srcGroup.clone(true);
-          clone.position.set(meta.position[0], meta.position[1], meta.position[2]);
-          clone.rotation.set(
-            THREE.MathUtils.degToRad(meta.rotationDeg[0]),
-            THREE.MathUtils.degToRad(meta.rotationDeg[1]),
-            THREE.MathUtils.degToRad(meta.rotationDeg[2])
-          );
-          clone.scale.setScalar(meta.scale);
-          ctx.productsGroup.add(clone);
         }
       }
     }
@@ -1418,6 +1479,7 @@ export function Assembly3DView({
     slabs,
     hinges,
     cavityRootTransform,
+    drawerCavityTransforms,
     simProgress,
     wireframe,
     outlineMode,
@@ -1429,6 +1491,7 @@ export function Assembly3DView({
     paperBodies,
     paperMesh,
     foamState,
+    drawerCompartments,
     params,
     importedMeshes,
     importedMeshObjectsRef,
@@ -1570,116 +1633,27 @@ export function Assembly3DView({
     outlineMode === 'fine' ? 'Outlines: Fine' : outlineMode === 'minimal' ? 'Outlines: Light' : 'Outlines: Off';
 
   return (
-    <div className="flex-1 flex flex-col bg-slate-50 h-[calc(100vh-3.5rem)] overflow-hidden">
-      {/* Top Toolbar */}
-      <div className="h-11 bg-white border-b border-slate-200 px-4 flex items-center justify-between gap-3 shrink-0 overflow-x-auto">
-        <div className="flex items-center gap-2.5 shrink-0">
-          <span className="text-xs font-semibold text-slate-900">
+    <div className="flex-1 flex flex-col bg-[#E8EEE9] h-[calc(100vh-3.5rem)] overflow-hidden">
+      {/* Top Frosted Toolbar (High-priority toggles + Pinnable Camera & Render dropdown) */}
+      <div className="h-12 sage-glass border-b border-[#3a4a41] px-4 flex items-center justify-between gap-3 shrink-0 z-20">
+        <div className="flex items-center gap-2.5 shrink-0 min-w-0">
+          <span className="font-display text-xs font-semibold text-[#dce4dd] whitespace-nowrap">
             3D Folding &amp; Assembly
           </span>
-          <span className="text-slate-300">·</span>
-          <span className="text-xs font-mono text-blue-700 font-medium tabular-nums">
+          <span className="text-[#9AB0A0]" aria-hidden="true">·</span>
+          <span className="text-xs font-mono text-[#9ac3ad] font-medium tabular-nums truncate">
             {phaseLabel}
           </span>
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
-          {/* Quick Camera Presets (repeat-click flips Top↔Bottom, Front↔Back, Side↔Side) */}
-          <div className="hidden xl:flex items-center gap-0.5 p-0.5 bg-slate-100 rounded border border-slate-200">
-            {(
-              [
-                { id: 'iso', label: 'Iso', title: 'Isometric View', isActive: cameraPresetState.active === 'iso' },
-                {
-                  id: 'top',
-                  label: cameraPresetState.active === '-y' ? 'Bottom' : 'Top',
-                  title: 'Click again to toggle Top (+Y) ↔ Bottom (-Y)',
-                  isActive: cameraPresetState.active === '+y' || cameraPresetState.active === '-y',
-                },
-                {
-                  id: 'front',
-                  label: cameraPresetState.active === '-z' ? 'Back' : 'Front',
-                  title: 'Click again to toggle Front (+Z) ↔ Back (-Z)',
-                  isActive: cameraPresetState.active === '+z' || cameraPresetState.active === '-z',
-                },
-                {
-                  id: 'side',
-                  label: cameraPresetState.active === '-x' ? 'Side L' : cameraPresetState.active === '+x' ? 'Side R' : 'Side',
-                  title: 'Click again to toggle Right (+X) ↔ Left (-X)',
-                  isActive: cameraPresetState.active === '+x' || cameraPresetState.active === '-x',
-                },
-                {
-                  id: 'corner',
-                  label: 'Corner',
-                  title: 'Corner Inspection View',
-                  isActive: cameraPresetState.active === 'corner',
-                },
-              ] as const
-            ).map((cam) => (
-              <button
-                key={cam.id}
-                type="button"
-                title={cam.title}
-                onClick={() => handleTogglePresetGroup(cam.id)}
-                className={`px-2 py-0.5 text-[11px] font-medium rounded-sm transition-colors cursor-pointer ${
-                  cam.isActive
-                    ? 'bg-slate-800 text-white'
-                    : 'text-slate-700 hover:bg-white'
-                }`}
-              >
-                {cam.label}
-              </button>
-            ))}
-          </div>
-
-          <button
-            type="button"
-            onClick={() => setProjectionMode((m) => (m === 'persp' ? 'ortho' : 'persp'))}
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded border cursor-pointer transition-colors whitespace-nowrap ${
-              projectionMode === 'ortho'
-                ? 'bg-sky-50 border-sky-300 text-sky-900'
-                : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
-            }`}
-            title="Switch between Perspective and Orthographic camera"
-          >
-            <Camera className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>{projectionMode === 'persp' ? 'Persp' : 'Ortho'}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setShowCompartment((v) => !v)}
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded border cursor-pointer transition-colors whitespace-nowrap ${
-              showCompartment
-                ? 'bg-indigo-50 border-indigo-200 text-indigo-800'
-                : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
-            }`}
-          >
-            <Layers className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>Compartment</span>
-          </button>
-
-          {importedMeshes.length > 0 && (
-            <button
-              type="button"
-              onClick={() => setShowProducts((v) => !v)}
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded border cursor-pointer transition-colors whitespace-nowrap ${
-                showProducts
-                  ? 'bg-violet-50 border-violet-200 text-violet-800'
-                  : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
-              }`}
-            >
-              <Package className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Products ({importedMeshes.length})</span>
-            </button>
-          )}
-
           <button
             type="button"
             onClick={() => setHideLidForPeek((v) => !v)}
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded border cursor-pointer transition-colors whitespace-nowrap ${
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg border cursor-pointer transition-colors whitespace-nowrap ${
               hideLidForPeek
-                ? 'bg-sky-50 border-sky-300 text-sky-900'
-                : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
+                ? 'bg-[#2b3c33] border-[#577c68] text-[#c9e0d3]'
+                : 'bg-[#27352d]/88 border-[#3a4a41] text-[#c4d0c6] hover:bg-[#36483e]'
             }`}
           >
             <PackageOpen className="w-3.5 h-3.5" aria-hidden="true" />
@@ -1688,72 +1662,180 @@ export function Assembly3DView({
 
           <button
             type="button"
+            onClick={() => setShowCompartment((v) => !v)}
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg border cursor-pointer transition-colors whitespace-nowrap ${
+              showCompartment
+                ? 'bg-[#2b3c33] border-[#577c68] text-[#c9e0d3]'
+                : 'bg-[#27352d]/88 border-[#3a4a41] text-[#c4d0c6] hover:bg-[#36483e]'
+            }`}
+          >
+            <Layers className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>Compartment</span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => setShowWrapArtwork((v) => !v)}
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded border cursor-pointer transition-colors whitespace-nowrap ${
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg border cursor-pointer transition-colors whitespace-nowrap ${
               showWrapArtwork
-                ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
-                : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
+                ? 'bg-[#2b3c33] border-[#577c68] text-[#c9e0d3]'
+                : 'bg-[#27352d]/88 border-[#3a4a41] text-[#c4d0c6] hover:bg-[#36483e]'
             }`}
           >
             <Palette className="w-3.5 h-3.5" aria-hidden="true" />
             <span>Wrap</span>
           </button>
 
-          <button
-            type="button"
-            onClick={onOpenWrapStudio}
-            className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded transition-colors cursor-pointer whitespace-nowrap"
-          >
-            <span>Edit Wrap</span>
-          </button>
+          {importedMeshes.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setShowProducts((v) => !v)}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg border cursor-pointer transition-colors whitespace-nowrap ${
+                showProducts
+                  ? 'bg-[#2b3c33] border-[#577c68] text-[#c9e0d3]'
+                  : 'bg-[#27352d]/88 border-[#3a4a41] text-[#c4d0c6] hover:bg-[#36483e]'
+              }`}
+            >
+              <Package className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Products ({importedMeshes.length})</span>
+            </button>
+          )}
 
-          <button
-            type="button"
-            onClick={() => setShowFlapsHighlight((v) => !v)}
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded border cursor-pointer transition-colors whitespace-nowrap ${
-              showFlapsHighlight
-                ? 'bg-amber-50 border-amber-200 text-amber-800'
-                : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
-            }`}
+          {/* Low-priority Camera & Render tools grouped inside a Pinnable Dropdown */}
+          <PinnableDropdown
+            panelId="assembly3d.cameraRender"
+            label="Camera & Render"
+            icon={<SlidersHorizontal className="w-3.5 h-3.5 text-[#9ac3ad]" />}
+            overWebGL={true}
+            widthClass="w-80"
           >
-            <span>Flaps</span>
-          </button>
+            <div className="space-y-3 text-xs">
+              <div>
+                <div className="flex items-center justify-between mb-1.5">
+                  <span className="text-[11px] font-medium text-[#a2b3a6]">Camera Presets</span>
+                  <button
+                    type="button"
+                    onClick={() => setProjectionMode((m) => (m === 'persp' ? 'ortho' : 'persp'))}
+                    className={`inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium rounded-md border cursor-pointer ${
+                      projectionMode === 'ortho'
+                        ? 'bg-[#3f6351] border-[#557c68] text-white'
+                        : 'bg-[#34453c] border-[#3a4a41] text-[#c4d0c6] hover:bg-[#F3F7F3]'
+                    }`}
+                  >
+                    <Camera className="w-3 h-3" />
+                    <span>{projectionMode === 'persp' ? 'Perspective' : 'Orthographic'}</span>
+                  </button>
+                </div>
+                <div className="grid grid-cols-5 gap-1 p-1 bg-[#26332c] rounded-lg border border-[#3a4a41]">
+                  {(
+                    [
+                      { id: 'iso', label: 'Iso', title: 'Isometric View', isActive: cameraPresetState.active === 'iso' },
+                      {
+                        id: 'top',
+                        label: cameraPresetState.active === '-y' ? 'Bottom' : 'Top',
+                        title: 'Click again to toggle Top (+Y) ↔ Bottom (-Y)',
+                        isActive: cameraPresetState.active === '+y' || cameraPresetState.active === '-y',
+                      },
+                      {
+                        id: 'front',
+                        label: cameraPresetState.active === '-z' ? 'Back' : 'Front',
+                        title: 'Click again to toggle Front (+Z) ↔ Back (-Z)',
+                        isActive: cameraPresetState.active === '+z' || cameraPresetState.active === '-z',
+                      },
+                      {
+                        id: 'side',
+                        label: cameraPresetState.active === '-x' ? 'Side L' : cameraPresetState.active === '+x' ? 'Side R' : 'Side',
+                        title: 'Click again to toggle Right (+X) ↔ Left (-X)',
+                        isActive: cameraPresetState.active === '+x' || cameraPresetState.active === '-x',
+                      },
+                      {
+                        id: 'corner',
+                        label: 'Corner',
+                        title: 'Corner Inspection View',
+                        isActive: cameraPresetState.active === 'corner',
+                      },
+                    ] as const
+                  ).map((cam) => (
+                    <button
+                      key={cam.id}
+                      type="button"
+                      title={cam.title}
+                      onClick={() => handleTogglePresetGroup(cam.id)}
+                      className={`py-1 text-[11px] font-medium rounded-md transition-colors cursor-pointer ${
+                        cam.isActive
+                          ? 'bg-[#3f6351] text-white'
+                          : 'text-[#c4d0c6] hover:bg-[#36483e]'
+                      }`}
+                    >
+                      {cam.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
 
-          <button
-            type="button"
-            onClick={cycleOutlineMode}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded border bg-white border-slate-200 text-slate-700 hover:bg-slate-50 cursor-pointer transition-colors whitespace-nowrap"
-            title="Cycle edge outline weight (Fine → Light → Off)"
-          >
-            <span>{outlineButtonLabel}</span>
-          </button>
+              <div className="pt-2 border-t border-[#34433a]">
+                <span className="text-[11px] font-medium text-[#a2b3a6] block mb-1.5">
+                  Shading &amp; Inspection
+                </span>
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={cycleOutlineMode}
+                    className="px-2.5 py-1.5 text-[11px] font-medium rounded-lg border bg-[#34453c] border-[#3a4a41] text-[#dce4dd] hover:bg-[#F3F7F3] cursor-pointer text-left"
+                  >
+                    {outlineButtonLabel}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setWireframe((w) => !w)}
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-medium rounded-lg border cursor-pointer ${
+                      wireframe
+                        ? 'bg-[#2b3c33] border-[#577c68] text-[#c9e0d3]'
+                        : 'bg-[#34453c] border-[#3a4a41] text-[#dce4dd] hover:bg-[#F3F7F3]'
+                    }`}
+                  >
+                    <Box className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>{wireframe ? 'Wireframe' : 'Solid PBR'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowFlapsHighlight((v) => !v)}
+                    className={`px-2.5 py-1.5 text-[11px] font-medium rounded-lg border cursor-pointer text-left ${
+                      showFlapsHighlight
+                        ? 'bg-[#352e1e] border-[#746036] text-[#e8cf97]'
+                        : 'bg-[#34453c] border-[#3a4a41] text-[#c4d0c6] hover:bg-[#F3F7F3]'
+                    }`}
+                  >
+                    Highlight Glue Flaps
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => animateToPreset(CAMERA_PRESETS[0])}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-medium text-[#c4d0c6] bg-[#34453c] border border-[#3a4a41] hover:bg-[#F3F7F3] rounded-lg cursor-pointer"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Reset Camera</span>
+                  </button>
+                </div>
+              </div>
 
-          <button
-            type="button"
-            onClick={() => setWireframe((w) => !w)}
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded border cursor-pointer transition-colors whitespace-nowrap ${
-              wireframe
-                ? 'bg-blue-50 border-blue-200 text-blue-700'
-                : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
-            }`}
-          >
-            <Box className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>{wireframe ? 'Wireframe' : 'Solid'}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => animateToPreset(CAMERA_PRESETS[0])}
-            className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-slate-600 hover:text-slate-900 bg-white border border-slate-200 rounded cursor-pointer whitespace-nowrap"
-          >
-            <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>Reset</span>
-          </button>
+              <div className="pt-2 border-t border-[#34433a] flex items-center justify-between">
+                <span className="text-[11px] text-[#93a497]">Customize surface graphics</span>
+                <button
+                  type="button"
+                  onClick={onOpenWrapStudio}
+                  className="px-2.5 py-1 text-[11px] font-semibold text-[#9ac3ad] bg-[#2b3c33] hover:bg-[#35493e] border border-[#577c68] rounded-lg cursor-pointer"
+                >
+                  Open Wrap Studio
+                </button>
+              </div>
+            </div>
+          </PinnableDropdown>
 
           <button
             type="button"
             onClick={onExport3D}
-            className="inline-flex items-center gap-1.5 px-3 py-1 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded transition-colors cursor-pointer whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#3f6351] hover:bg-[#4d7561] rounded-lg transition-colors cursor-pointer whitespace-nowrap shadow-xs"
           >
             <Download className="w-3.5 h-3.5" aria-hidden="true" />
             <span>Export 3D</span>
@@ -1762,7 +1844,7 @@ export function Assembly3DView({
       </div>
 
       {/* Interactive Three.js Viewport */}
-      <div className="flex-1 relative select-none bg-slate-400 overflow-hidden">
+      <div className="flex-1 relative select-none bg-[#3e4b44] overflow-hidden">
         <div
           ref={viewportRef}
           className="w-full h-full cursor-grab active:cursor-grabbing"
@@ -1778,100 +1860,113 @@ export function Assembly3DView({
         </div>
 
         {webglError && (
-          <div className="absolute inset-0 flex items-center justify-center bg-slate-100 text-slate-700 text-sm p-6">
+          <div className="absolute inset-0 flex items-center justify-center bg-[#1c2520] text-[#c4d0c6] text-sm p-6">
             {webglError}
           </div>
         )}
 
-        {/* Top-left Live Kinematic Telemetry Card (solid surface, no backdrop-blur) */}
-        <div className="absolute top-3 left-3 bg-white border border-slate-200 rounded-md px-3.5 py-2.5 text-xs shadow-xs pointer-events-none">
-          <div className="font-semibold text-slate-900 mb-1.5 flex items-center gap-1.5">
-            <Eye className="w-3.5 h-3.5 text-blue-600" aria-hidden="true" />
-            <span>Cut-Sheet Fold Kinematics</span>
-          </div>
-          <div className="grid grid-cols-2 gap-x-5 gap-y-1 font-mono text-[11px] tabular-nums">
-            <span className="text-slate-500">Board Caliper T:</span>
-            <span className="text-slate-900 font-medium text-right">
-              {formatDim(T, params.unit, 2)} {params.unit}
-            </span>
-            <span className="text-slate-500">Score Method:</span>
-            <span className="text-slate-900 font-medium text-right">
-              {params.style === 'rte'
-                ? 'Steel-Rule Die Crease'
-                : isVGroove
-                  ? `${params.vGrooveAngle}° V-Groove`
-                  : `2× Crease (K=${params.kFactor})`}
-            </span>
-            <span className="text-slate-500">
-              {params.style === 'rte' ? 'Body Fold Angle:' : 'Wall Fold Angle:'}
-            </span>
-            <span className="text-blue-700 font-semibold text-right">
-              {((wallFoldRad * 180) / Math.PI).toFixed(1)}°
-            </span>
-            <span className="text-slate-500">
-              {params.style === 'rte' ? 'Dust Flap Angle:' : 'Glue Flap Angle:'}
-            </span>
-            <span className="text-amber-700 font-semibold text-right">
-              {((flapFoldRad * 180) / Math.PI).toFixed(1)}°
-            </span>
-            <span className="text-slate-500">Fit Clearance:</span>
-            <span className="text-slate-900 font-medium text-right">
-              {formatDim(clear, params.unit, 2)} {params.unit}
-            </span>
-          </div>
+        {/* Top-left Low-Priority Collapsible & Pinnable Kinematic Telemetry HUD (no backdrop-blur over WebGL) */}
+        <div className="absolute top-3 left-3 w-72 z-10">
+          <CollapsiblePanel
+            panelId="assembly3d.kinematics"
+            title="Fold Kinematics"
+            priority="low"
+            variant="hud"
+            summary={`${((wallFoldRad * 180) / Math.PI).toFixed(0)}°`}
+            headerActions={<Eye className="w-3.5 h-3.5 text-[#9ac3ad] mr-0.5" aria-hidden="true" />}
+          >
+            <div className="grid grid-cols-2 gap-x-4 gap-y-1 font-mono text-[11px] tabular-nums">
+              <span className="text-[#93a497]">Board Caliper T</span>
+              <span className="text-[#dce4dd] font-medium text-right">
+                {formatDim(T, params.unit, 2)} {params.unit}
+              </span>
+              <span className="text-[#93a497]">Score Method</span>
+              <span className="text-[#dce4dd] font-medium text-right">
+                {params.style === 'rte'
+                  ? 'Steel-Rule Die'
+                  : isVGroove
+                    ? `${params.vGrooveAngle}° V-Groove`
+                    : `2× Crease (K=${params.kFactor})`}
+              </span>
+              <span className="text-[#93a497]">
+                {params.style === 'rte' ? 'Body Fold' : 'Wall Fold'}
+              </span>
+              <span className="text-[#9ac3ad] font-semibold text-right">
+                {((wallFoldRad * 180) / Math.PI).toFixed(1)}°
+              </span>
+              <span className="text-[#93a497]">
+                {params.style === 'rte' ? 'Dust Flap' : 'Glue Flap'}
+              </span>
+              <span className="text-[#dfb96c] font-semibold text-right">
+                {((flapFoldRad * 180) / Math.PI).toFixed(1)}°
+              </span>
+              <span className="text-[#93a497]">Fit Clearance</span>
+              <span className="text-[#dce4dd] font-medium text-right">
+                {formatDim(clear, params.unit, 2)} {params.unit}
+              </span>
+            </div>
+          </CollapsiblePanel>
         </div>
 
-        {/* Multibody Compartment Color Legend */}
+        {/* Multibody Compartment Color Legend (Collapsible & Pinnable HUD) */}
         {compartmentMode === 'paper' && showCompartment && paperBodies && paperBodies.length > 1 && (
-          <div className="absolute bottom-11 left-3 bg-white border border-slate-200 rounded-md px-3 py-2 text-[11px] shadow-xs pointer-events-none max-w-xs">
-            <div className="font-semibold text-slate-900 mb-1">
-              Compartment Assembly ({paperBodies.filter((b) => b.visible).length}/{paperBodies.length} visible)
-            </div>
-            <div className="flex flex-wrap gap-x-3 gap-y-1">
-              {paperBodies.map((b) => (
-                <div
-                  key={b.id}
-                  className={`flex items-center gap-1.5 ${b.visible ? 'text-slate-800' : 'text-slate-400 line-through'}`}
-                >
-                  <span
-                    className="w-2.5 h-2.5 rounded-xs border border-black/20 shrink-0"
-                    style={{ backgroundColor: b.colorHex }}
-                  />
-                  <span className="font-medium truncate max-w-[110px]">{b.name}</span>
-                </div>
-              ))}
-            </div>
+          <div className="absolute bottom-11 left-3 w-72 z-10">
+            <CollapsiblePanel
+              panelId="assembly3d.legend"
+              title="Compartment Assembly"
+              priority="high"
+              variant="hud"
+              summary={`${paperBodies.filter((b) => b.visible).length}/${paperBodies.length}`}
+              bodyClassName="px-3.5 py-2.5"
+            >
+              <div className="flex flex-wrap gap-x-3 gap-y-1.5 text-[11px]">
+                {paperBodies.map((b) => (
+                  <div
+                    key={b.id}
+                    className={`flex items-center gap-1.5 ${
+                      b.visible ? 'text-[#dce4dd]' : 'text-[#6c7e71] line-through'
+                    }`}
+                  >
+                    <span
+                      className="w-2.5 h-2.5 rounded-xs border border-black/20 shrink-0"
+                      style={{ backgroundColor: b.colorHex }}
+                    />
+                    <span className="font-medium truncate max-w-[110px]">{b.name}</span>
+                  </div>
+                ))}
+              </div>
+            </CollapsiblePanel>
           </div>
         )}
 
         {/* Orbit Hint */}
-        <div className="absolute bottom-3 left-3 bg-white border border-slate-200 rounded px-2.5 py-1 text-[11px] text-slate-600 font-mono tabular-nums pointer-events-none">
+        <div className="absolute bottom-3 left-3 sage-hud-surface border border-[#405147] rounded-lg px-2.5 py-1 text-[11px] text-[#a2b3a6] font-mono tabular-nums pointer-events-none">
           Left drag: orbit · Right drag: pan · Scroll: zoom ({zoomPercent}%)
         </div>
       </div>
 
       {/* Bottom Folding Sequence Control Bar */}
-      <div className="bg-white border-t border-slate-200 px-4 py-3 flex flex-wrap items-center justify-between gap-4 shrink-0">
+      <div className="sage-glass border-t border-[#3a4a41] px-4 py-2.5 flex flex-wrap items-center justify-between gap-4 shrink-0">
         <div className="flex items-center gap-3 flex-1 min-w-[280px]">
           <button
             type="button"
             onClick={togglePlay}
-            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded transition-colors cursor-pointer shrink-0"
+            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-[#3f6351] hover:bg-[#4d7561] rounded-lg transition-colors cursor-pointer shrink-0 shadow-xs"
           >
             {isPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
             <span>{isPlaying ? 'Pause' : simProgress >= 99 ? 'Replay Fold' : 'Simulate Fold'}</span>
           </button>
 
-          <div className="flex items-center gap-0.5 p-0.5 bg-slate-100 rounded border border-slate-200 shrink-0">
+          <div className="flex items-center gap-0.5 p-0.5 bg-[#26332c] rounded-lg border border-[#3a4a41] shrink-0">
             {([0.5, 1, 2] as const).map((spd) => (
               <button
                 key={spd}
                 type="button"
                 onClick={() => setPlaySpeed(spd)}
-                className={`px-2 py-1 text-[11px] font-mono rounded-sm cursor-pointer transition-colors ${
+                className={`px-2 py-1 text-[11px] font-mono rounded-md cursor-pointer transition-colors ${
                   playSpeed === spd
-                    ? 'bg-white text-slate-900 font-semibold shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
+                    ? 'bg-[#34453c] text-[#dce4dd] font-semibold shadow-xs'
+                    : 'text-[#93a497] hover:text-[#edf2ee]'
                 }`}
               >
                 {spd}×
@@ -1890,20 +1985,18 @@ export function Assembly3DView({
               onChangeSimProgress(Number(e.target.value));
             }}
             aria-label="Folding simulation progress"
-            className="flex-1 accent-blue-600 cursor-pointer"
+            className="flex-1 accent-[#4d7561] cursor-pointer"
           />
 
-          <span className="font-mono text-xs font-semibold text-slate-900 tabular-nums w-11 text-right">
+          <span className="font-mono text-xs font-semibold text-[#dce4dd] tabular-nums w-11 text-right">
             {Math.round(simProgress)}%
           </span>
         </div>
 
         {/* Anti-Aliasing Mode Switcher */}
         <div className="flex items-center gap-2 shrink-0">
-          <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
-            AA
-          </span>
-          <div className="flex items-center gap-0.5 p-0.5 bg-slate-100 rounded border border-slate-200">
+          <span className="text-[10px] font-semibold tracking-wide text-[#93a497]">AA</span>
+          <div className="flex items-center gap-0.5 p-0.5 bg-[#26332c] rounded-lg border border-[#3a4a41]">
             {AA_MODE_OPTIONS.map((opt) => {
               const active = aaMode === opt.id;
               return (
@@ -1912,10 +2005,10 @@ export function Assembly3DView({
                   type="button"
                   title={opt.title}
                   onClick={() => setAaMode(opt.id)}
-                  className={`px-2 py-1 text-[11px] font-mono rounded-sm cursor-pointer transition-colors ${
+                  className={`px-2 py-1 text-[11px] font-mono rounded-md cursor-pointer transition-colors ${
                     active
-                      ? 'bg-white text-blue-700 font-semibold shadow-xs'
-                      : 'text-slate-600 hover:text-slate-900'
+                      ? 'bg-[#34453c] text-[#9ac3ad] font-semibold shadow-xs'
+                      : 'text-[#93a497] hover:text-[#edf2ee]'
                   }`}
                 >
                   {opt.shortLabel}
@@ -1923,7 +2016,7 @@ export function Assembly3DView({
               );
             })}
           </div>
-          <span className="hidden xl:inline font-mono text-[10px] text-slate-500 tabular-nums">
+          <span className="hidden xl:inline font-mono text-[10px] text-[#93a497] tabular-nums">
             {aaInfo.activeLabel}
             {aaMode === 'msaa-8x' && aaInfo.maxSamples > 0 && aaInfo.maxSamples < 8
               ? ` (max ${aaInfo.maxSamples}×)`
@@ -1932,29 +2025,36 @@ export function Assembly3DView({
         </div>
 
         {/* Phase Jump Presets */}
-        <div className="flex items-center gap-1 p-1 bg-slate-100 rounded border border-slate-200 shrink-0">
+        <div className="flex items-center gap-1 p-1 bg-[#26332c] rounded-lg border border-[#3a4a41] shrink-0">
           {(params.style === 'rte'
             ? [
-                { label: '0% Flat Review', val: 0 },
-                { label: '42% Tube Glued', val: 42 },
+                { label: '0% Flat', val: 0 },
+                { label: '42% Tube', val: 42 },
                 {
-                  label: params.rteBottomSeal === 'glued' ? '76% Seated & Sealed' : '76% Seated & Closed',
+                  label: params.rteBottomSeal === 'glued' ? '76% Sealed' : '76% Closed',
                   val: 76,
                 },
-                { label: '100% Assembled', val: 100 },
+                { label: '100% Done', val: 100 },
               ]
             : params.style === 'drawer'
-              ? [
-                  { label: '0% Flat Review', val: 0 },
-                  { label: '48% Formed', val: 48 },
-                  { label: '82% Aligned 90°', val: 82 },
-                  { label: '100% Assembled', val: 100 },
-                ]
+              ? (params.drawerCount ?? 1) > 1
+                ? [
+                    { label: '0% Flat', val: 0 },
+                    { label: '38% Sleeve', val: 38 },
+                    { label: '56% Loaded', val: 56 },
+                    { label: '100% Done', val: 100 },
+                  ]
+                : [
+                    { label: '0% Flat', val: 0 },
+                    { label: '48% Formed', val: 48 },
+                    { label: '82% Aligned', val: 82 },
+                    { label: '100% Done', val: 100 },
+                  ]
               : [
-                  { label: '0% Flat Review', val: 0 },
-                  { label: '50% Trays Formed', val: 50 },
-                  { label: '76% Tray Seated', val: 76 },
-                  { label: '100% Assembled', val: 100 },
+                  { label: '0% Flat', val: 0 },
+                  { label: '50% Trays', val: 50 },
+                  { label: '76% Seated', val: 76 },
+                  { label: '100% Done', val: 100 },
                 ]
           ).map((step) => {
             const active = Math.abs(simProgress - step.val) < 3;
@@ -1966,10 +2066,10 @@ export function Assembly3DView({
                   setIsPlaying(false);
                   onChangeSimProgress(step.val);
                 }}
-                className={`px-2.5 py-1 text-xs font-medium rounded-sm transition-colors whitespace-nowrap cursor-pointer ${
+                className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
                   active
-                    ? 'bg-white text-slate-900 shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
+                    ? 'bg-[#34453c] text-[#dce4dd] shadow-xs'
+                    : 'text-[#93a497] hover:text-[#edf2ee]'
                 }`}
               >
                 {step.label}

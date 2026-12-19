@@ -25,10 +25,10 @@ export class ErrorBoundary extends React.Component<
   render() {
     if (this.state.hasError) {
       return (
-        <div className="min-h-screen bg-slate-100 flex items-center justify-center p-6">
-          <div className="bg-white border border-slate-200 rounded-lg shadow-sm max-w-md w-full p-6 space-y-4">
-            <h2 className="text-base font-bold text-slate-900">Workspace Recovery</h2>
-            <p className="text-xs text-slate-600 leading-relaxed">
+        <div className="min-h-screen bg-[#2a3831] flex items-center justify-center p-6">
+          <div className="bg-[#34453c] border border-[#3a4a41] rounded-lg shadow-sm max-w-md w-full p-6 space-y-4">
+            <h2 className="text-base font-bold text-[#dce4dd]">Workspace Recovery</h2>
+            <p className="text-xs text-[#9fb0a3] leading-relaxed">
               {this.state.message || 'The 3D workspace encountered an unexpected error.'}
             </p>
             <div className="flex items-center gap-2">
@@ -42,7 +42,7 @@ export class ErrorBoundary extends React.Component<
               <button
                 type="button"
                 onClick={() => window.location.reload()}
-                className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded cursor-pointer"
+                className="px-3 py-1.5 text-xs font-medium text-[#c2cec4] bg-[#34453c] border border-[#45584d] hover:bg-[#2f3e36] rounded cursor-pointer"
               >
                 Reload Page
               </button>
