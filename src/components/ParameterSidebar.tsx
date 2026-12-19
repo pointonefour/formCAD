@@ -77,9 +77,9 @@ function NumericField({
 
   return (
     <label className="flex flex-col gap-1">
-      <span className="text-xs font-medium text-[#a2b3a6] flex items-center justify-between">
+      <span className="text-xs font-medium text-[#2d4a32] flex items-center justify-between">
         <span>{label}</span>
-        <span className="font-mono text-[11px] text-[#7c8f81]">{unit}</span>
+        <span className="font-mono text-[11px] text-[#557359]">{unit}</span>
       </span>
       <input
         type="number"
@@ -110,7 +110,7 @@ function NumericField({
           }
         }}
         disabled={disabled}
-        className={`w-full h-9 px-2.5 text-sm font-mono tabular-nums text-[#dce4dd] bg-[#27352d]/88 border border-[#3a4a41] rounded-lg focus:outline-none focus:bg-[#2d3d34] focus:border-[#638f78] transition-colors ${
+        className={`w-full h-9 px-2.5 text-sm font-mono tabular-nums text-[#162a18] bg-[#ecf4e7] border border-[#478433]/40 rounded-lg focus:outline-none focus:bg-[#f4f9f1] focus:border-[#2b614e] transition-colors ${
           disabled ? 'opacity-45 cursor-not-allowed' : ''
         }`}
       />
@@ -164,7 +164,7 @@ export function ParameterSidebar({
     BOX_STYLES.find((s) => s.id === params.style)?.label ?? params.style;
 
   return (
-    <aside className="w-full lg:w-[344px] shrink-0 sage-glass border-b lg:border-b-0 lg:border-r border-[#3a4a41] flex flex-col lg:h-[calc(100vh-3.5rem)] overflow-y-auto">
+    <aside className="w-full lg:w-[316px] xl:w-[336px] shrink-0 pdf-panel border rounded-[6px] flex flex-col min-h-0 lg:h-full overflow-y-auto">
       {/* High Priority: Box Architecture & Units */}
       <CollapsiblePanel
         panelId="sidebar.architecture"
@@ -172,7 +172,7 @@ export function ParameterSidebar({
         priority="high"
         summary={activeStyleLabel}
         headerActions={
-          <div className="inline-flex p-0.5 bg-[#26332c] rounded-md border border-[#3a4a41]">
+          <div className="inline-flex p-0.5 bg-[#cde0c4] rounded-md border border-[#478433]/40">
             {(['mm', 'in'] as Unit[]).map((u) => (
               <button
                 key={u}
@@ -180,8 +180,8 @@ export function ParameterSidebar({
                 onClick={() => update('unit', u)}
                 className={`px-2 py-0.5 text-[11px] font-mono font-medium rounded-sm transition-colors cursor-pointer ${
                   params.unit === u
-                    ? 'bg-[#34453c] text-[#dce4dd] shadow-xs'
-                    : 'text-[#93a497] hover:text-[#edf2ee]'
+                    ? 'bg-[#b2ea95] text-[#162a18] shadow-xs'
+                    : 'text-[#48664d] hover:text-[#162a18]'
                 }`}
               >
                 {u}
@@ -222,23 +222,23 @@ export function ParameterSidebar({
                     update('style', st.id);
                   }
                 }}
-                className={`${st.fullWidth ? 'col-span-2 ' : ''}text-left px-3 py-2 rounded-lg border transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#5f8973] ${
+                className={`${st.fullWidth ? 'col-span-2 ' : ''}text-left px-3 py-2 rounded-lg border transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2b614e] ${
                   active
-                    ? 'bg-[#2b3c33] border-[#557c68] text-[#dce4dd]'
-                    : 'bg-[#26332c]/82 border-[#3a4a41] text-[#c4d0c6] hover:border-[#587062] hover:bg-[#36483e]'
+                    ? 'bg-[#b2ea95] border-[#2d4a32]/55 text-[#162a18]'
+                    : 'bg-[#e6f0e1] border-[#478433]/40 text-[#2d4a32] hover:border-[#478433]/75 hover:bg-[#c9dfc0]'
                 }`}
               >
                 <div className="text-xs font-semibold leading-tight">{st.label}</div>
-                <div className="text-[11px] text-[#889a8c] mt-0.5 truncate">{st.subtitle}</div>
+                <div className="text-[11px] text-[#48664d] mt-0.5 truncate">{st.subtitle}</div>
               </button>
             );
           })}
         </div>
 
         {scopeOptions.length > 1 && (
-          <div className="mt-3 pt-3 border-t border-[#35443b]">
-            <div className="text-[11px] font-medium text-[#93a497] mb-1.5">Drawing Sheet Scope</div>
-            <div className="flex flex-wrap gap-1 p-1 bg-[#26332c] rounded-lg border border-[#3a4a41]">
+          <div className="mt-3 pt-3 border-t border-[#478433]/25">
+            <div className="text-[11px] font-medium text-[#48664d] mb-1.5">Drawing Sheet Scope</div>
+            <div className="flex flex-wrap gap-1 p-1 bg-[#cde0c4] rounded-lg border border-[#478433]/40">
               {scopeOptions.map((opt) => (
                 <button
                   key={opt.id}
@@ -246,8 +246,8 @@ export function ParameterSidebar({
                   onClick={() => onChangeScope(opt.id)}
                   className={`flex-1 px-2 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
                     scope === opt.id
-                      ? 'bg-[#34453c] text-[#dce4dd] shadow-xs'
-                      : 'text-[#93a497] hover:text-[#edf2ee]'
+                      ? 'bg-[#b2ea95] text-[#162a18] shadow-xs'
+                      : 'text-[#48664d] hover:text-[#162a18]'
                   }`}
                 >
                   {opt.label}
@@ -257,16 +257,16 @@ export function ParameterSidebar({
           </div>
         )}
 
-        <div className="mt-3 pt-3 border-t border-[#35443b]">
+        <div className="mt-3 pt-3 border-t border-[#478433]/25">
           <div className="flex items-center justify-between gap-2">
             <div>
-              <div className="text-[11px] font-medium text-[#93a497]">Glue Flaps</div>
-              <div className="text-[10px] text-[#7c8f81]">
+              <div className="text-[11px] font-medium text-[#48664d]">Glue Flaps</div>
+              <div className="text-[10px] text-[#557359]">
                 {params.includeGlueFlaps !== false ? 'Included on dieline & 3D' : 'Omitted on dieline & 3D'}
               </div>
             </div>
             <div
-              className="grid grid-cols-2 p-0.5 bg-[#26332c] rounded-lg border border-[#3a4a41] shrink-0"
+              className="grid grid-cols-2 p-0.5 bg-[#cde0c4] rounded-lg border border-[#478433]/40 shrink-0"
               role="group"
               aria-label="Include glue flaps"
             >
@@ -276,8 +276,8 @@ export function ParameterSidebar({
                 onClick={() => update('includeGlueFlaps', true)}
                 className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors cursor-pointer ${
                   params.includeGlueFlaps !== false
-                    ? 'bg-[#3f6351] text-[#e8efe9] shadow-xs'
-                    : 'text-[#93a497] hover:text-[#edf2ee]'
+                    ? 'bg-[#2b614e] text-[#f1f7ee] shadow-xs'
+                    : 'text-[#48664d] hover:text-[#162a18]'
                 }`}
               >
                 On
@@ -288,8 +288,8 @@ export function ParameterSidebar({
                 onClick={() => update('includeGlueFlaps', false)}
                 className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors cursor-pointer ${
                   params.includeGlueFlaps === false
-                    ? 'bg-[#34453c] text-[#dce4dd] shadow-xs'
-                    : 'text-[#93a497] hover:text-[#edf2ee]'
+                    ? 'bg-[#b2ea95] text-[#162a18] shadow-xs'
+                    : 'text-[#48664d] hover:text-[#162a18]'
                 }`}
               >
                 Off
@@ -341,7 +341,7 @@ export function ParameterSidebar({
         </div>
 
         {(params.style === 'telescoping' || params.style === 'shoulder') && (
-          <div className="grid grid-cols-2 gap-2.5 mt-3 pt-3 border-t border-[#34433a]">
+          <div className="grid grid-cols-2 gap-2.5 mt-3 pt-3 border-t border-[#478433]/25">
             <NumericField
               label="Lid Depth"
               valueMm={params.lidHeight}
@@ -377,7 +377,7 @@ export function ParameterSidebar({
         )}
 
         {params.style === 'magnetic' && (
-          <div className="grid grid-cols-2 gap-2.5 mt-3 pt-3 border-t border-[#34433a]">
+          <div className="grid grid-cols-2 gap-2.5 mt-3 pt-3 border-t border-[#478433]/25">
             <NumericField
               label="Magnetic Flap"
               valueMm={params.magneticFlap}
@@ -401,13 +401,13 @@ export function ParameterSidebar({
         )}
 
         {params.style === 'drawer' && (
-          <div className="mt-3 pt-3 border-t border-[#34433a] space-y-2.5">
+          <div className="mt-3 pt-3 border-t border-[#478433]/25 space-y-2.5">
             <div className="grid grid-cols-2 gap-2.5 items-end">
               <div>
-                <span className="text-xs font-medium text-[#a2b3a6] block mb-1">
+                <span className="text-xs font-medium text-[#2d4a32] block mb-1">
                   Drawers / Sleeve
                 </span>
-                <div className="flex items-center h-9 rounded-lg border border-[#3a4a41] bg-[#27352d]/88 overflow-hidden">
+                <div className="flex items-center h-9 rounded-lg border border-[#478433]/40 bg-[#ecf4e7] overflow-hidden">
                   <button
                     type="button"
                     aria-label="Decrease drawers per sleeve"
@@ -415,11 +415,11 @@ export function ParameterSidebar({
                     onClick={() =>
                       update('drawerCount', Math.max(1, (params.drawerCount ?? 1) - 1))
                     }
-                    className="w-8 h-full flex items-center justify-center text-sm font-semibold text-[#dce4dd] hover:bg-[#33433a] disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer border-r border-[#3a4a41]"
+                    className="w-8 h-full flex items-center justify-center text-sm font-semibold text-[#162a18] hover:bg-[#c9dfc0] disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer border-r border-[#478433]/40"
                   >
                     −
                   </button>
-                  <span className="flex-1 text-center font-mono text-sm font-semibold tabular-nums text-[#dce4dd]">
+                  <span className="flex-1 text-center font-mono text-sm font-semibold tabular-nums text-[#162a18]">
                     {params.drawerCount ?? 1}
                   </span>
                   <button
@@ -429,7 +429,7 @@ export function ParameterSidebar({
                     onClick={() =>
                       update('drawerCount', Math.min(6, (params.drawerCount ?? 1) + 1))
                     }
-                    className="w-8 h-full flex items-center justify-center text-sm font-semibold text-[#dce4dd] hover:bg-[#33433a] disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer border-l border-[#3a4a41]"
+                    className="w-8 h-full flex items-center justify-center text-sm font-semibold text-[#162a18] hover:bg-[#c9dfc0] disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer border-l border-[#478433]/40"
                   >
                     +
                   </button>
@@ -437,10 +437,10 @@ export function ParameterSidebar({
               </div>
 
               <div>
-                <span className="text-xs font-medium text-[#a2b3a6] block mb-1">
+                <span className="text-xs font-medium text-[#2d4a32] block mb-1">
                   Drawer Layout
                 </span>
-                <div className="grid grid-cols-2 gap-0.5 p-0.5 h-9 bg-[#26332c] border border-[#3a4a41] rounded-lg">
+                <div className="grid grid-cols-2 gap-0.5 p-0.5 h-9 bg-[#cde0c4] border border-[#478433]/40 rounded-lg">
                   {(
                     [
                       { id: 'vertical' as const, label: 'Stacked' },
@@ -455,8 +455,8 @@ export function ParameterSidebar({
                         onClick={() => update('drawerLayout', opt.id)}
                         className={`text-[11px] font-medium rounded-md transition-colors cursor-pointer ${
                           active
-                            ? 'bg-[#34453c] text-[#dce4dd] shadow-xs'
-                            : 'text-[#93a497] hover:text-[#edf2ee]'
+                            ? 'bg-[#b2ea95] text-[#162a18] shadow-xs'
+                            : 'text-[#48664d] hover:text-[#162a18]'
                         }`}
                       >
                         {opt.label}
@@ -490,7 +490,7 @@ export function ParameterSidebar({
             </div>
 
             {(params.drawerCount ?? 1) > 1 && (
-              <p className="text-[11px] text-[#a2b3a6] bg-[#26332c]/80 border border-[#3a4a41] rounded-lg px-2.5 py-1.5 leading-snug">
+              <p className="text-[11px] text-[#2d4a32] bg-[#e6f0e1]/90 border border-[#478433]/40 rounded-lg px-2.5 py-1.5 leading-snug">
                 {params.drawerCount} drawers share one sleeve with {(params.drawerCount ?? 1) - 1} internal divider{(params.drawerCount ?? 1) - 1 > 1 ? 's' : ''}. Configure each drawer&apos;s paper or foam insert in Compartment Design.
               </p>
             )}
@@ -498,7 +498,7 @@ export function ParameterSidebar({
         )}
 
         {params.style === 'rte' && (
-          <div className="mt-3 pt-3 border-t border-[#34433a] space-y-2.5">
+          <div className="mt-3 pt-3 border-t border-[#478433]/25 space-y-2.5">
             <div className="grid grid-cols-2 gap-2.5">
               <NumericField
                 label="Thumb Notch R"
@@ -510,10 +510,10 @@ export function ParameterSidebar({
                 onChangeMm={(v) => update('thumbNotchRadius', v)}
               />
               <div>
-                <span className="text-[11px] font-medium text-[#a2b3a6] block mb-1">
+                <span className="text-[11px] font-medium text-[#2d4a32] block mb-1">
                   Bottom Closure
                 </span>
-                <div className="grid grid-cols-2 gap-1 p-0.5 bg-[#26332c] border border-[#3a4a41] rounded-lg">
+                <div className="grid grid-cols-2 gap-1 p-0.5 bg-[#cde0c4] border border-[#478433]/40 rounded-lg">
                   {[
                     { id: 'tuck' as const, label: 'Tuck End' },
                     { id: 'glued' as const, label: 'Glued Seal' },
@@ -526,8 +526,8 @@ export function ParameterSidebar({
                         onClick={() => update('rteBottomSeal', opt.id)}
                         className={`py-1 text-[11px] font-medium rounded-md transition-colors cursor-pointer ${
                           active
-                            ? 'bg-[#34453c] text-[#dce4dd] shadow-xs'
-                            : 'text-[#93a497] hover:text-[#edf2ee]'
+                            ? 'bg-[#b2ea95] text-[#162a18] shadow-xs'
+                            : 'text-[#48664d] hover:text-[#162a18]'
                         }`}
                       >
                         {opt.label}
@@ -538,7 +538,7 @@ export function ParameterSidebar({
               </div>
             </div>
             {(params.rteBottomSeal ?? 'tuck') === 'glued' && (
-              <p className="text-[11px] text-[#e0c383] bg-[#352e1e]/90 border border-[#64532e] rounded-lg px-2.5 py-1.5 leading-snug">
+              <p className="text-[11px] text-[#6c4f13] bg-[#f5ecd1] border border-[#b89543]/55 rounded-lg px-2.5 py-1.5 leading-snug">
                 Converts the bottom tuck flap into a tapered glue flap (no lock slits) so the carton opens only from the top tuck lid.
               </p>
             )}
@@ -554,7 +554,7 @@ export function ParameterSidebar({
         summary={`T=${formatDim(params.boardThickness, params.unit, 2)} ${params.unit}`}
       >
         <label className="block mb-3">
-          <span className="text-xs font-medium text-[#a2b3a6] block mb-1">
+          <span className="text-xs font-medium text-[#2d4a32] block mb-1">
             {isCarton ? 'Folding Carton Paperboard Grade' : 'Rigid Greyboard Grade'}
           </span>
           <select
@@ -579,7 +579,7 @@ export function ParameterSidebar({
                 });
               }
             }}
-            className="w-full h-9 px-2.5 text-xs font-medium text-[#dce4dd] bg-[#27352d]/88 border border-[#3a4a41] rounded-lg focus:outline-none focus:border-[#638f78]"
+            className="w-full h-9 px-2.5 text-xs font-medium text-[#162a18] bg-[#ecf4e7] border border-[#478433]/40 rounded-lg focus:outline-none focus:border-[#2b614e]"
           >
             {activeGrades.map((g) => (
               <option key={g.thickness} value={String(g.thickness)}>
@@ -593,9 +593,9 @@ export function ParameterSidebar({
         </label>
 
         <div className="mb-3">
-          <div className="flex items-center justify-between text-xs text-[#a2b3a6] mb-1">
+          <div className="flex items-center justify-between text-xs text-[#2d4a32] mb-1">
             <span>{isCarton ? 'Carton Caliper (T)' : 'Board Thickness (T)'}</span>
-            <span className="font-mono tabular-nums text-[#dce4dd] font-medium">
+            <span className="font-mono tabular-nums text-[#162a18] font-medium">
               {formatDim(params.boardThickness, params.unit, 2)} {params.unit}
             </span>
           </div>
@@ -606,24 +606,24 @@ export function ParameterSidebar({
             step={isCarton ? 0.05 : 0.1}
             value={params.boardThickness}
             onChange={(e) => update('boardThickness', parseFloat(e.target.value))}
-            className="w-full accent-[#4d7561] cursor-pointer"
+            className="w-full accent-[#2b614e] cursor-pointer"
           />
         </div>
 
         {isCarton ? (
-          <div className="mb-3 p-2.5 bg-[#26332c]/80 border border-[#3a4a41] rounded-lg text-xs">
-            <div className="font-medium text-[#dce4dd]">Steel-Rule Die Creasing</div>
-            <div className="text-[11px] text-[#93a497] mt-0.5">
+          <div className="mb-3 p-2.5 bg-[#e6f0e1]/90 border border-[#478433]/40 rounded-lg text-xs">
+            <div className="font-medium text-[#162a18]">Steel-Rule Die Creasing</div>
+            <div className="text-[11px] text-[#48664d] mt-0.5">
               Direct single-sheet carton fold rules (V-groove not used on paperboard).
             </div>
           </div>
         ) : (
           <>
             <div className="mb-3">
-              <span className="text-xs font-medium text-[#a2b3a6] block mb-1.5">
+              <span className="text-xs font-medium text-[#2d4a32] block mb-1.5">
                 Crease / Milling Method
               </span>
-              <div className="grid grid-cols-2 gap-1 p-1 bg-[#26332c] rounded-lg border border-[#3a4a41]">
+              <div className="grid grid-cols-2 gap-1 p-1 bg-[#cde0c4] rounded-lg border border-[#478433]/40">
                 {(
                   [
                     { id: 'v-groove', label: '90° V-Groove' },
@@ -636,8 +636,8 @@ export function ParameterSidebar({
                     onClick={() => update('creaseMethod', m.id)}
                     className={`py-1.5 px-2 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
                       params.creaseMethod === m.id
-                        ? 'bg-[#34453c] text-[#dce4dd] shadow-xs'
-                        : 'text-[#93a497] hover:text-[#edf2ee]'
+                        ? 'bg-[#b2ea95] text-[#162a18] shadow-xs'
+                        : 'text-[#48664d] hover:text-[#162a18]'
                     }`}
                   >
                     {m.label}
@@ -649,11 +649,11 @@ export function ParameterSidebar({
             {params.creaseMethod === 'v-groove' ? (
               <div className="grid grid-cols-2 gap-2.5">
                 <label className="flex flex-col gap-1">
-                  <span className="text-xs font-medium text-[#a2b3a6]">Groove Angle</span>
+                  <span className="text-xs font-medium text-[#2d4a32]">Groove Angle</span>
                   <select
                     value={params.vGrooveAngle}
                     onChange={(e) => update('vGrooveAngle', parseFloat(e.target.value))}
-                    className="h-9 px-2 text-xs font-mono text-[#dce4dd] bg-[#27352d]/88 border border-[#3a4a41] rounded-lg focus:outline-none focus:border-[#638f78]"
+                    className="h-9 px-2 text-xs font-mono text-[#162a18] bg-[#ecf4e7] border border-[#478433]/40 rounded-lg focus:outline-none focus:border-[#2b614e]"
                   >
                     <option value={90}>90° (Standard)</option>
                     <option value={100}>100° (Soft Wrap)</option>
@@ -674,7 +674,7 @@ export function ParameterSidebar({
             ) : (
               <div className="grid grid-cols-2 gap-2.5">
                 <label className="flex flex-col gap-1">
-                  <span className="text-xs font-medium text-[#a2b3a6]">K-Factor</span>
+                  <span className="text-xs font-medium text-[#2d4a32]">K-Factor</span>
                   <input
                     type="number"
                     min={0.25}
@@ -685,12 +685,12 @@ export function ParameterSidebar({
                       const v = parseFloat(e.target.value);
                       if (!Number.isNaN(v)) update('kFactor', Math.min(0.65, Math.max(0.25, v)));
                     }}
-                    className="h-9 px-2.5 text-sm font-mono tabular-nums text-[#dce4dd] bg-[#27352d]/88 border border-[#3a4a41] rounded-lg focus:outline-none focus:border-[#638f78]"
+                    className="h-9 px-2.5 text-sm font-mono tabular-nums text-[#162a18] bg-[#ecf4e7] border border-[#478433]/40 rounded-lg focus:outline-none focus:border-[#2b614e]"
                   />
                 </label>
-                <div className="flex flex-col justify-center px-2.5 py-1.5 bg-[#26332c]/80 border border-[#3a4a41] rounded-lg">
-                  <span className="text-[11px] text-[#93a497]">Score Gap Δ</span>
-                  <span className="font-mono text-xs font-semibold text-[#dce4dd] tabular-nums">
+                <div className="flex flex-col justify-center px-2.5 py-1.5 bg-[#e6f0e1]/90 border border-[#478433]/40 rounded-lg">
+                  <span className="text-[11px] text-[#48664d]">Score Gap Δ</span>
+                  <span className="font-mono text-xs font-semibold text-[#162a18] tabular-nums">
                     {formatDim(computedSummary.doubleCreaseGap, params.unit, 2)} {params.unit}
                   </span>
                 </div>
@@ -699,7 +699,7 @@ export function ParameterSidebar({
           </>
         )}
 
-        <div className="mt-3 pt-3 border-t border-[#34433a]">
+        <div className="mt-3 pt-3 border-t border-[#478433]/25">
           <div className="grid grid-cols-2 gap-2.5 items-end">
             <NumericField
               label="Glue Flap Extent"
@@ -722,23 +722,23 @@ export function ParameterSidebar({
                 value={Math.min(60, params.glueFlapLength)}
                 onChange={(e) => update('glueFlapLength', parseFloat(e.target.value))}
                 aria-label="Glue flap extent slider"
-                className={`w-full accent-[#4d7561] ${
+                className={`w-full accent-[#2b614e] ${
                   params.includeGlueFlaps === false ? 'opacity-45 cursor-not-allowed' : 'cursor-pointer'
                 }`}
               />
             </div>
           </div>
           {params.includeGlueFlaps === false && (
-            <div className="mt-1.5 text-[11px] text-[#7c8f81]">
+            <div className="mt-1.5 text-[11px] text-[#557359]">
               Glue flaps are disabled in Box Architecture.
             </div>
           )}
         </div>
 
-        <div className="mt-3 p-2.5 bg-[#26332c]/80 border border-[#3a4a41] rounded-lg text-xs">
-          <div className="flex items-center justify-between text-[#a2b3a6]">
+        <div className="mt-3 p-2.5 bg-[#e6f0e1]/90 border border-[#478433]/40 rounded-lg text-xs">
+          <div className="flex items-center justify-between text-[#2d4a32]">
             <span>{params.creaseMethod === 'v-groove' ? 'V-Groove Kerf Width' : '90° Bend Allowance'}</span>
-            <span className="font-mono font-semibold text-[#dce4dd] tabular-nums">
+            <span className="font-mono font-semibold text-[#162a18] tabular-nums">
               {formatDim(
                 params.creaseMethod === 'v-groove'
                   ? computedSummary.vGrooveKerf
@@ -749,9 +749,9 @@ export function ParameterSidebar({
               {params.unit}
             </span>
           </div>
-          <div className="flex items-center justify-between text-[#a2b3a6] mt-1">
+          <div className="flex items-center justify-between text-[#2d4a32] mt-1">
             <span>{params.creaseMethod === 'v-groove' ? 'Milled Cut Depth' : 'Wall Outer Offset'}</span>
-            <span className="font-mono font-semibold text-[#dce4dd] tabular-nums">
+            <span className="font-mono font-semibold text-[#162a18] tabular-nums">
               {formatDim(
                 params.creaseMethod === 'v-groove'
                   ? computedSummary.vGrooveDepth
@@ -779,12 +779,12 @@ export function ParameterSidebar({
         }
       >
         {!isCarton && (
-          <label className="inline-flex items-center gap-2 text-xs text-[#c8d4ca] mb-3 cursor-pointer">
+          <label className="inline-flex items-center gap-2 text-xs text-[#2d4a32] mb-3 cursor-pointer">
             <input
               type="checkbox"
               checked={params.includeWrap}
               onChange={(e) => update('includeWrap', e.target.checked)}
-              className="rounded border-[#4d6256] accent-[#4d7561]"
+              className="rounded border-[#478433]/50 accent-[#2b614e]"
             />
             <span>Include Wrap Sheet</span>
           </label>
@@ -802,7 +802,7 @@ export function ParameterSidebar({
               decimals={params.unit === 'in' ? 3 : 1}
               onChangeMm={(v) => update('bleed', v)}
             />
-            <div className="text-[11px] text-[#93a497] leading-snug">
+            <div className="text-[11px] text-[#48664d] leading-snug">
               Graphics print directly on the carton sheet in Wrap Studio.
             </div>
           </div>
@@ -850,21 +850,21 @@ export function ParameterSidebar({
       >
         <div className="space-y-2.5">
           <label className="block">
-            <span className="text-[11px] font-medium text-[#a2b3a6]">Project / Part Name</span>
+            <span className="text-[11px] font-medium text-[#2d4a32]">Project / Part Name</span>
             <input
               type="text"
               value={params.partName}
               onChange={(e) => update('partName', e.target.value)}
-              className="mt-1 w-full h-8 px-2.5 text-xs text-[#dce4dd] bg-[#27352d]/88 border border-[#3a4a41] rounded-lg focus:outline-none focus:bg-[#2d3d34] focus:border-[#638f78]"
+              className="mt-1 w-full h-8 px-2.5 text-xs text-[#162a18] bg-[#ecf4e7] border border-[#478433]/40 rounded-lg focus:outline-none focus:bg-[#f4f9f1] focus:border-[#2b614e]"
             />
           </label>
           <label className="block">
-            <span className="text-[11px] font-medium text-[#a2b3a6]">Drawing Number</span>
+            <span className="text-[11px] font-medium text-[#2d4a32]">Drawing Number</span>
             <input
               type="text"
               value={params.partNumber}
               onChange={(e) => update('partNumber', e.target.value)}
-              className="mt-1 w-full h-8 px-2.5 text-xs font-mono text-[#dce4dd] bg-[#27352d]/88 border border-[#3a4a41] rounded-lg focus:outline-none focus:bg-[#2d3d34] focus:border-[#638f78]"
+              className="mt-1 w-full h-8 px-2.5 text-xs font-mono text-[#162a18] bg-[#ecf4e7] border border-[#478433]/40 rounded-lg focus:outline-none focus:bg-[#f4f9f1] focus:border-[#2b614e]"
             />
           </label>
         </div>

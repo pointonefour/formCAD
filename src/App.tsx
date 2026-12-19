@@ -579,7 +579,7 @@ export default function App() {
     params.style === 'drawer' && drawerCount > 1 ? `Drawer ${clampedDrawerIndex + 1} · ` : '';
 
   return (
-    <div className="min-h-screen flex flex-col sage-atmosphere text-[#d7dfd8]">
+    <div className="min-h-screen lg:h-screen lg:overflow-hidden flex flex-col p-3 gap-3 sage-atmosphere text-[#162a18]">
       <Header
         activeView={activeView}
         onChangeView={setActiveView}
@@ -589,7 +589,7 @@ export default function App() {
         }}
       />
 
-      <main className="flex-1 flex flex-col lg:flex-row min-h-0">
+      <main className="flex-1 flex flex-col lg:flex-row gap-3 min-h-0">
         {(activeView === 'dieline' || activeView === 'assembly3d') && (
           <ParameterSidebar
             params={params}

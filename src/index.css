@@ -5,22 +5,37 @@
   --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 
-  --color-sage-canvas: #1c2520;
-  --color-sage-mist: #242f29;
-  --color-sage-surface: #2a3730;
-  --color-sage-border: #3a4a41;
-  --color-sage-ink: #d7dfd8;
-  --color-sage-muted: #93a397;
-  --color-sage-accent: #3f6351;
-  --color-sage-accent-hover: #4d7561;
+  /* Exact color grading sampled from Slide_16_9_-_1_43c9212d.pdf */
+  --color-pdf-grad-top: #bedab0;
+  --color-pdf-grad-bottom: #397965;
+  --color-pdf-panel: #d8e8d1;
+  --color-pdf-panel-soft: #e6f0e1;
+  --color-pdf-panel-well: #ecf4e7;
+  --color-pdf-panel-hover: #c9dfc0;
+  --color-pdf-border: #478433;
+  --color-pdf-border-soft: rgba(71, 132, 51, 0.34);
+  --color-pdf-mint: #b2ea95;
+  --color-pdf-mint-hover: #a2e281;
+  --color-pdf-bar: #adcea1;
+  --color-pdf-ink: #162a18;
+  --color-pdf-ink-secondary: #2d4a32;
+  --color-pdf-ink-muted: #48664d;
+  --color-pdf-accent: #2b614e;
+  --color-pdf-accent-hover: #225040;
 }
 
 @layer base {
   html {
     font-family: var(--font-sans);
-    color: #d7dfd8;
-    background-color: #1c2520;
-    color-scheme: dark;
+    color: #162a18;
+    background-color: #bedab0;
+    color-scheme: light;
+  }
+
+  body {
+    margin: 0;
+    background-color: #bedab0;
+    color: #162a18;
   }
 
   h1, h2, h3, .font-display {
@@ -38,46 +53,64 @@
   }
 
   select option {
-    background-color: #242f29;
-    color: #d7dfd8;
+    background-color: #ecf4e7;
+    color: #162a18;
   }
 }
 
-/* Calm low-value pine-slate sage atmosphere — zero glare for long CAD sessions */
+/* Signature vertical sage-mist to eucalyptus-teal canvas gradient from PDF */
 .sage-atmosphere {
-  background-color: #1c2520;
-  background-image:
-    radial-gradient(circle at 14% 12%, rgba(62, 92, 76, 0.24) 0%, transparent 46%),
-    radial-gradient(circle at 86% 84%, rgba(50, 76, 63, 0.22) 0%, transparent 48%),
-    radial-gradient(circle at 50% 48%, rgba(42, 56, 48, 0.28) 0%, transparent 65%);
+  background-color: #7ea98a;
+  background-image: linear-gradient(180deg, #bedab0 0%, #397965 100%);
+  background-attachment: fixed;
 }
 
-/* Frosted low-value glass surfaces for HTML panels, sidebars, headers, and modals (never over WebGL) */
-.sage-glass {
-  background-color: rgba(34, 45, 39, 0.82);
-  backdrop-filter: blur(18px) saturate(112%);
-  -webkit-backdrop-filter: blur(18px) saturate(112%);
+/* Primary floating parchment-sage panels (Top Bar, Left/Right Sidebars, Cards) */
+.sage-glass,
+.pdf-panel {
+  background-color: rgba(216, 232, 209, 0.94);
+  border-color: #478433;
+  box-shadow: 0 2px 10px -4px rgba(20, 50, 34, 0.14);
 }
 
 .sage-glass-subtle {
-  background-color: rgba(29, 39, 34, 0.78);
-  backdrop-filter: blur(12px) saturate(108%);
-  -webkit-backdrop-filter: blur(12px) saturate(108%);
+  background-color: rgba(216, 232, 209, 0.86);
+  border-color: rgba(71, 132, 51, 0.65);
 }
 
-/* Frosted-look mineral HUD surface safe for active WebGL canvas overlays (no backdrop-filter stall) */
-.sage-hud-surface {
-  background-color: rgba(31, 41, 36, 0.92);
+/* Floating top-center mint-pistachio pill toolbar (matches PDF hero accent pill) */
+.pdf-mint-pill {
+  background-color: #b2ea95;
+  border: 1px solid rgba(25, 45, 22, 0.78);
+  color: #162a18;
   box-shadow:
-    0 12px 30px -10px rgba(8, 14, 11, 0.55),
-    inset 0 1px 0 rgba(215, 223, 216, 0.08);
+    0 6px 18px -6px rgba(18, 48, 32, 0.28),
+    inset 0 1px 0 rgba(255, 255, 255, 0.45);
+}
+
+/* Slim floating bottom status/control strip (matches PDF bottom bar) */
+.pdf-bottom-bar {
+  background-color: rgba(173, 206, 161, 0.92);
+  border: 1px solid rgba(71, 132, 51, 0.35);
+  color: #162a18;
+  box-shadow: 0 2px 8px -3px rgba(15, 42, 28, 0.18);
+}
+
+/* Surface safe for active WebGL canvas overlays (no backdrop-filter stall) */
+.sage-hud-surface {
+  background-color: rgba(216, 232, 209, 0.95);
+  border-color: #478433;
+  color: #162a18;
+  box-shadow:
+    0 10px 26px -10px rgba(14, 38, 25, 0.32),
+    inset 0 1px 0 rgba(255, 255, 255, 0.45);
 }
 
 .tabular-nums {
   font-variant-numeric: tabular-nums;
 }
 
-/* Minimal calm dark-sage scrollbar */
+/* Clean botanical scrollbar */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
@@ -88,12 +121,12 @@
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(147, 163, 151, 0.24);
+  background: rgba(45, 74, 50, 0.28);
   border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(95, 134, 113, 0.48);
+  background: rgba(43, 97, 78, 0.55);
 }
 
 @media (prefers-reduced-motion: reduce) {

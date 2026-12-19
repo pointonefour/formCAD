@@ -33,12 +33,12 @@ export function SpecSheetView({ dieline, params }: SpecSheetViewProps) {
   };
 
   return (
-    <div className="flex-1 sage-atmosphere h-[calc(100vh-3.5rem)] overflow-y-auto p-6 lg:p-8">
+    <div className="flex-1 pdf-panel border border-[#478433] rounded-[6px] min-h-0 lg:h-full overflow-y-auto p-6 lg:p-8">
       <div className="max-w-5xl mx-auto space-y-6">
         {/* Header block */}
-        <div className="flex flex-wrap items-end justify-between gap-4 pb-5 border-b border-[#3a4a41]">
+        <div className="flex flex-wrap items-end justify-between gap-4 pb-5 border-b border-[#478433]/38">
           <div>
-            <div className="text-xs font-mono text-[#8c9e90]">
+            <div className="text-xs font-mono text-[#48664d]">
               {params.partNumber} ·{' '}
               {params.style === 'rte'
                 ? params.rteBottomSeal === 'glued'
@@ -46,12 +46,12 @@ export function SpecSheetView({ dieline, params }: SpecSheetViewProps) {
                   : 'REVERSE TUCK END (RTE) FOLDING CARTON'
                 : `${params.style.toUpperCase()} RIGID CONSTRUCTION`}
             </div>
-            <h1 className="font-display text-2xl font-bold text-[#dce4dd] mt-1 tracking-tight">
+            <h1 className="font-display text-2xl font-bold text-[#162a18] mt-1 tracking-tight">
               {params.partName}
             </h1>
-            <p className="text-sm text-[#a2b3a6] mt-1">{params.materialLabel}</p>
+            <p className="text-sm text-[#2d4a32] mt-1">{params.materialLabel}</p>
           </div>
-          <div className="text-right font-mono text-xs text-[#a2b3a6] tabular-nums">
+          <div className="text-right font-mono text-xs text-[#2d4a32] tabular-nums">
             <div>
               INTERNAL CAVITY: {formatDim(params.length, unit, 1)} × {formatDim(params.width, unit, 1)} ×{' '}
               {formatDim(params.height, unit, 1)} {unit}
@@ -71,26 +71,26 @@ export function SpecSheetView({ dieline, params }: SpecSheetViewProps) {
           variant="card"
           summary={`T=${formatDim(comp.boardThickness, unit, 2)}${unit} · ${comp.method}`}
         >
-          <div className="grid grid-cols-1 md:grid-cols-4 gap-px bg-[#DCE5DD] border border-[#3a4a41] rounded-lg overflow-hidden">
-            <div className="bg-[#28362e]/92 p-4">
-              <div className="text-xs text-[#8c9e90]">Board Caliper (T)</div>
-              <div className="text-xl font-mono font-semibold text-[#dce4dd] tabular-nums mt-1">
+          <div className="grid grid-cols-1 md:grid-cols-4 gap-px bg-[#478433]/25 border border-[#478433]/38 rounded-lg overflow-hidden">
+            <div className="bg-[#ecf4e7]/92 p-4">
+              <div className="text-xs text-[#48664d]">Board Caliper (T)</div>
+              <div className="text-xl font-mono font-semibold text-[#162a18] tabular-nums mt-1">
                 {formatDim(comp.boardThickness, unit, 2)}{' '}
-                <span className="text-xs font-normal text-[#7c8f81]">{unit}</span>
+                <span className="text-xs font-normal text-[#557359]">{unit}</span>
               </div>
-              <div className="text-[11px] text-[#8c9e90] mt-1">
+              <div className="text-[11px] text-[#48664d] mt-1">
                 Outer dim = Inner + 2T
               </div>
             </div>
-            <div className="bg-[#28362e]/92 p-4">
-              <div className="text-xs text-[#8c9e90]">
+            <div className="bg-[#ecf4e7]/92 p-4">
+              <div className="text-xs text-[#48664d]">
                 {params.style === 'rte'
                   ? 'Crease-to-Crease Pitch'
                   : comp.method === 'v-groove'
                     ? 'V-Groove Kerf Width'
                     : 'Double-Crease Gap'}
               </div>
-              <div className="text-xl font-mono font-semibold text-[#9ac3ad] tabular-nums mt-1">
+              <div className="text-xl font-mono font-semibold text-[#235443] tabular-nums mt-1">
                 {formatDim(
                   params.style === 'rte'
                     ? comp.boardThickness
@@ -100,9 +100,9 @@ export function SpecSheetView({ dieline, params }: SpecSheetViewProps) {
                   unit,
                   2
                 )}{' '}
-                <span className="text-xs font-normal text-[#7c8f81]">{unit}</span>
+                <span className="text-xs font-normal text-[#557359]">{unit}</span>
               </div>
-              <div className="text-[11px] text-[#8c9e90] mt-1 font-mono">
+              <div className="text-[11px] text-[#48664d] mt-1 font-mono">
                 {params.style === 'rte'
                   ? 'Panel = Inner + 1T · Body = H + 2T'
                   : comp.method === 'v-groove'
@@ -110,15 +110,15 @@ export function SpecSheetView({ dieline, params }: SpecSheetViewProps) {
                     : 'Δ = 1.0 × T'}
               </div>
             </div>
-            <div className="bg-[#28362e]/92 p-4">
-              <div className="text-xs text-[#8c9e90]">
+            <div className="bg-[#ecf4e7]/92 p-4">
+              <div className="text-xs text-[#48664d]">
                 {params.style === 'rte'
                   ? '90° Carton Bend Allowance'
                   : comp.method === 'v-groove'
                     ? 'Milled Cut Depth'
                     : '90° Bend Allowance'}
               </div>
-              <div className="text-xl font-mono font-semibold text-[#dce4dd] tabular-nums mt-1">
+              <div className="text-xl font-mono font-semibold text-[#162a18] tabular-nums mt-1">
                 {formatDim(
                   params.style !== 'rte' && comp.method === 'v-groove'
                     ? comp.vGrooveDepth
@@ -126,21 +126,21 @@ export function SpecSheetView({ dieline, params }: SpecSheetViewProps) {
                   unit,
                   2
                 )}{' '}
-                <span className="text-xs font-normal text-[#7c8f81]">{unit}</span>
+                <span className="text-xs font-normal text-[#557359]">{unit}</span>
               </div>
-              <div className="text-[11px] text-[#8c9e90] mt-1 font-mono">
+              <div className="text-[11px] text-[#48664d] mt-1 font-mono">
                 {params.style !== 'rte' && comp.method === 'v-groove'
                   ? `Web ${formatDim(params.vGrooveWeb, unit, 2)}${unit} retained`
                   : `(π/2) × K(${params.kFactor}) × T`}
               </div>
             </div>
-            <div className="bg-[#28362e]/92 p-4">
-              <div className="text-xs text-[#8c9e90]">
+            <div className="bg-[#ecf4e7]/92 p-4">
+              <div className="text-xs text-[#48664d]">
                 {params.style === 'rte'
                   ? 'Tongue Side Relief'
                   : 'Telescoping / Hinge Offset'}
               </div>
-              <div className="text-xl font-mono font-semibold text-[#dce4dd] tabular-nums mt-1">
+              <div className="text-xl font-mono font-semibold text-[#162a18] tabular-nums mt-1">
                 {formatDim(
                   params.style === 'rte'
                     ? Math.max(1.0, comp.boardThickness * 2.5)
@@ -150,9 +150,9 @@ export function SpecSheetView({ dieline, params }: SpecSheetViewProps) {
                   unit,
                   2
                 )}{' '}
-                <span className="text-xs font-normal text-[#7c8f81]">{unit}</span>
+                <span className="text-xs font-normal text-[#557359]">{unit}</span>
               </div>
-              <div className="text-[11px] text-[#8c9e90] mt-1 font-mono">
+              <div className="text-[11px] text-[#48664d] mt-1 font-mono">
                 {params.style === 'rte'
                   ? '2.5T tongue inset + lock slits'
                   : params.style === 'magnetic'
@@ -173,10 +173,10 @@ export function SpecSheetView({ dieline, params }: SpecSheetViewProps) {
           variant="card"
           summary={`${dieline.components.length} components`}
         >
-          <div className="bg-[#28362e]/92 border border-[#3a4a41] rounded-lg overflow-x-auto">
+          <div className="bg-[#ecf4e7]/92 border border-[#478433]/38 rounded-lg overflow-x-auto">
             <table className="w-full text-left border-collapse text-xs">
               <thead>
-                <tr className="border-b border-[#34433a] bg-[#F2F6F2] text-[#a2b3a6]">
+                <tr className="border-b border-[#478433]/25 bg-[#cde0c4] text-[#2d4a32]">
                   <th className="py-2.5 px-3 font-semibold">Part Code</th>
                   <th className="py-2.5 px-3 font-semibold">Component</th>
                   <th className="py-2.5 px-3 font-semibold text-right">Assembled Outer ({unit})</th>
@@ -186,29 +186,29 @@ export function SpecSheetView({ dieline, params }: SpecSheetViewProps) {
                   <th className="py-2.5 px-3 font-semibold">Engineering Notes</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[#E7EEE8]">
+              <tbody className="divide-y divide-[#478433]/22">
                 {dieline.components.map((c) => (
-                  <tr key={c.id} className="hover:bg-[#F5F8F5]">
-                    <td className="py-3 px-3 font-mono font-semibold text-[#dce4dd] whitespace-nowrap">
+                  <tr key={c.id} className="hover:bg-[#dcebd5]">
+                    <td className="py-3 px-3 font-mono font-semibold text-[#162a18] whitespace-nowrap">
                       {c.code}
                     </td>
-                    <td className="py-3 px-3 text-[#cdd8cf] whitespace-nowrap">{c.name}</td>
-                    <td className="py-3 px-3 font-mono tabular-nums text-right text-[#cdd8cf] whitespace-nowrap">
+                    <td className="py-3 px-3 text-[#243d28] whitespace-nowrap">{c.name}</td>
+                    <td className="py-3 px-3 font-mono tabular-nums text-right text-[#243d28] whitespace-nowrap">
                       {formatDim(c.outerDimensions.l, unit, 1)} × {formatDim(c.outerDimensions.w, unit, 1)} ×{' '}
                       {formatDim(c.outerDimensions.h, unit, 1)}
                     </td>
-                    <td className="py-3 px-3 font-mono tabular-nums text-right font-semibold text-[#dce4dd] whitespace-nowrap">
+                    <td className="py-3 px-3 font-mono tabular-nums text-right font-semibold text-[#162a18] whitespace-nowrap">
                       {formatDim(c.flatBlankWidth, unit, 1)} × {formatDim(c.flatBlankHeight, unit, 1)}
                     </td>
-                    <td className="py-3 px-3 font-mono tabular-nums text-right text-[#dfb96c] whitespace-nowrap">
+                    <td className="py-3 px-3 font-mono tabular-nums text-right text-[#7b5812] whitespace-nowrap">
                       {c.wrapSheetWidth && c.wrapSheetHeight
                         ? `${formatDim(c.wrapSheetWidth, unit, 1)} × ${formatDim(c.wrapSheetHeight, unit, 1)}`
                         : '—'}
                     </td>
-                    <td className="py-3 px-3 font-mono tabular-nums text-right text-[#a2b3a6] whitespace-nowrap">
+                    <td className="py-3 px-3 font-mono tabular-nums text-right text-[#2d4a32] whitespace-nowrap">
                       {formatDim(c.cutLengthMm, unit, 0)} / {formatDim(c.creaseLengthMm, unit, 0)}
                     </td>
-                    <td className="py-3 px-3 text-[#a2b3a6]">{c.notes}</td>
+                    <td className="py-3 px-3 text-[#2d4a32]">{c.notes}</td>
                   </tr>
                 ))}
               </tbody>
@@ -225,10 +225,10 @@ export function SpecSheetView({ dieline, params }: SpecSheetViewProps) {
           summary={`${MILL_SHEETS.length} sheet stocks`}
         >
           {dieline.components[0] && (
-            <div className="bg-[#28362e]/92 border border-[#3a4a41] rounded-lg overflow-x-auto">
+            <div className="bg-[#ecf4e7]/92 border border-[#478433]/38 rounded-lg overflow-x-auto">
               <table className="w-full text-left border-collapse text-xs">
                 <thead>
-                  <tr className="border-b border-[#34433a] bg-[#F2F6F2] text-[#a2b3a6]">
+                  <tr className="border-b border-[#478433]/25 bg-[#cde0c4] text-[#2d4a32]">
                     <th className="py-2.5 px-3 font-semibold">Mill Sheet Stock</th>
                     <th className="py-2.5 px-3 font-semibold text-right">Sheet Size (mm)</th>
                     <th className="py-2.5 px-3 font-semibold text-right">Blanks / Sheet</th>
@@ -236,7 +236,7 @@ export function SpecSheetView({ dieline, params }: SpecSheetViewProps) {
                     <th className="py-2.5 px-3 font-semibold text-right">Material Yield</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-[#E7EEE8]">
+                <tbody className="divide-y divide-[#478433]/22">
                   {MILL_SHEETS.map((ms) => {
                     const res = computeNesting(
                       ms.w,
@@ -245,16 +245,16 @@ export function SpecSheetView({ dieline, params }: SpecSheetViewProps) {
                       dieline.components[0].flatBlankHeight
                     );
                     return (
-                      <tr key={ms.name} className="hover:bg-[#F5F8F5]">
-                        <td className="py-2.5 px-3 font-medium text-[#dce4dd]">{ms.name}</td>
-                        <td className="py-2.5 px-3 font-mono tabular-nums text-right text-[#a2b3a6]">
+                      <tr key={ms.name} className="hover:bg-[#dcebd5]">
+                        <td className="py-2.5 px-3 font-medium text-[#162a18]">{ms.name}</td>
+                        <td className="py-2.5 px-3 font-mono tabular-nums text-right text-[#2d4a32]">
                           {ms.w} × {ms.h}
                         </td>
-                        <td className="py-2.5 px-3 font-mono tabular-nums text-right font-semibold text-[#9ac3ad]">
+                        <td className="py-2.5 px-3 font-mono tabular-nums text-right font-semibold text-[#235443]">
                           {res.ups} up
                         </td>
-                        <td className="py-2.5 px-3 text-[#a2b3a6]">{res.orientation}</td>
-                        <td className="py-2.5 px-3 font-mono tabular-nums text-right text-[#dce4dd]">
+                        <td className="py-2.5 px-3 text-[#2d4a32]">{res.orientation}</td>
+                        <td className="py-2.5 px-3 font-mono tabular-nums text-right text-[#162a18]">
                           {res.yieldPct.toFixed(1)}%
                         </td>
                       </tr>

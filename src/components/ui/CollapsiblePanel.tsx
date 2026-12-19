@@ -38,7 +38,6 @@ export function usePanelState(panelId: string, defaultOpen: boolean) {
   const toggleOpen = () => {
     setState((prev) => {
       if (prev.pinned) {
-        // Pinned panels remain open until unpinned
         return prev;
       }
       const nextOpen = !prev.open;
@@ -108,7 +107,6 @@ export function CollapsiblePanel({
     resolvedDefault
   );
 
-  // Auto-open contextual panels when their condition activates (without overriding pin)
   useEffect(() => {
     if (autoReveal && !isOpen) {
       setOpen(true);
@@ -118,22 +116,20 @@ export function CollapsiblePanel({
 
   const containerClasses =
     variant === 'hud'
-      ? 'sage-hud-surface border border-[#405147] rounded-xl overflow-hidden'
+      ? 'sage-hud-surface border border-[#478433] rounded-[6px] overflow-hidden'
       : variant === 'card'
-        ? 'sage-glass border border-[#46584e]/75 ring-1 ring-[#3a4a41] rounded-xl shadow-[0_6px_24px_rgba(22,38,29,0.05)] overflow-hidden'
-        : 'border-b border-[#35443b]/90';
+        ? 'pdf-panel border border-[#478433] rounded-[6px] overflow-hidden'
+        : 'border-b border-[#478433]/25 last:border-b-0';
 
   const headerClasses =
     variant === 'section'
       ? `w-full px-4 py-2.5 flex items-center justify-between gap-2 text-left transition-colors ${
-          isOpen
-            ? 'bg-[#2b3932]/50'
-            : 'bg-transparent hover:bg-[#33433a]/60'
+          isOpen ? 'bg-[#cde0c4]/55' : 'bg-transparent hover:bg-[#c9dfc0]/65'
         }`
       : `w-full px-3.5 py-2.5 flex items-center justify-between gap-2 text-left transition-colors ${
           isOpen
-            ? 'border-b border-[#35443b]/80 bg-[#2b3932]/55'
-            : 'hover:bg-[#33433a]/65'
+            ? 'border-b border-[#478433]/28 bg-[#cde0c4]/65'
+            : 'hover:bg-[#c9dfc0]/65'
         }`;
 
   return (
@@ -149,14 +145,14 @@ export function CollapsiblePanel({
           }
         }}
         aria-expanded={isOpen}
-        className={`${headerClasses} cursor-pointer select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#5f8973]/60`}
+        className={`${headerClasses} cursor-pointer select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2b614e]/60`}
       >
         <div className="min-w-0 flex-1 flex items-center gap-2">
-          <span className="text-xs font-semibold tracking-tight text-[#dce4dd] truncate">
+          <span className="text-xs font-semibold tracking-tight text-[#162a18] truncate">
             {title}
           </span>
           {summary && (
-            <span className="text-[11px] font-mono text-[#93a497] truncate tabular-nums">
+            <span className="text-[11px] font-mono text-[#48664d] truncate tabular-nums">
               {summary}
             </span>
           )}
@@ -177,10 +173,10 @@ export function CollapsiblePanel({
                 ? 'Pinned open — click to unpin panel'
                 : 'Pin panel so it always stays open'
             }
-            className={`p-1 rounded-md border transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#5f8973] ${
+            className={`p-1 rounded-md border transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2b614e] ${
               isPinned
-                ? 'bg-[#3f6351] border-[#557c68] text-white shadow-xs'
-                : 'bg-[#26332c]/80 border-[#3a4a41] text-[#859789] hover:text-[#edf2ee] hover:bg-[#36483e]'
+                ? 'bg-[#2b614e] border-[#1f4839] text-[#f1f7ee] shadow-2xs'
+                : 'bg-[#e6f0e1] border-[#478433]/35 text-[#48664d] hover:text-[#162a18] hover:bg-[#c9dfc0]'
             }`}
           >
             <Pin className={`w-3 h-3 transition-transform ${isPinned ? 'rotate-0' : 'rotate-45'}`} />
@@ -197,10 +193,10 @@ export function CollapsiblePanel({
                   ? 'Collapse panel'
                   : 'Expand panel'
             }
-            className={`p-1 rounded-md text-[#93a497] transition-colors ${
+            className={`p-1 rounded-md text-[#48664d] transition-colors ${
               isPinned
                 ? 'opacity-35 cursor-not-allowed'
-                : 'hover:text-[#edf2ee] hover:bg-[#35473d]/80 cursor-pointer'
+                : 'hover:text-[#162a18] hover:bg-[#c9dfc0] cursor-pointer'
             }`}
             aria-label={isOpen ? `Collapse ${title}` : `Expand ${title}`}
           >
@@ -234,6 +230,7 @@ export interface PinnableDropdownProps {
   badge?: React.ReactNode;
   align?: 'left' | 'right';
   overWebGL?: boolean;
+  onMintPill?: boolean;
   defaultOpen?: boolean;
   widthClass?: string;
   children: React.ReactNode;
@@ -246,6 +243,7 @@ export function PinnableDropdown({
   badge,
   align = 'right',
   overWebGL = false,
+  onMintPill = false,
   defaultOpen = false,
   widthClass = 'w-72',
   children,
@@ -268,28 +266,36 @@ export function PinnableDropdown({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen, isPinned]);
 
+  const triggerClasses = onMintPill
+    ? isOpen || isPinned
+      ? 'bg-[#2b614e] border-[#1f4839] text-[#f1f7ee]'
+      : 'bg-[#d8e8d1]/85 border-[#2d4a32]/50 text-[#162a18] hover:bg-[#ecf4e7]'
+    : isOpen || isPinned
+      ? 'bg-[#b2ea95] border-[#2d4a32]/65 text-[#162a18]'
+      : 'bg-[#e6f0e1] border-[#478433]/40 text-[#2d4a32] hover:bg-[#c9dfc0] hover:border-[#478433]/70';
+
   return (
     <div ref={rootRef} className="relative inline-flex shrink-0">
       <button
         type="button"
         onClick={toggleOpen}
         aria-expanded={isOpen}
-        className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#5f8973] ${
-          isOpen || isPinned
-            ? 'bg-[#2d3f35] border-[#577c68] text-[#c9e0d3]'
-            : 'bg-[#27352d]/88 border-[#3a4a41] text-[#c8d4ca] hover:bg-[#36483e] hover:border-[#587062]'
-        }`}
+        className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2b614e] ${triggerClasses}`}
       >
         {icon}
         <span>{label}</span>
         {badge && (
-          <span className="font-mono text-[10px] text-[#9bb8a8] tabular-nums">
+          <span
+            className={`font-mono text-[10px] tabular-nums ${
+              onMintPill && (isOpen || isPinned) ? 'text-[#d8e8d1]' : 'text-[#48664d]'
+            }`}
+          >
             {badge}
           </span>
         )}
-        {isPinned && <Pin className="w-3 h-3 text-[#9ac3ad]" aria-hidden="true" />}
+        {isPinned && <Pin className="w-3 h-3" aria-hidden="true" />}
         <ChevronDown
-          className={`w-3.5 h-3.5 text-[#93a497] transition-transform duration-150 ${
+          className={`w-3.5 h-3.5 transition-transform duration-150 ${
             isOpen ? 'rotate-180' : ''
           }`}
         />
@@ -297,16 +303,14 @@ export function PinnableDropdown({
 
       {isOpen && (
         <div
-          className={`absolute top-full mt-2 z-40 ${
+          className={`absolute top-full mt-2 z-50 ${
             align === 'left' ? 'left-0' : 'right-0'
-          } ${widthClass} rounded-xl border ${
-            overWebGL
-              ? 'sage-hud-surface border-[#405147]'
-              : 'sage-glass border-[#46584e]/80 ring-1 ring-[#3a4a41] shadow-[0_14px_34px_rgba(22,38,29,0.12)]'
-          } overflow-hidden`}
+          } ${widthClass} rounded-[6px] border ${
+            overWebGL ? 'sage-hud-surface border-[#478433]' : 'pdf-panel border-[#478433]'
+          } shadow-[0_14px_30px_-8px_rgba(16,44,29,0.28)] overflow-hidden text-[#162a18]`}
         >
-          <div className="px-3.5 py-2 border-b border-[#35443b]/85 flex items-center justify-between gap-2 bg-[#2b3932]/65">
-            <span className="text-[11px] font-semibold text-[#dce4dd]">{label}</span>
+          <div className="px-3.5 py-2 border-b border-[#478433]/28 flex items-center justify-between gap-2 bg-[#cde0c4]/75">
+            <span className="text-[11px] font-semibold text-[#162a18]">{label}</span>
             <button
               type="button"
               onClick={togglePin}
@@ -318,8 +322,8 @@ export function PinnableDropdown({
               }
               className={`inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-medium rounded border transition-colors cursor-pointer ${
                 isPinned
-                  ? 'bg-[#3f6351] border-[#557c68] text-white'
-                  : 'bg-[#27352d]/88 border-[#3a4a41] text-[#93a497] hover:text-[#edf2ee] hover:bg-[#36483e]'
+                  ? 'bg-[#2b614e] border-[#1f4839] text-[#f1f7ee]'
+                  : 'bg-[#ecf4e7] border-[#478433]/35 text-[#48664d] hover:text-[#162a18] hover:bg-[#c9dfc0]'
               }`}
             >
               <Pin className={`w-2.5 h-2.5 ${isPinned ? 'rotate-0' : 'rotate-45'}`} />

@@ -25,24 +25,24 @@ export class ErrorBoundary extends React.Component<
   render() {
     if (this.state.hasError) {
       return (
-        <div className="min-h-screen bg-[#2a3831] flex items-center justify-center p-6">
-          <div className="bg-[#34453c] border border-[#3a4a41] rounded-lg shadow-sm max-w-md w-full p-6 space-y-4">
-            <h2 className="text-base font-bold text-[#dce4dd]">Workspace Recovery</h2>
-            <p className="text-xs text-[#9fb0a3] leading-relaxed">
+        <div className="min-h-screen sage-atmosphere flex items-center justify-center p-6">
+          <div className="pdf-panel border border-[#478433] rounded-[6px] max-w-md w-full p-6 space-y-4">
+            <h2 className="text-base font-bold text-[#162a18]">Workspace Recovery</h2>
+            <p className="text-xs text-[#2d4a32] leading-relaxed">
               {this.state.message || 'The 3D workspace encountered an unexpected error.'}
             </p>
             <div className="flex items-center gap-2">
               <button
                 type="button"
                 onClick={() => this.setState({ hasError: false, message: '' })}
-                className="px-3 py-1.5 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded cursor-pointer"
+                className="px-3 py-1.5 text-xs font-semibold text-white bg-[#2b614e] hover:bg-[#225040] rounded cursor-pointer"
               >
                 Resume Workspace
               </button>
               <button
                 type="button"
                 onClick={() => window.location.reload()}
-                className="px-3 py-1.5 text-xs font-medium text-[#c2cec4] bg-[#34453c] border border-[#45584d] hover:bg-[#2f3e36] rounded cursor-pointer"
+                className="px-3 py-1.5 text-xs font-medium text-[#2d4a32] bg-[#e6f0e1] border border-[#478433]/40 hover:bg-[#c9dfc0] rounded cursor-pointer"
               >
                 Reload Page
               </button>

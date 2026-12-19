@@ -19,21 +19,21 @@ const NAV_ITEMS: Array<{ id: WorkspaceView; label: string }> = [
 
 export function Header({ activeView, onChangeView, onOpenExport }: HeaderProps) {
   return (
-    <header className="h-14 sage-glass border-b border-[#3a4a41] px-6 flex items-center justify-between gap-8 shrink-0 z-30">
+    <header className="h-14 pdf-panel border rounded-[6px] px-5 flex items-center justify-between gap-8 shrink-0 z-30">
       <button
         type="button"
         onClick={() => onChangeView('dieline')}
-        className="inline-flex items-center gap-2.5 font-display text-lg font-bold tracking-tight text-[#dce4dd] whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4e7361] rounded-md"
+        className="inline-flex items-center gap-2.5 font-display text-lg font-bold tracking-tight text-[#162a18] whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2b614e] rounded-md"
       >
         <img
           src="/assets/aistudio/Mask_group_8892eef3.png"
           alt="FormaCAD logo"
-          className="w-7 h-7 rounded-md object-cover border border-[#4b5e53] shrink-0"
+          className="w-7 h-7 rounded-md object-cover border border-[#478433]/60 shrink-0"
         />
         <span>FormaCAD</span>
       </button>
 
-      <nav className="flex items-center gap-6 overflow-x-auto" aria-label="Primary workspace views">
+      <nav className="flex items-center gap-1 overflow-x-auto" aria-label="Primary workspace views">
         {NAV_ITEMS.map((item) => {
           const isActive = activeView === item.id;
           return (
@@ -41,10 +41,10 @@ export function Header({ activeView, onChangeView, onOpenExport }: HeaderProps) 
               key={item.id}
               type="button"
               onClick={() => onChangeView(item.id)}
-              className={`py-1.5 text-sm font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer border-b-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4e7361] ${
+              className={`px-3 py-1.5 text-sm transition-colors whitespace-nowrap shrink-0 cursor-pointer rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2b614e] ${
                 isActive
-                  ? 'text-[#c9dfd2] border-[#5f8973] font-semibold'
-                  : 'text-[#8ea093] border-transparent hover:text-[#dce4dd] hover:border-[#4b5f54]'
+                  ? 'text-[#162a18] bg-[#b2ea95] border border-[#2d4a32]/55 font-semibold shadow-2xs'
+                  : 'text-[#2d4a32] border border-transparent hover:text-[#162a18] hover:bg-[#c9dfc0]/80 font-medium'
               }`}
             >
               {item.label}
@@ -57,7 +57,7 @@ export function Header({ activeView, onChangeView, onOpenExport }: HeaderProps) 
         <button
           type="button"
           onClick={onOpenExport}
-          className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-[#eef3ef] bg-[#3f6351] hover:bg-[#4d7561] border border-[#547b67]/60 rounded-lg shadow-xs transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#5f8973]"
+          className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-[#f1f7ee] bg-[#2b614e] hover:bg-[#225040] border border-[#1f4839] rounded-md shadow-xs transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#478433]"
         >
           <Download className="w-3.5 h-3.5" aria-hidden="true" />
           <span>Export CAD / 3D</span>

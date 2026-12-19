@@ -1633,340 +1633,345 @@ export function Assembly3DView({
     outlineMode === 'fine' ? 'Outlines: Fine' : outlineMode === 'minimal' ? 'Outlines: Light' : 'Outlines: Off';
 
   return (
-    <div className="flex-1 flex flex-col bg-[#E8EEE9] h-[calc(100vh-3.5rem)] overflow-hidden">
-      {/* Top Frosted Toolbar (High-priority toggles + Pinnable Camera & Render dropdown) */}
-      <div className="h-12 sage-glass border-b border-[#3a4a41] px-4 flex items-center justify-between gap-3 shrink-0 z-20">
-        <div className="flex items-center gap-2.5 shrink-0 min-w-0">
-          <span className="font-display text-xs font-semibold text-[#dce4dd] whitespace-nowrap">
-            3D Folding &amp; Assembly
-          </span>
-          <span className="text-[#9AB0A0]" aria-hidden="true">·</span>
-          <span className="text-xs font-mono text-[#9ac3ad] font-medium tabular-nums truncate">
-            {phaseLabel}
-          </span>
-        </div>
+    <div className="flex-1 flex flex-col gap-3 min-w-0 min-h-0 lg:h-full">
+      {/* Upper Row: Center 3D Stage (with Floating Mint Pill) + Right Floating Inspector Panel */}
+      <div className="flex-1 flex flex-col xl:flex-row gap-3 min-w-0 min-h-0">
+        {/* Center Stage over vertical sage-to-teal gradient */}
+        <div className="flex-1 flex flex-col gap-2.5 min-w-0 min-h-[420px] lg:min-h-0">
+          {/* Top-center Floating Mint Pill Toolbar */}
+          <div className="flex items-center justify-center shrink-0 z-20">
+            <div className="pdf-mint-pill rounded-[14px] px-2.5 py-1.5 flex flex-wrap items-center justify-center gap-1.5 max-w-full">
+              <button
+                type="button"
+                onClick={() => setHideLidForPeek((v) => !v)}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-lg border cursor-pointer transition-colors whitespace-nowrap ${
+                  hideLidForPeek
+                    ? 'bg-[#2b614e] border-[#1f4839] text-[#f1f7ee]'
+                    : 'bg-[#d8e8d1]/75 border-[#2d4a32]/35 text-[#2d4a32] hover:bg-[#ecf4e7] hover:text-[#162a18]'
+                }`}
+              >
+                <PackageOpen className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Open Lid</span>
+              </button>
 
-        <div className="flex items-center gap-1.5 shrink-0">
-          <button
-            type="button"
-            onClick={() => setHideLidForPeek((v) => !v)}
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg border cursor-pointer transition-colors whitespace-nowrap ${
-              hideLidForPeek
-                ? 'bg-[#2b3c33] border-[#577c68] text-[#c9e0d3]'
-                : 'bg-[#27352d]/88 border-[#3a4a41] text-[#c4d0c6] hover:bg-[#36483e]'
-            }`}
-          >
-            <PackageOpen className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>Open Lid</span>
-          </button>
+              <button
+                type="button"
+                onClick={() => setShowCompartment((v) => !v)}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-lg border cursor-pointer transition-colors whitespace-nowrap ${
+                  showCompartment
+                    ? 'bg-[#2b614e] border-[#1f4839] text-[#f1f7ee]'
+                    : 'bg-[#d8e8d1]/75 border-[#2d4a32]/35 text-[#2d4a32] hover:bg-[#ecf4e7] hover:text-[#162a18]'
+                }`}
+              >
+                <Layers className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Compartment</span>
+              </button>
 
-          <button
-            type="button"
-            onClick={() => setShowCompartment((v) => !v)}
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg border cursor-pointer transition-colors whitespace-nowrap ${
-              showCompartment
-                ? 'bg-[#2b3c33] border-[#577c68] text-[#c9e0d3]'
-                : 'bg-[#27352d]/88 border-[#3a4a41] text-[#c4d0c6] hover:bg-[#36483e]'
-            }`}
-          >
-            <Layers className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>Compartment</span>
-          </button>
+              <button
+                type="button"
+                onClick={() => setShowWrapArtwork((v) => !v)}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-lg border cursor-pointer transition-colors whitespace-nowrap ${
+                  showWrapArtwork
+                    ? 'bg-[#2b614e] border-[#1f4839] text-[#f1f7ee]'
+                    : 'bg-[#d8e8d1]/75 border-[#2d4a32]/35 text-[#2d4a32] hover:bg-[#ecf4e7] hover:text-[#162a18]'
+                }`}
+              >
+                <Palette className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Wrap</span>
+              </button>
 
-          <button
-            type="button"
-            onClick={() => setShowWrapArtwork((v) => !v)}
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg border cursor-pointer transition-colors whitespace-nowrap ${
-              showWrapArtwork
-                ? 'bg-[#2b3c33] border-[#577c68] text-[#c9e0d3]'
-                : 'bg-[#27352d]/88 border-[#3a4a41] text-[#c4d0c6] hover:bg-[#36483e]'
-            }`}
-          >
-            <Palette className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>Wrap</span>
-          </button>
-
-          {importedMeshes.length > 0 && (
-            <button
-              type="button"
-              onClick={() => setShowProducts((v) => !v)}
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg border cursor-pointer transition-colors whitespace-nowrap ${
-                showProducts
-                  ? 'bg-[#2b3c33] border-[#577c68] text-[#c9e0d3]'
-                  : 'bg-[#27352d]/88 border-[#3a4a41] text-[#c4d0c6] hover:bg-[#36483e]'
-              }`}
-            >
-              <Package className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Products ({importedMeshes.length})</span>
-            </button>
-          )}
-
-          {/* Low-priority Camera & Render tools grouped inside a Pinnable Dropdown */}
-          <PinnableDropdown
-            panelId="assembly3d.cameraRender"
-            label="Camera & Render"
-            icon={<SlidersHorizontal className="w-3.5 h-3.5 text-[#9ac3ad]" />}
-            overWebGL={true}
-            widthClass="w-80"
-          >
-            <div className="space-y-3 text-xs">
-              <div>
-                <div className="flex items-center justify-between mb-1.5">
-                  <span className="text-[11px] font-medium text-[#a2b3a6]">Camera Presets</span>
-                  <button
-                    type="button"
-                    onClick={() => setProjectionMode((m) => (m === 'persp' ? 'ortho' : 'persp'))}
-                    className={`inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium rounded-md border cursor-pointer ${
-                      projectionMode === 'ortho'
-                        ? 'bg-[#3f6351] border-[#557c68] text-white'
-                        : 'bg-[#34453c] border-[#3a4a41] text-[#c4d0c6] hover:bg-[#F3F7F3]'
-                    }`}
-                  >
-                    <Camera className="w-3 h-3" />
-                    <span>{projectionMode === 'persp' ? 'Perspective' : 'Orthographic'}</span>
-                  </button>
-                </div>
-                <div className="grid grid-cols-5 gap-1 p-1 bg-[#26332c] rounded-lg border border-[#3a4a41]">
-                  {(
-                    [
-                      { id: 'iso', label: 'Iso', title: 'Isometric View', isActive: cameraPresetState.active === 'iso' },
-                      {
-                        id: 'top',
-                        label: cameraPresetState.active === '-y' ? 'Bottom' : 'Top',
-                        title: 'Click again to toggle Top (+Y) ↔ Bottom (-Y)',
-                        isActive: cameraPresetState.active === '+y' || cameraPresetState.active === '-y',
-                      },
-                      {
-                        id: 'front',
-                        label: cameraPresetState.active === '-z' ? 'Back' : 'Front',
-                        title: 'Click again to toggle Front (+Z) ↔ Back (-Z)',
-                        isActive: cameraPresetState.active === '+z' || cameraPresetState.active === '-z',
-                      },
-                      {
-                        id: 'side',
-                        label: cameraPresetState.active === '-x' ? 'Side L' : cameraPresetState.active === '+x' ? 'Side R' : 'Side',
-                        title: 'Click again to toggle Right (+X) ↔ Left (-X)',
-                        isActive: cameraPresetState.active === '+x' || cameraPresetState.active === '-x',
-                      },
-                      {
-                        id: 'corner',
-                        label: 'Corner',
-                        title: 'Corner Inspection View',
-                        isActive: cameraPresetState.active === 'corner',
-                      },
-                    ] as const
-                  ).map((cam) => (
-                    <button
-                      key={cam.id}
-                      type="button"
-                      title={cam.title}
-                      onClick={() => handleTogglePresetGroup(cam.id)}
-                      className={`py-1 text-[11px] font-medium rounded-md transition-colors cursor-pointer ${
-                        cam.isActive
-                          ? 'bg-[#3f6351] text-white'
-                          : 'text-[#c4d0c6] hover:bg-[#36483e]'
-                      }`}
-                    >
-                      {cam.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div className="pt-2 border-t border-[#34433a]">
-                <span className="text-[11px] font-medium text-[#a2b3a6] block mb-1.5">
-                  Shading &amp; Inspection
-                </span>
-                <div className="grid grid-cols-2 gap-1.5">
-                  <button
-                    type="button"
-                    onClick={cycleOutlineMode}
-                    className="px-2.5 py-1.5 text-[11px] font-medium rounded-lg border bg-[#34453c] border-[#3a4a41] text-[#dce4dd] hover:bg-[#F3F7F3] cursor-pointer text-left"
-                  >
-                    {outlineButtonLabel}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setWireframe((w) => !w)}
-                    className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-medium rounded-lg border cursor-pointer ${
-                      wireframe
-                        ? 'bg-[#2b3c33] border-[#577c68] text-[#c9e0d3]'
-                        : 'bg-[#34453c] border-[#3a4a41] text-[#dce4dd] hover:bg-[#F3F7F3]'
-                    }`}
-                  >
-                    <Box className="w-3.5 h-3.5" aria-hidden="true" />
-                    <span>{wireframe ? 'Wireframe' : 'Solid PBR'}</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setShowFlapsHighlight((v) => !v)}
-                    className={`px-2.5 py-1.5 text-[11px] font-medium rounded-lg border cursor-pointer text-left ${
-                      showFlapsHighlight
-                        ? 'bg-[#352e1e] border-[#746036] text-[#e8cf97]'
-                        : 'bg-[#34453c] border-[#3a4a41] text-[#c4d0c6] hover:bg-[#F3F7F3]'
-                    }`}
-                  >
-                    Highlight Glue Flaps
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => animateToPreset(CAMERA_PRESETS[0])}
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-medium text-[#c4d0c6] bg-[#34453c] border border-[#3a4a41] hover:bg-[#F3F7F3] rounded-lg cursor-pointer"
-                  >
-                    <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
-                    <span>Reset Camera</span>
-                  </button>
-                </div>
-              </div>
-
-              <div className="pt-2 border-t border-[#34433a] flex items-center justify-between">
-                <span className="text-[11px] text-[#93a497]">Customize surface graphics</span>
+              {importedMeshes.length > 0 && (
                 <button
                   type="button"
-                  onClick={onOpenWrapStudio}
-                  className="px-2.5 py-1 text-[11px] font-semibold text-[#9ac3ad] bg-[#2b3c33] hover:bg-[#35493e] border border-[#577c68] rounded-lg cursor-pointer"
+                  onClick={() => setShowProducts((v) => !v)}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-lg border cursor-pointer transition-colors whitespace-nowrap ${
+                    showProducts
+                      ? 'bg-[#2b614e] border-[#1f4839] text-[#f1f7ee]'
+                      : 'bg-[#d8e8d1]/75 border-[#2d4a32]/35 text-[#2d4a32] hover:bg-[#ecf4e7] hover:text-[#162a18]'
+                  }`}
                 >
-                  Open Wrap Studio
+                  <Package className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Products ({importedMeshes.length})</span>
                 </button>
-              </div>
+              )}
+
+              <PinnableDropdown
+                panelId="assembly3d.cameraRender"
+                label="View"
+                icon={<SlidersHorizontal className="w-3.5 h-3.5" />}
+                overWebGL={true}
+                onMintPill={true}
+                widthClass="w-72"
+              >
+                <div className="space-y-3 text-xs">
+                  <div>
+                    <div className="flex items-center justify-between mb-1.5">
+                      <span className="text-[11px] font-medium text-[#2d4a32]">Projection</span>
+                      <button
+                        type="button"
+                        onClick={() => setProjectionMode((m) => (m === 'persp' ? 'ortho' : 'persp'))}
+                        className={`inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium rounded-md border cursor-pointer ${
+                          projectionMode === 'ortho'
+                            ? 'bg-[#2b614e] border-[#1f4839] text-[#f1f7ee]'
+                            : 'bg-[#e6f0e1] border-[#478433]/35 text-[#2d4a32] hover:bg-[#c9dfc0]'
+                        }`}
+                      >
+                        <Camera className="w-3 h-3" />
+                        <span>{projectionMode === 'persp' ? 'Perspective' : 'Orthographic'}</span>
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <button
+                        type="button"
+                        onClick={cycleOutlineMode}
+                        className="px-2.5 py-1.5 text-[11px] font-medium rounded-md border bg-[#e6f0e1] border-[#478433]/35 text-[#162a18] hover:bg-[#c9dfc0] cursor-pointer text-left"
+                      >
+                        {outlineButtonLabel}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setWireframe((w) => !w)}
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-medium rounded-md border cursor-pointer ${
+                          wireframe
+                            ? 'bg-[#b2ea95] border-[#2d4a32]/55 text-[#162a18]'
+                            : 'bg-[#e6f0e1] border-[#478433]/35 text-[#162a18] hover:bg-[#c9dfc0]'
+                        }`}
+                      >
+                        <Box className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>{wireframe ? 'Wireframe' : 'Solid PBR'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setShowFlapsHighlight((v) => !v)}
+                        className={`px-2.5 py-1.5 text-[11px] font-medium rounded-md border cursor-pointer text-left ${
+                          showFlapsHighlight
+                            ? 'bg-[#f5ecd1] border-[#b89543]/55 text-[#6c4f13]'
+                            : 'bg-[#e6f0e1] border-[#478433]/35 text-[#2d4a32] hover:bg-[#c9dfc0]'
+                        }`}
+                      >
+                        Highlight Flaps
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => animateToPreset(CAMERA_PRESETS[0])}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-medium text-[#2d4a32] bg-[#e6f0e1] border border-[#478433]/35 hover:bg-[#c9dfc0] rounded-md cursor-pointer"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>Reset Camera</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </PinnableDropdown>
+
+              <button
+                type="button"
+                onClick={onExport3D}
+                className="inline-flex items-center gap-1.5 px-3 py-1 text-xs font-semibold text-[#f1f7ee] bg-[#2b614e] hover:bg-[#225040] border border-[#1f4839] rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+              >
+                <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Export 3D</span>
+              </button>
             </div>
-          </PinnableDropdown>
-
-          <button
-            type="button"
-            onClick={onExport3D}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#3f6351] hover:bg-[#4d7561] rounded-lg transition-colors cursor-pointer whitespace-nowrap shadow-xs"
-          >
-            <Download className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>Export 3D</span>
-          </button>
-        </div>
-      </div>
-
-      {/* Interactive Three.js Viewport */}
-      <div className="flex-1 relative select-none bg-[#3e4b44] overflow-hidden">
-        <div
-          ref={viewportRef}
-          className="w-full h-full cursor-grab active:cursor-grabbing"
-        />
-
-        {/* Interactive 3D Camera Orientation Gizmo */}
-        <div className="absolute top-3 right-3 z-20">
-          <CameraOrientationGizmo
-            ref={gizmoRef}
-            onSelectAxis={(ax) => animateToAxisView(ax)}
-            size={92}
-          />
-        </div>
-
-        {webglError && (
-          <div className="absolute inset-0 flex items-center justify-center bg-[#1c2520] text-[#c4d0c6] text-sm p-6">
-            {webglError}
           </div>
-        )}
 
-        {/* Top-left Low-Priority Collapsible & Pinnable Kinematic Telemetry HUD (no backdrop-blur over WebGL) */}
-        <div className="absolute top-3 left-3 w-72 z-10">
+          {/* Interactive Three.js Viewport */}
+          <div className="flex-1 relative select-none bg-[#3e4b44] rounded-[6px] border border-[#478433]/80 shadow-[0_6px_20px_-8px_rgba(14,42,27,0.32)] overflow-hidden">
+            <div
+              ref={viewportRef}
+              className="w-full h-full cursor-grab active:cursor-grabbing"
+            />
+
+            {/* Phase Badge in top-left corner */}
+            <div className="absolute top-3 left-3 sage-hud-surface border rounded-md px-2.5 py-1 text-[11px] font-mono text-[#162a18] font-medium tabular-nums pointer-events-none">
+              {phaseLabel}
+            </div>
+
+            {/* Interactive 3D Camera Orientation Gizmo */}
+            <div className="absolute top-3 right-3 z-20">
+              <CameraOrientationGizmo
+                ref={gizmoRef}
+                onSelectAxis={(ax) => animateToAxisView(ax)}
+                size={92}
+              />
+            </div>
+
+            {webglError && (
+              <div className="absolute inset-0 flex items-center justify-center bg-[#172821] text-[#e8efe9] text-sm p-6">
+                {webglError}
+              </div>
+            )}
+
+            {/* Orbit Hint */}
+            <div className="absolute bottom-2.5 left-2.5 sage-hud-surface border rounded-md px-2.5 py-1 text-[11px] text-[#2d4a32] font-mono tabular-nums pointer-events-none">
+              Left drag: orbit · Right drag: pan · Scroll: zoom ({zoomPercent}%)
+            </div>
+          </div>
+        </div>
+
+        {/* Right Floating Parchment-Sage Inspector Panel (matches PDF right sidebar column) */}
+        <aside className="hidden xl:flex xl:w-[268px] shrink-0 pdf-panel border rounded-[6px] flex-col min-h-0 h-full overflow-y-auto">
           <CollapsiblePanel
             panelId="assembly3d.kinematics"
             title="Fold Kinematics"
-            priority="low"
-            variant="hud"
+            priority="high"
             summary={`${((wallFoldRad * 180) / Math.PI).toFixed(0)}°`}
-            headerActions={<Eye className="w-3.5 h-3.5 text-[#9ac3ad] mr-0.5" aria-hidden="true" />}
+            headerActions={<Eye className="w-3.5 h-3.5 text-[#2b614e] mr-0.5" aria-hidden="true" />}
           >
-            <div className="grid grid-cols-2 gap-x-4 gap-y-1 font-mono text-[11px] tabular-nums">
-              <span className="text-[#93a497]">Board Caliper T</span>
-              <span className="text-[#dce4dd] font-medium text-right">
+            <div className="grid grid-cols-2 gap-x-3 gap-y-1.5 font-mono text-[11px] tabular-nums">
+              <span className="text-[#48664d]">Board Caliper T</span>
+              <span className="text-[#162a18] font-semibold text-right">
                 {formatDim(T, params.unit, 2)} {params.unit}
               </span>
-              <span className="text-[#93a497]">Score Method</span>
-              <span className="text-[#dce4dd] font-medium text-right">
+              <span className="text-[#48664d]">Score Method</span>
+              <span className="text-[#162a18] font-semibold text-right">
                 {params.style === 'rte'
                   ? 'Steel-Rule Die'
                   : isVGroove
                     ? `${params.vGrooveAngle}° V-Groove`
                     : `2× Crease (K=${params.kFactor})`}
               </span>
-              <span className="text-[#93a497]">
+              <span className="text-[#48664d]">
                 {params.style === 'rte' ? 'Body Fold' : 'Wall Fold'}
               </span>
-              <span className="text-[#9ac3ad] font-semibold text-right">
+              <span className="text-[#2b614e] font-semibold text-right">
                 {((wallFoldRad * 180) / Math.PI).toFixed(1)}°
               </span>
-              <span className="text-[#93a497]">
+              <span className="text-[#48664d]">
                 {params.style === 'rte' ? 'Dust Flap' : 'Glue Flap'}
               </span>
-              <span className="text-[#dfb96c] font-semibold text-right">
+              <span className="text-[#8a6116] font-semibold text-right">
                 {((flapFoldRad * 180) / Math.PI).toFixed(1)}°
               </span>
-              <span className="text-[#93a497]">Fit Clearance</span>
-              <span className="text-[#dce4dd] font-medium text-right">
+              <span className="text-[#48664d]">Fit Clearance</span>
+              <span className="text-[#162a18] font-semibold text-right">
                 {formatDim(clear, params.unit, 2)} {params.unit}
               </span>
             </div>
           </CollapsiblePanel>
-        </div>
 
-        {/* Multibody Compartment Color Legend (Collapsible & Pinnable HUD) */}
-        {compartmentMode === 'paper' && showCompartment && paperBodies && paperBodies.length > 1 && (
-          <div className="absolute bottom-11 left-3 w-72 z-10">
+          <CollapsiblePanel
+            panelId="assembly3d.cameraPresets"
+            title="Camera Views"
+            priority="high"
+            summary={projectionMode === 'ortho' ? 'Ortho' : 'Persp'}
+          >
+            <div className="grid grid-cols-3 gap-1.5">
+              {(
+                [
+                  { id: 'iso', label: 'Iso', title: 'Isometric View', isActive: cameraPresetState.active === 'iso' },
+                  {
+                    id: 'top',
+                    label: cameraPresetState.active === '-y' ? 'Bottom' : 'Top',
+                    title: 'Click again to toggle Top (+Y) ↔ Bottom (-Y)',
+                    isActive: cameraPresetState.active === '+y' || cameraPresetState.active === '-y',
+                  },
+                  {
+                    id: 'front',
+                    label: cameraPresetState.active === '-z' ? 'Back' : 'Front',
+                    title: 'Click again to toggle Front (+Z) ↔ Back (-Z)',
+                    isActive: cameraPresetState.active === '+z' || cameraPresetState.active === '-z',
+                  },
+                  {
+                    id: 'side',
+                    label: cameraPresetState.active === '-x' ? 'Side L' : cameraPresetState.active === '+x' ? 'Side R' : 'Side',
+                    title: 'Click again to toggle Right (+X) ↔ Left (-X)',
+                    isActive: cameraPresetState.active === '+x' || cameraPresetState.active === '-x',
+                  },
+                  {
+                    id: 'corner',
+                    label: 'Corner',
+                    title: 'Corner Inspection View',
+                    isActive: cameraPresetState.active === 'corner',
+                  },
+                ] as const
+              ).map((cam) => (
+                <button
+                  key={cam.id}
+                  type="button"
+                  title={cam.title}
+                  onClick={() => handleTogglePresetGroup(cam.id)}
+                  className={`py-1.5 px-2 text-[11px] font-medium rounded-md border transition-colors cursor-pointer ${
+                    cam.isActive
+                      ? 'bg-[#b2ea95] border-[#2d4a32]/55 text-[#162a18] font-semibold'
+                      : 'bg-[#ecf4e7] border-[#478433]/30 text-[#2d4a32] hover:bg-[#c9dfc0]'
+                  }`}
+                >
+                  {cam.label}
+                </button>
+              ))}
+              <button
+                type="button"
+                onClick={() => animateToPreset(CAMERA_PRESETS[0])}
+                className="inline-flex items-center justify-center gap-1 py-1.5 px-2 text-[11px] font-medium rounded-md border bg-[#ecf4e7] border-[#478433]/30 text-[#2d4a32] hover:bg-[#c9dfc0] cursor-pointer"
+                title="Reset camera view"
+              >
+                <RotateCcw className="w-3 h-3" aria-hidden="true" />
+                <span>Reset</span>
+              </button>
+            </div>
+            <div className="mt-2.5 flex items-center justify-between gap-2 pt-2.5 border-t border-[#478433]/20">
+              <span className="text-[11px] text-[#48664d]">Surface artwork</span>
+              <button
+                type="button"
+                onClick={onOpenWrapStudio}
+                className="px-2.5 py-1 text-[11px] font-semibold text-[#162a18] bg-[#b2ea95] hover:bg-[#a2e281] border border-[#2d4a32]/45 rounded-md cursor-pointer"
+              >
+                Wrap Studio
+              </button>
+            </div>
+          </CollapsiblePanel>
+
+          {compartmentMode === 'paper' && showCompartment && paperBodies && paperBodies.length > 1 && (
             <CollapsiblePanel
               panelId="assembly3d.legend"
               title="Compartment Assembly"
               priority="high"
-              variant="hud"
               summary={`${paperBodies.filter((b) => b.visible).length}/${paperBodies.length}`}
-              bodyClassName="px-3.5 py-2.5"
             >
-              <div className="flex flex-wrap gap-x-3 gap-y-1.5 text-[11px]">
+              <div className="flex flex-col gap-1.5 text-[11px]">
                 {paperBodies.map((b) => (
                   <div
                     key={b.id}
-                    className={`flex items-center gap-1.5 ${
-                      b.visible ? 'text-[#dce4dd]' : 'text-[#6c7e71] line-through'
+                    className={`flex items-center gap-2 px-2 py-1 rounded bg-[#ecf4e7] border border-[#478433]/25 ${
+                      b.visible ? 'text-[#162a18]' : 'text-[#5f7862] line-through opacity-70'
                     }`}
                   >
                     <span
-                      className="w-2.5 h-2.5 rounded-xs border border-black/20 shrink-0"
+                      className="w-2.5 h-2.5 rounded-xs border border-black/25 shrink-0"
                       style={{ backgroundColor: b.colorHex }}
                     />
-                    <span className="font-medium truncate max-w-[110px]">{b.name}</span>
+                    <span className="font-medium truncate">{b.name}</span>
                   </div>
                 ))}
               </div>
             </CollapsiblePanel>
-          </div>
-        )}
-
-        {/* Orbit Hint */}
-        <div className="absolute bottom-3 left-3 sage-hud-surface border border-[#405147] rounded-lg px-2.5 py-1 text-[11px] text-[#a2b3a6] font-mono tabular-nums pointer-events-none">
-          Left drag: orbit · Right drag: pan · Scroll: zoom ({zoomPercent}%)
-        </div>
+          )}
+        </aside>
       </div>
 
-      {/* Bottom Folding Sequence Control Bar */}
-      <div className="sage-glass border-t border-[#3a4a41] px-4 py-2.5 flex flex-wrap items-center justify-between gap-4 shrink-0">
-        <div className="flex items-center gap-3 flex-1 min-w-[280px]">
+      {/* Slim Floating Bottom Playback Bar (matches PDF #adcea1 strip) */}
+      <div className="pdf-bottom-bar rounded-[5px] px-3.5 py-1.5 flex flex-wrap items-center justify-between gap-3 shrink-0">
+        <div className="flex items-center gap-2.5 flex-1 min-w-[260px]">
           <button
             type="button"
             onClick={togglePlay}
-            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-[#3f6351] hover:bg-[#4d7561] rounded-lg transition-colors cursor-pointer shrink-0 shadow-xs"
+            className="inline-flex items-center gap-1.5 px-3 py-1 text-xs font-semibold text-[#f1f7ee] bg-[#2b614e] hover:bg-[#225040] rounded-md transition-colors cursor-pointer shrink-0"
           >
             {isPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
             <span>{isPlaying ? 'Pause' : simProgress >= 99 ? 'Replay Fold' : 'Simulate Fold'}</span>
           </button>
 
-          <div className="flex items-center gap-0.5 p-0.5 bg-[#26332c] rounded-lg border border-[#3a4a41] shrink-0">
+          <div className="flex items-center gap-0.5 p-0.5 bg-[#d8e8d1] rounded-md border border-[#478433]/35 shrink-0">
             {([0.5, 1, 2] as const).map((spd) => (
               <button
                 key={spd}
                 type="button"
                 onClick={() => setPlaySpeed(spd)}
-                className={`px-2 py-1 text-[11px] font-mono rounded-md cursor-pointer transition-colors ${
+                className={`px-2 py-0.5 text-[11px] font-mono rounded cursor-pointer transition-colors ${
                   playSpeed === spd
-                    ? 'bg-[#34453c] text-[#dce4dd] font-semibold shadow-xs'
-                    : 'text-[#93a497] hover:text-[#edf2ee]'
+                    ? 'bg-[#b2ea95] text-[#162a18] font-semibold'
+                    : 'text-[#2d4a32] hover:text-[#162a18]'
                 }`}
               >
                 {spd}×
@@ -1985,18 +1990,18 @@ export function Assembly3DView({
               onChangeSimProgress(Number(e.target.value));
             }}
             aria-label="Folding simulation progress"
-            className="flex-1 accent-[#4d7561] cursor-pointer"
+            className="flex-1 accent-[#2b614e] cursor-pointer"
           />
 
-          <span className="font-mono text-xs font-semibold text-[#dce4dd] tabular-nums w-11 text-right">
+          <span className="font-mono text-xs font-semibold text-[#162a18] tabular-nums w-10 text-right">
             {Math.round(simProgress)}%
           </span>
         </div>
 
         {/* Anti-Aliasing Mode Switcher */}
-        <div className="flex items-center gap-2 shrink-0">
-          <span className="text-[10px] font-semibold tracking-wide text-[#93a497]">AA</span>
-          <div className="flex items-center gap-0.5 p-0.5 bg-[#26332c] rounded-lg border border-[#3a4a41]">
+        <div className="flex items-center gap-1.5 shrink-0">
+          <span className="text-[10px] font-semibold tracking-wide text-[#2d4a32]">AA</span>
+          <div className="flex items-center gap-0.5 p-0.5 bg-[#d8e8d1] rounded-md border border-[#478433]/35">
             {AA_MODE_OPTIONS.map((opt) => {
               const active = aaMode === opt.id;
               return (
@@ -2005,10 +2010,10 @@ export function Assembly3DView({
                   type="button"
                   title={opt.title}
                   onClick={() => setAaMode(opt.id)}
-                  className={`px-2 py-1 text-[11px] font-mono rounded-md cursor-pointer transition-colors ${
+                  className={`px-1.5 py-0.5 text-[10px] font-mono rounded cursor-pointer transition-colors ${
                     active
-                      ? 'bg-[#34453c] text-[#9ac3ad] font-semibold shadow-xs'
-                      : 'text-[#93a497] hover:text-[#edf2ee]'
+                      ? 'bg-[#b2ea95] text-[#162a18] font-semibold'
+                      : 'text-[#2d4a32] hover:text-[#162a18]'
                   }`}
                 >
                   {opt.shortLabel}
@@ -2016,7 +2021,7 @@ export function Assembly3DView({
               );
             })}
           </div>
-          <span className="hidden xl:inline font-mono text-[10px] text-[#93a497] tabular-nums">
+          <span className="hidden 2xl:inline font-mono text-[10px] text-[#2d4a32] tabular-nums">
             {aaInfo.activeLabel}
             {aaMode === 'msaa-8x' && aaInfo.maxSamples > 0 && aaInfo.maxSamples < 8
               ? ` (max ${aaInfo.maxSamples}×)`
@@ -2025,7 +2030,7 @@ export function Assembly3DView({
         </div>
 
         {/* Phase Jump Presets */}
-        <div className="flex items-center gap-1 p-1 bg-[#26332c] rounded-lg border border-[#3a4a41] shrink-0">
+        <div className="flex items-center gap-0.5 p-0.5 bg-[#d8e8d1] rounded-md border border-[#478433]/35 shrink-0">
           {(params.style === 'rte'
             ? [
                 { label: '0% Flat', val: 0 },
@@ -2066,10 +2071,10 @@ export function Assembly3DView({
                   setIsPlaying(false);
                   onChangeSimProgress(step.val);
                 }}
-                className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                className={`px-2 py-0.5 text-[11px] font-medium rounded transition-colors whitespace-nowrap cursor-pointer ${
                   active
-                    ? 'bg-[#34453c] text-[#dce4dd] shadow-xs'
-                    : 'text-[#93a497] hover:text-[#edf2ee]'
+                    ? 'bg-[#b2ea95] text-[#162a18] font-semibold'
+                    : 'text-[#2d4a32] hover:text-[#162a18]'
                 }`}
               >
                 {step.label}

@@ -365,19 +365,19 @@ export function ExportModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-[#16211B]/45 backdrop-blur-xs flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 bg-[#172821]/45 backdrop-blur-xs flex items-center justify-center p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="export-modal-title"
     >
-      <div className="sage-glass border border-[#46584e]/80 ring-1 ring-[#3a4a41] rounded-2xl w-full max-w-3xl shadow-2xl flex flex-col max-h-[90vh] overflow-hidden">
+      <div className="pdf-panel border border-[#478433] ring-1 ring-[#478433]/35 rounded-2xl w-full max-w-3xl shadow-2xl flex flex-col max-h-[90vh] overflow-hidden">
         {/* Header */}
-        <div className="px-5 py-4 border-b border-[#3a4a41] flex items-center justify-between">
+        <div className="px-5 py-4 border-b border-[#478433]/38 flex items-center justify-between">
           <div>
-            <h2 id="export-modal-title" className="font-display text-base font-bold text-[#dce4dd]">
+            <h2 id="export-modal-title" className="font-display text-base font-bold text-[#162a18]">
               Export Production CAD &amp; 3D Model
             </h2>
-            <p className="text-xs text-[#8c9e90] mt-0.5">
+            <p className="text-xs text-[#48664d] mt-0.5">
               {is3D
                 ? `Folded 3D assembly (${Math.round(targetFold)}% folded) · ${
                     scaleMode === 'meters' ? '1:1 Real Meters for Blender' : '1 unit = 1 mm'
@@ -394,7 +394,7 @@ export function ExportModal({
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 text-[#8c9e90] hover:text-[#edf2ee] rounded-lg hover:bg-[#35473d]/80 cursor-pointer"
+            className="p-1.5 text-[#48664d] hover:text-[#162a18] rounded-lg hover:bg-[#c9dfc0]/80 cursor-pointer"
             aria-label="Close export modal"
           >
             <X className="w-4 h-4" />
@@ -407,17 +407,17 @@ export function ExportModal({
             {/* Export Source Target (Box vs Compartment) */}
             {compartmentDieline && !is3D && (
               <div>
-                <span className="text-xs font-semibold text-[#d3ddd4] block mb-1.5">
+                <span className="text-xs font-semibold text-[#1e3521] block mb-1.5">
                   2D CAD Source Sheet
                 </span>
-                <div className="grid grid-cols-2 gap-1 p-1 bg-[#26332c] rounded-lg border border-[#3a4a41]">
+                <div className="grid grid-cols-2 gap-1 p-1 bg-[#cde0c4] rounded-lg border border-[#478433]/38">
                   <button
                     type="button"
                     onClick={() => setExportTarget('box')}
                     className={`py-1.5 px-2 text-xs font-medium rounded-md cursor-pointer ${
                       exportTarget === 'box'
-                        ? 'bg-[#34453c] text-[#dce4dd] shadow-xs'
-                        : 'text-[#93a497] hover:text-[#edf2ee]'
+                        ? 'bg-[#e6f0e1] text-[#162a18] shadow-xs'
+                        : 'text-[#48664d] hover:text-[#162a18]'
                     }`}
                   >
                     Outer Box &amp; Wrap
@@ -427,8 +427,8 @@ export function ExportModal({
                     onClick={() => setExportTarget('compartment')}
                     className={`py-1.5 px-2 text-xs font-medium rounded-md cursor-pointer ${
                       exportTarget === 'compartment'
-                        ? 'bg-[#34453c] text-[#dce4dd] shadow-xs'
-                        : 'text-[#93a497] hover:text-[#edf2ee]'
+                        ? 'bg-[#e6f0e1] text-[#162a18] shadow-xs'
+                        : 'text-[#48664d] hover:text-[#162a18]'
                     }`}
                   >
                     {compartmentLabel}
@@ -438,8 +438,8 @@ export function ExportModal({
                 {exportTarget === 'compartment' &&
                   compartmentSheets &&
                   compartmentSheets.length > 1 && (
-                    <div className="mt-2.5 p-2.5 bg-[#27352d]/88 border border-[#3a4a41] rounded-lg space-y-1.5">
-                      <span className="text-[11px] font-semibold text-[#cdd8cf] block">
+                    <div className="mt-2.5 p-2.5 bg-[#ecf4e7]/88 border border-[#478433]/38 rounded-lg space-y-1.5">
+                      <span className="text-[11px] font-semibold text-[#243d28] block">
                         Compartment Sheet Scope
                       </span>
                       <div className="flex flex-wrap gap-1.5">
@@ -448,8 +448,8 @@ export function ExportModal({
                           onClick={() => setSelectedCompartmentSheetId('all')}
                           className={`px-2.5 py-1 text-[11px] font-medium rounded-md border transition-colors cursor-pointer ${
                             selectedCompartmentSheetId === 'all'
-                              ? 'bg-[#3f6351] text-white border-[#557c68]'
-                              : 'bg-[#34453c] text-[#aebfae] border-[#3a4a41] hover:bg-[#314138]'
+                              ? 'bg-[#2b614e] text-white border-[#2d4a32]/55'
+                              : 'bg-[#e6f0e1] text-[#2d4a32] border-[#478433]/38 hover:bg-[#c9dfc0]'
                           }`}
                         >
                           All Separated ({compartmentSheets.length})
@@ -464,8 +464,8 @@ export function ExportModal({
                               onClick={() => setSelectedCompartmentSheetId(sheet.id)}
                               className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-medium rounded-md border transition-colors cursor-pointer ${
                                 isSelected
-                                  ? 'bg-[#3f6351] text-white border-[#557c68]'
-                                  : 'bg-[#34453c] text-[#aebfae] border-[#3a4a41] hover:bg-[#314138]'
+                                  ? 'bg-[#2b614e] text-white border-[#2d4a32]/55'
+                                  : 'bg-[#e6f0e1] text-[#2d4a32] border-[#478433]/38 hover:bg-[#c9dfc0]'
                               }`}
                             >
                               <span
@@ -487,7 +487,7 @@ export function ExportModal({
 
             {/* File Format */}
             <div className="space-y-2.5">
-              <span className="text-xs font-semibold text-[#d3ddd4] block">
+              <span className="text-xs font-semibold text-[#1e3521] block">
                 2D CAD &amp; Print Formats
               </span>
               <div className="grid grid-cols-3 gap-2">
@@ -496,12 +496,12 @@ export function ExportModal({
                   onClick={() => setFormat('pdf')}
                   className={`p-2.5 text-left rounded-lg border transition-colors cursor-pointer ${
                     format === 'pdf'
-                      ? 'bg-[#293830] border-[#557c68] text-[#dce4dd]'
-                      : 'bg-[#28362e]/90 border-[#3a4a41] text-[#aebfae] hover:bg-[#36483e]'
+                      ? 'bg-[#e6f0e1] border-[#2d4a32]/55 text-[#162a18]'
+                      : 'bg-[#ecf4e7]/90 border-[#478433]/38 text-[#2d4a32] hover:bg-[#c9dfc0]'
                   }`}
                 >
                   <div className="text-xs font-bold font-mono">PDF 1:1</div>
-                  <div className="text-[11px] text-[#8c9e90] mt-0.5">
+                  <div className="text-[11px] text-[#48664d] mt-0.5">
                     Pure vector &amp; layers
                   </div>
                 </button>
@@ -510,12 +510,12 @@ export function ExportModal({
                   onClick={() => setFormat('dxf')}
                   className={`p-2.5 text-left rounded-lg border transition-colors cursor-pointer ${
                     format === 'dxf'
-                      ? 'bg-[#293830] border-[#557c68] text-[#dce4dd]'
-                      : 'bg-[#28362e]/90 border-[#3a4a41] text-[#aebfae] hover:bg-[#36483e]'
+                      ? 'bg-[#e6f0e1] border-[#2d4a32]/55 text-[#162a18]'
+                      : 'bg-[#ecf4e7]/90 border-[#478433]/38 text-[#2d4a32] hover:bg-[#c9dfc0]'
                   }`}
                 >
                   <div className="text-xs font-bold font-mono">DXF R12</div>
-                  <div className="text-[11px] text-[#8c9e90] mt-0.5">
+                  <div className="text-[11px] text-[#48664d] mt-0.5">
                     Kongsberg, Zund, CAD
                   </div>
                 </button>
@@ -524,18 +524,18 @@ export function ExportModal({
                   onClick={() => setFormat('svg')}
                   className={`p-2.5 text-left rounded-lg border transition-colors cursor-pointer ${
                     format === 'svg'
-                      ? 'bg-[#293830] border-[#557c68] text-[#dce4dd]'
-                      : 'bg-[#28362e]/90 border-[#3a4a41] text-[#aebfae] hover:bg-[#36483e]'
+                      ? 'bg-[#e6f0e1] border-[#2d4a32]/55 text-[#162a18]'
+                      : 'bg-[#ecf4e7]/90 border-[#478433]/38 text-[#2d4a32] hover:bg-[#c9dfc0]'
                   }`}
                 >
                   <div className="text-xs font-bold font-mono">SVG 1:1</div>
-                  <div className="text-[11px] text-[#8c9e90] mt-0.5">
+                  <div className="text-[11px] text-[#48664d] mt-0.5">
                     Illustrator &amp; Laser
                   </div>
                 </button>
               </div>
 
-              <span className="text-xs font-semibold text-[#d3ddd4] block pt-1">
+              <span className="text-xs font-semibold text-[#1e3521] block pt-1">
                 3D Folded Model (Blender)
               </span>
               <div className="grid grid-cols-2 gap-2">
@@ -544,12 +544,12 @@ export function ExportModal({
                   onClick={() => setFormat('glb')}
                   className={`p-2.5 text-left rounded-lg border transition-colors cursor-pointer ${
                     format === 'glb'
-                      ? 'bg-[#293830] border-[#557c68] text-[#dce4dd]'
-                      : 'bg-[#28362e]/90 border-[#3a4a41] text-[#aebfae] hover:bg-[#36483e]'
+                      ? 'bg-[#e6f0e1] border-[#2d4a32]/55 text-[#162a18]'
+                      : 'bg-[#ecf4e7]/90 border-[#478433]/38 text-[#2d4a32] hover:bg-[#c9dfc0]'
                   }`}
                 >
                   <div className="text-xs font-bold font-mono">GLB (Blender 3D)</div>
-                  <div className="text-[11px] text-[#8c9e90] mt-0.5">
+                  <div className="text-[11px] text-[#48664d] mt-0.5">
                     Grouped parts &amp; PBR board
                   </div>
                 </button>
@@ -558,12 +558,12 @@ export function ExportModal({
                   onClick={() => setFormat('obj')}
                   className={`p-2.5 text-left rounded-lg border transition-colors cursor-pointer ${
                     format === 'obj'
-                      ? 'bg-[#293830] border-[#557c68] text-[#dce4dd]'
-                      : 'bg-[#28362e]/90 border-[#3a4a41] text-[#aebfae] hover:bg-[#36483e]'
+                      ? 'bg-[#e6f0e1] border-[#2d4a32]/55 text-[#162a18]'
+                      : 'bg-[#ecf4e7]/90 border-[#478433]/38 text-[#2d4a32] hover:bg-[#c9dfc0]'
                   }`}
                 >
                   <div className="text-xs font-bold font-mono">OBJ (Wavefront)</div>
-                  <div className="text-[11px] text-[#8c9e90] mt-0.5">
+                  <div className="text-[11px] text-[#48664d] mt-0.5">
                     Plain-text 3D mesh
                   </div>
                 </button>
@@ -574,7 +574,7 @@ export function ExportModal({
               <>
                 {/* Fold & Assembly State */}
                 <div>
-                  <span className="text-xs font-semibold text-[#d3ddd4] block mb-2">
+                  <span className="text-xs font-semibold text-[#1e3521] block mb-2">
                     Fold &amp; Assembly State
                   </span>
                   <div className="grid grid-cols-1 gap-1.5">
@@ -597,12 +597,12 @@ export function ExportModal({
                         onClick={() => setFoldPreset(opt.id)}
                         className={`px-3 py-2 text-left rounded-lg border flex items-center justify-between transition-colors cursor-pointer ${
                           foldPreset === opt.id
-                            ? 'bg-[#293830] border-[#557c68] text-[#dce4dd]'
-                            : 'bg-[#28362e]/90 border-[#3a4a41] text-[#aebfae] hover:bg-[#36483e]'
+                            ? 'bg-[#e6f0e1] border-[#2d4a32]/55 text-[#162a18]'
+                            : 'bg-[#ecf4e7]/90 border-[#478433]/38 text-[#2d4a32] hover:bg-[#c9dfc0]'
                         }`}
                       >
                         <span className="text-xs font-semibold font-mono">{opt.label}</span>
-                        <span className="text-[11px] text-[#8c9e90] ml-2 truncate">{opt.desc}</span>
+                        <span className="text-[11px] text-[#48664d] ml-2 truncate">{opt.desc}</span>
                       </button>
                     ))}
                   </div>
@@ -610,17 +610,17 @@ export function ExportModal({
 
                 {/* Blender Import Scale */}
                 <div>
-                  <span className="text-xs font-semibold text-[#d3ddd4] block mb-2">
+                  <span className="text-xs font-semibold text-[#1e3521] block mb-2">
                     Blender Import Scale
                   </span>
-                  <div className="grid grid-cols-2 gap-1 p-1 bg-[#26332c] rounded-lg border border-[#3a4a41]">
+                  <div className="grid grid-cols-2 gap-1 p-1 bg-[#cde0c4] rounded-lg border border-[#478433]/38">
                     <button
                       type="button"
                       onClick={() => setScaleMode('meters')}
                       className={`py-1.5 px-2 text-xs font-medium rounded-md cursor-pointer ${
                         scaleMode === 'meters'
-                          ? 'bg-[#34453c] text-[#dce4dd] shadow-xs'
-                          : 'text-[#93a497] hover:text-[#edf2ee]'
+                          ? 'bg-[#e6f0e1] text-[#162a18] shadow-xs'
+                          : 'text-[#48664d] hover:text-[#162a18]'
                       }`}
                     >
                       Meters (1:1 Real Scale)
@@ -630,16 +630,16 @@ export function ExportModal({
                       onClick={() => setScaleMode('millimeters')}
                       className={`py-1.5 px-2 text-xs font-medium rounded-md cursor-pointer ${
                         scaleMode === 'millimeters'
-                          ? 'bg-[#34453c] text-[#dce4dd] shadow-xs'
-                          : 'text-[#93a497] hover:text-[#edf2ee]'
+                          ? 'bg-[#e6f0e1] text-[#162a18] shadow-xs'
+                          : 'text-[#48664d] hover:text-[#162a18]'
                       }`}
                     >
                       Millimeters (1 unit = 1 mm)
                     </button>
                   </div>
-                  <p className="mt-2 text-[11px] text-[#a2b3a6] bg-[#27352d]/88 border border-[#3a4a41] rounded-lg p-2.5 leading-relaxed">
+                  <p className="mt-2 text-[11px] text-[#2d4a32] bg-[#ecf4e7]/88 border border-[#478433]/38 rounded-lg p-2.5 leading-relaxed">
                     In Blender, open{' '}
-                    <span className="font-mono font-semibold text-[#dce4dd]">
+                    <span className="font-mono font-semibold text-[#162a18]">
                       {format === 'glb'
                         ? 'File → Import → glTF 2.0 (.glb/.gltf)'
                         : 'File → Import → Wavefront (.obj)'}
@@ -651,19 +651,19 @@ export function ExportModal({
             ) : (
               <>
                 {(format === 'pdf' || format === 'svg') && (
-                  <div className="p-3 rounded-lg border border-[#3a4a41] bg-[#27352d]/88 space-y-2.5">
+                  <div className="p-3 rounded-lg border border-[#478433]/38 bg-[#ecf4e7]/88 space-y-2.5">
                     <label className="flex items-start gap-2.5 text-xs cursor-pointer">
                       <input
                         type="checkbox"
                         checked={includeWrapArtwork}
                         onChange={(e) => setIncludeWrapArtwork(e.target.checked)}
-                        className="mt-0.5 rounded border-[#46594e] accent-[#4d7561]"
+                        className="mt-0.5 rounded border-[#478433]/42 accent-[#2b614e]"
                       />
                       <div>
-                        <div className="font-semibold text-[#dce4dd]">
+                        <div className="font-semibold text-[#162a18]">
                           Include Wrap Print Artwork
                         </div>
-                        <div className="text-[11px] text-[#8c9e90]">
+                        <div className="text-[11px] text-[#48664d]">
                           Exports wrap stock color, color bands, vector text, &amp; logos clipped cleanly inside the wrap cut for vendor printing.
                         </div>
                       </div>
@@ -671,15 +671,15 @@ export function ExportModal({
 
                     {format === 'pdf' && (
                       <>
-                        <div className="flex items-center justify-between text-xs pt-1 border-t border-[#34433a]">
-                          <span className="font-semibold text-[#d3ddd4]">Box Label Styling</span>
-                          <span className="font-mono text-[11px] text-[#9ac3ad] tabular-nums">
+                        <div className="flex items-center justify-between text-xs pt-1 border-t border-[#478433]/25">
+                          <span className="font-semibold text-[#1e3521]">Box Label Styling</span>
+                          <span className="font-mono text-[11px] text-[#235443] tabular-nums">
                             {Math.round(pdfLabelScale * 100)}% size · {Math.round(pdfLabelOpacity * 100)}% opacity
                           </span>
                         </div>
                         <div className="grid grid-cols-2 gap-3 text-[11px]">
                           <label className="block">
-                            <span className="text-[#a2b3a6] block mb-1">Label Scale</span>
+                            <span className="text-[#2d4a32] block mb-1">Label Scale</span>
                             <input
                               type="range"
                               min={1.0}
@@ -687,11 +687,11 @@ export function ExportModal({
                               step={0.05}
                               value={pdfLabelScale}
                               onChange={(e) => setPdfLabelScale(parseFloat(e.target.value))}
-                              className="w-full accent-[#4d7561] cursor-pointer"
+                              className="w-full accent-[#2b614e] cursor-pointer"
                             />
                           </label>
                           <label className="block">
-                            <span className="text-[#a2b3a6] block mb-1">Label Opacity</span>
+                            <span className="text-[#2d4a32] block mb-1">Label Opacity</span>
                             <input
                               type="range"
                               min={0.2}
@@ -699,11 +699,11 @@ export function ExportModal({
                               step={0.05}
                               value={pdfLabelOpacity}
                               onChange={(e) => setPdfLabelOpacity(parseFloat(e.target.value))}
-                              className="w-full accent-[#4d7561] cursor-pointer"
+                              className="w-full accent-[#2b614e] cursor-pointer"
                             />
                           </label>
                         </div>
-                        <p className="text-[11px] text-[#8c9e90]">
+                        <p className="text-[11px] text-[#48664d]">
                           All cut, crease, V-groove, wrap, bleed, and dimension colors are preserved as editable PDF vector paths &amp; OCG layers.
                         </p>
                       </>
@@ -713,15 +713,15 @@ export function ExportModal({
 
                 {/* Output Purpose */}
                 <div>
-                  <span className="text-xs font-semibold text-[#d3ddd4] block mb-2">Drawing Scope</span>
-                  <div className="grid grid-cols-2 gap-1 p-1 bg-[#26332c] rounded-lg border border-[#3a4a41]">
+                  <span className="text-xs font-semibold text-[#1e3521] block mb-2">Drawing Scope</span>
+                  <div className="grid grid-cols-2 gap-1 p-1 bg-[#cde0c4] rounded-lg border border-[#478433]/38">
                     <button
                       type="button"
                       onClick={() => setDrawingMode('technical')}
                       className={`py-1.5 px-2 text-xs font-medium rounded-md cursor-pointer ${
                         drawingMode === 'technical'
-                          ? 'bg-[#34453c] text-[#dce4dd] shadow-xs'
-                          : 'text-[#93a497] hover:text-[#edf2ee]'
+                          ? 'bg-[#e6f0e1] text-[#162a18] shadow-xs'
+                          : 'text-[#48664d] hover:text-[#162a18]'
                       }`}
                     >
                       Technical Drawing Sheet
@@ -731,8 +731,8 @@ export function ExportModal({
                       onClick={() => setDrawingMode('cutting')}
                       className={`py-1.5 px-2 text-xs font-medium rounded-md cursor-pointer ${
                         drawingMode === 'cutting'
-                          ? 'bg-[#34453c] text-[#dce4dd] shadow-xs'
-                          : 'text-[#93a497] hover:text-[#edf2ee]'
+                          ? 'bg-[#e6f0e1] text-[#162a18] shadow-xs'
+                          : 'text-[#48664d] hover:text-[#162a18]'
                       }`}
                     >
                       Clean Cutting Plotter
@@ -768,11 +768,11 @@ export function ExportModal({
                             checked={checked}
                             disabled={disabled}
                             onChange={() => toggleLayer(layer.id)}
-                            className="mt-0.5 rounded border-[#46594e] accent-[#4d7561]"
+                            className="mt-0.5 rounded border-[#478433]/42 accent-[#2b614e]"
                           />
                           <div>
-                            <div className="font-mono font-medium text-[#dce4dd]">{layer.label}</div>
-                            <div className="text-[11px] text-[#8c9e90]">{layer.desc}</div>
+                            <div className="font-mono font-medium text-[#162a18]">{layer.label}</div>
+                            <div className="text-[11px] text-[#48664d]">{layer.desc}</div>
                           </div>
                         </label>
                       );
@@ -786,23 +786,23 @@ export function ExportModal({
           {/* Right: File Inspection Preview */}
           <div className="flex flex-col">
             <div className="flex items-center justify-between mb-2">
-              <span className="text-xs font-semibold text-[#d3ddd4]">Output Inspection</span>
-              <span className="font-mono text-[11px] text-[#8c9e90] tabular-nums">
+              <span className="text-xs font-semibold text-[#1e3521]">Output Inspection</span>
+              <span className="font-mono text-[11px] text-[#48664d] tabular-nums">
                 {inspectionMeta}
               </span>
             </div>
-            <pre className="flex-1 min-h-[240px] max-h-[380px] p-3 bg-[#15201A] text-[#DCE6DE] font-mono text-[11px] leading-relaxed rounded-lg border border-[#24342B] overflow-auto">
+            <pre className="flex-1 min-h-[240px] max-h-[380px] p-3 bg-[#13221c] text-[#162a18] font-mono text-[11px] leading-relaxed rounded-lg border border-[#478433]/30 overflow-auto">
               {previewText.slice(0, 3500)}
               {previewText.length > 3500 ? '\n... (truncated preview)' : ''}
             </pre>
-            <div className="mt-2 flex items-center justify-between text-[11px] text-[#8c9e90] font-mono">
+            <div className="mt-2 flex items-center justify-between text-[11px] text-[#48664d] font-mono">
               <span className="truncate">{fileName}</span>
               <button
                 type="button"
                 onClick={handleCopy}
-                className="inline-flex items-center gap-1 text-[#cdd8cf] hover:text-[#edf2ee] font-sans font-medium cursor-pointer shrink-0 ml-2"
+                className="inline-flex items-center gap-1 text-[#243d28] hover:text-[#162a18] font-sans font-medium cursor-pointer shrink-0 ml-2"
               >
-                {copied ? <Check className="w-3.5 h-3.5 text-[#9ac3ad]" /> : <Copy className="w-3.5 h-3.5" />}
+                {copied ? <Check className="w-3.5 h-3.5 text-[#235443]" /> : <Copy className="w-3.5 h-3.5" />}
                 <span>
                   {copied
                     ? 'Copied'
@@ -818,18 +818,18 @@ export function ExportModal({
         </div>
 
         {/* Footer */}
-        <div className="px-5 py-3.5 border-t border-[#3a4a41] bg-[#25312b]/90 flex items-center justify-end gap-3">
+        <div className="px-5 py-3.5 border-t border-[#478433]/38 bg-[#e6f0e1]/90 flex items-center justify-end gap-3">
           <button
             type="button"
             onClick={onClose}
-            className="px-4 py-2 text-xs font-medium text-[#cdd8cf] bg-[#28362e]/90 border border-[#405147] hover:bg-[#36483e] rounded-lg cursor-pointer"
+            className="px-4 py-2 text-xs font-medium text-[#243d28] bg-[#ecf4e7]/90 border border-[#478433]/42 hover:bg-[#c9dfc0] rounded-lg cursor-pointer"
           >
             Cancel
           </button>
           <button
             type="button"
             onClick={handleDownload}
-            className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[#3f6351] hover:bg-[#4d7561] rounded-lg transition-colors cursor-pointer shadow-xs"
+            className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[#2b614e] hover:bg-[#225040] rounded-lg transition-colors cursor-pointer shadow-xs"
           >
             <Download className="w-3.5 h-3.5" aria-hidden="true" />
             <span>Download {format.toUpperCase()}</span>

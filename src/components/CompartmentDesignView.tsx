@@ -5158,12 +5158,12 @@ export function CompartmentDesignView({
   );
 
   return (
-    <div className="flex-1 flex flex-col min-h-0 sage-atmosphere">
+    <div className="flex-1 flex flex-col gap-2.5 min-w-0 min-h-0 lg:h-full">
       {/* Multi-Drawer Special Case Selector Bar */}
       {params.style === 'drawer' && drawerCount > 1 && onSelectDrawerIndex && (
-        <div className="sage-glass-subtle border-b border-[#3a4a41] px-4 py-1.5 flex flex-wrap items-center justify-between gap-2 shrink-0">
+        <div className="pdf-panel border border-[#478433] rounded-[6px] px-4 py-1.5 flex flex-wrap items-center justify-between gap-2 shrink-0">
           <div className="flex flex-wrap items-center gap-1.5">
-            <span className="text-[11px] font-semibold tracking-wide text-[#93a497] mr-1">
+            <span className="text-[11px] font-semibold tracking-wide text-[#48664d] mr-1">
               Drawer Insert:
             </span>
             {Array.from({ length: drawerCount }, (_, i) => {
@@ -5179,14 +5179,14 @@ export function CompartmentDesignView({
                   }}
                   className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-md border transition-colors cursor-pointer ${
                     active
-                      ? 'bg-[#3f6351] border-[#557c68] text-white'
-                      : 'bg-[#26332c]/82 border-[#3a4a41] text-[#c4d0c6] hover:bg-[#36483e]'
+                      ? 'bg-[#2b614e] border-[#2d4a32]/55 text-white'
+                      : 'bg-[#cde0c4]/82 border-[#478433]/38 text-[#2d4a32] hover:bg-[#c9dfc0]'
                   }`}
                 >
                   <span>Drawer {i + 1}</span>
                   <span
                     className={`font-mono text-[10px] ${
-                      active ? 'text-white/80' : 'text-[#8c9e90]'
+                      active ? 'text-white/80' : 'text-[#48664d]'
                     }`}
                   >
                     {dMode === 'foam' ? 'Foam' : 'Paper'}
@@ -5200,7 +5200,7 @@ export function CompartmentDesignView({
             <button
               type="button"
               onClick={() => onCopyDrawerToAll(activeDrawerIndex)}
-              className="px-2.5 py-1 text-[11px] font-medium rounded-md border border-[#3a4a41] bg-[#26332c]/82 text-[#c4d0c6] hover:bg-[#36483e] transition-colors cursor-pointer"
+              className="px-2.5 py-1 text-[11px] font-medium rounded-md border border-[#478433]/38 bg-[#cde0c4]/82 text-[#2d4a32] hover:bg-[#c9dfc0] transition-colors cursor-pointer"
               title="Copy the active drawer's insert design to all other drawers in this sleeve"
             >
               Copy Drawer {activeDrawerIndex + 1} to all
@@ -5210,10 +5210,10 @@ export function CompartmentDesignView({
       )}
 
       {/* Top Engineering Tool Ribbon */}
-      <div className="sage-glass border-b border-[#3a4a41] px-4 py-2 flex flex-wrap items-center justify-between gap-2.5 shrink-0 relative z-30">
+      <div className="pdf-mint-pill rounded-[14px] px-3.5 py-1.5 flex flex-wrap items-center justify-between gap-2.5 shrink-0 relative z-30 mx-auto max-w-full">
         <div className="flex flex-wrap items-center gap-2.5">
           {/* Paper vs Foam Mode Toggle */}
-          <div className="inline-flex p-0.5 bg-[#26332c] border border-[#3a4a41] rounded-lg">
+          <div className="inline-flex p-0.5 bg-[#cde0c4] border border-[#478433]/38 rounded-lg">
             <button
               type="button"
               onClick={() => {
@@ -5222,8 +5222,8 @@ export function CompartmentDesignView({
               }}
               className={`px-3 py-1 text-xs font-semibold rounded-md transition-colors cursor-pointer ${
                 mode === 'paper'
-                  ? 'bg-[#34453c] text-[#dce4dd] shadow-xs'
-                  : 'text-[#93a497] hover:text-[#edf2ee]'
+                  ? 'bg-[#e6f0e1] text-[#162a18] shadow-xs'
+                  : 'text-[#48664d] hover:text-[#162a18]'
               }`}
             >
               Paper Compartment
@@ -5236,20 +5236,20 @@ export function CompartmentDesignView({
               }}
               className={`px-3 py-1 text-xs font-semibold rounded-md transition-colors cursor-pointer ${
                 mode === 'foam'
-                  ? 'bg-[#34453c] text-[#dce4dd] shadow-xs'
-                  : 'text-[#93a497] hover:text-[#edf2ee]'
+                  ? 'bg-[#e6f0e1] text-[#162a18] shadow-xs'
+                  : 'text-[#48664d] hover:text-[#162a18]'
               }`}
             >
               Foam Cuboid
             </button>
           </div>
 
-          <span className="text-[11px] font-mono text-[#93a497]">
+          <span className="text-[11px] font-mono text-[#48664d]">
             Cavity · {fmtUnit(cavity.cavityL)} × {fmtUnit(cavity.cavityW)} × {fmtUnit(cavity.cavityH)}
           </span>
 
           {params.style === 'rte' && (
-            <span className="text-[11px] text-[#e0c383] bg-[#352e1e]/90 border border-[#64532e] rounded-md px-2 py-0.5">
+            <span className="text-[11px] text-[#6c4f13] bg-[#f5ecd1]/90 border border-[#b89543]/55 rounded-md px-2 py-0.5">
               RTE Carton active
             </span>
           )}
@@ -5266,17 +5266,17 @@ export function CompartmentDesignView({
           >
             <div className="space-y-3 text-xs">
               <div className="space-y-1">
-                <span className="text-[10px] font-semibold uppercase tracking-wider text-[#8c9e90] block">
+                <span className="text-[10px] font-semibold uppercase tracking-wider text-[#48664d] block">
                   Projection
                 </span>
-                <div className="grid grid-cols-2 border border-[#3a4a41] rounded-lg overflow-hidden bg-[#34453c] text-[11px] font-semibold">
+                <div className="grid grid-cols-2 border border-[#478433]/38 rounded-lg overflow-hidden bg-[#e6f0e1] text-[11px] font-semibold">
                   <button
                     type="button"
                     onClick={() => handleToggleCameraMode('perspective')}
-                    className={`py-1.5 cursor-pointer border-r border-[#3a4a41] ${
+                    className={`py-1.5 cursor-pointer border-r border-[#478433]/38 ${
                       cameraMode === 'perspective'
-                        ? 'bg-[#3f6351] text-white'
-                        : 'text-[#a2b3a6] hover:bg-[#314138]'
+                        ? 'bg-[#2b614e] text-white'
+                        : 'text-[#2d4a32] hover:bg-[#c9dfc0]'
                     }`}
                   >
                     Perspective
@@ -5286,8 +5286,8 @@ export function CompartmentDesignView({
                     onClick={() => handleToggleCameraMode('orthographic')}
                     className={`py-1.5 cursor-pointer ${
                       cameraMode === 'orthographic'
-                        ? 'bg-[#3f6351] text-white'
-                        : 'text-[#a2b3a6] hover:bg-[#314138]'
+                        ? 'bg-[#2b614e] text-white'
+                        : 'text-[#2d4a32] hover:bg-[#c9dfc0]'
                     }`}
                   >
                     Orthographic
@@ -5296,10 +5296,10 @@ export function CompartmentDesignView({
               </div>
 
               <div className="space-y-1">
-                <span className="text-[10px] font-semibold uppercase tracking-wider text-[#8c9e90] block">
+                <span className="text-[10px] font-semibold uppercase tracking-wider text-[#48664d] block">
                   Camera Angle (Click again to flip)
                 </span>
-                <div className="grid grid-cols-4 border border-[#3a4a41] rounded-lg overflow-hidden bg-[#34453c] text-[11px] font-medium">
+                <div className="grid grid-cols-4 border border-[#478433]/38 rounded-lg overflow-hidden bg-[#e6f0e1] text-[11px] font-medium">
                   {(
                     [
                       { id: 'iso', label: 'Iso', title: 'Isometric 3D View', isActive: cameraPresetState.active === 'iso' },
@@ -5328,10 +5328,10 @@ export function CompartmentDesignView({
                       type="button"
                       title={cam.title}
                       onClick={() => handleTogglePresetGroup(cam.id)}
-                      className={`py-1.5 border-r last:border-r-0 border-[#3a4a41] uppercase cursor-pointer transition-colors ${
+                      className={`py-1.5 border-r last:border-r-0 border-[#478433]/38 uppercase cursor-pointer transition-colors ${
                         cam.isActive
-                          ? 'bg-[#3f6351] text-white font-semibold'
-                          : 'text-[#a2b3a6] hover:bg-[#314138] hover:text-[#edf2ee]'
+                          ? 'bg-[#2b614e] text-white font-semibold'
+                          : 'text-[#2d4a32] hover:bg-[#c9dfc0] hover:text-[#162a18]'
                       }`}
                     >
                       {cam.label}
@@ -5340,13 +5340,13 @@ export function CompartmentDesignView({
                 </div>
               </div>
 
-              <div className="pt-1 border-t border-[#DBE5DC] flex flex-wrap gap-1.5">
-                <label className="inline-flex items-center gap-1.5 text-[11px] text-[#aebfae] px-2.5 py-1 bg-[#34453c] border border-[#3a4a41] rounded-md cursor-pointer">
+              <div className="pt-1 border-t border-[#478433]/30 flex flex-wrap gap-1.5">
+                <label className="inline-flex items-center gap-1.5 text-[11px] text-[#2d4a32] px-2.5 py-1 bg-[#e6f0e1] border border-[#478433]/38 rounded-md cursor-pointer">
                   <input
                     type="checkbox"
                     checked={showCavityGhost}
                     onChange={(e) => setShowCavityGhost(e.target.checked)}
-                    className="rounded border-[#46594e] accent-[#4d7561]"
+                    className="rounded border-[#478433]/42 accent-[#2b614e]"
                   />
                   <span>Box Volume</span>
                 </label>
@@ -5364,8 +5364,8 @@ export function CompartmentDesignView({
                     title="Ignore reference mesh clicks so paper edges & faces underneath select cleanly"
                     className={`inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium rounded-md border cursor-pointer ${
                       lockRefMeshes
-                        ? 'bg-[#3f6351] border-[#557c68] text-white'
-                        : 'bg-[#34453c] border-[#3a4a41] text-[#aebfae] hover:bg-[#314138]'
+                        ? 'bg-[#2b614e] border-[#2d4a32]/55 text-white'
+                        : 'bg-[#e6f0e1] border-[#478433]/38 text-[#2d4a32] hover:bg-[#c9dfc0]'
                     }`}
                   >
                     {lockRefMeshes ? <Lock className="w-3 h-3" /> : <Unlock className="w-3 h-3" />}
@@ -5382,7 +5382,7 @@ export function CompartmentDesignView({
                       setSelection(null);
                       setContextMenu(null);
                     }}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium text-[#aebfae] bg-[#34453c] border border-[#3a4a41] hover:bg-[#314138] disabled:opacity-40 rounded-md cursor-pointer"
+                    className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium text-[#2d4a32] bg-[#e6f0e1] border border-[#478433]/38 hover:bg-[#c9dfc0] disabled:opacity-40 rounded-md cursor-pointer"
                   >
                     <RotateCcw className="w-3 h-3" />
                     <span>Reset Plane</span>
@@ -5402,19 +5402,19 @@ export function CompartmentDesignView({
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-[#cdd8cf] bg-[#28362e]/90 border border-[#405147] hover:bg-[#36483e] rounded-lg cursor-pointer transition-colors"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-[#243d28] bg-[#ecf4e7]/90 border border-[#478433]/42 hover:bg-[#c9dfc0] rounded-lg cursor-pointer transition-colors"
           >
-            <Upload className="w-3.5 h-3.5 text-[#9ac3ad]" />
+            <Upload className="w-3.5 h-3.5 text-[#235443]" />
             <span>Import Mesh</span>
           </button>
 
-          <div className="inline-flex border border-[#405147] rounded-lg overflow-hidden bg-[#28362e]/90">
+          <div className="inline-flex border border-[#478433]/42 rounded-lg overflow-hidden bg-[#ecf4e7]/90">
             <button
               type="button"
               onClick={onUndo}
               disabled={!canUndo}
               title="Undo (Ctrl+Z)"
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-[#cdd8cf] hover:bg-[#36483e] disabled:opacity-40 border-r border-[#D6E1D8] cursor-pointer"
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-[#243d28] hover:bg-[#c9dfc0] disabled:opacity-40 border-r border-[#478433]/30 cursor-pointer"
             >
               <Undo2 className="w-3.5 h-3.5" />
               <span className="hidden sm:inline">Undo</span>
@@ -5424,7 +5424,7 @@ export function CompartmentDesignView({
               onClick={onRedo}
               disabled={!canRedo}
               title="Redo (Ctrl+Y / Ctrl+Shift+Z)"
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-[#cdd8cf] hover:bg-[#36483e] disabled:opacity-40 cursor-pointer"
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-[#243d28] hover:bg-[#c9dfc0] disabled:opacity-40 cursor-pointer"
             >
               <Redo2 className="w-3.5 h-3.5" />
               <span className="hidden sm:inline">Redo</span>
@@ -5441,8 +5441,8 @@ export function CompartmentDesignView({
               }}
               className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-lg border cursor-pointer transition-colors ${
                 isConfirmed
-                  ? 'bg-[#293830] border-[#2D5A47]/40 text-[#c9e0d3] hover:bg-[#D5E6DA]'
-                  : 'bg-[#352e1e]/90 border-[#746036] text-[#e8cf97] hover:bg-[#443a24]'
+                  ? 'bg-[#e6f0e1] border-[#2d4a32]/45 text-[#162a18] hover:bg-[#c9dfc0]'
+                  : 'bg-[#f5ecd1]/90 border-[#b89543]/60 text-[#6c4f13] hover:bg-[#efe1b8]'
               }`}
             >
               {isConfirmed ? (
@@ -5462,7 +5462,7 @@ export function CompartmentDesignView({
           <button
             type="button"
             onClick={onExportCompartment}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#3f6351] hover:bg-[#4d7561] rounded-lg cursor-pointer shadow-xs transition-colors"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#2b614e] hover:bg-[#225040] rounded-lg cursor-pointer shadow-xs transition-colors"
           >
             <Download className="w-3.5 h-3.5" />
             <span>Export 1:1 Dieline</span>
@@ -5471,15 +5471,15 @@ export function CompartmentDesignView({
       </div>
 
       {/* Main Workspace Grid: Left Tool Palette (Paper) + 3D Canvas + Right Inspector & Live Dieline */}
-      <div className="flex-1 flex flex-col lg:flex-row min-h-0">
+      <div className="flex-1 flex flex-col lg:flex-row gap-3 min-h-0">
         {/* Paper Tool Palette */}
         {mode === 'paper' && (
-          <aside className="w-full lg:w-52 sage-glass border-b lg:border-b-0 lg:border-r border-[#3a4a41] flex lg:flex-col overflow-x-auto lg:overflow-y-auto shrink-0">
+          <aside className="w-full lg:w-52 pdf-panel border border-[#478433] rounded-[6px] flex lg:flex-col overflow-x-auto lg:overflow-y-auto shrink-0">
             <CollapsiblePanel
               panelId="compartment.tools"
               title="3D Mesh Tools"
               priority="high"
-              headerActions={isConfirmed ? <Lock className="w-3 h-3 text-[#9ac3ad]" /> : undefined}
+              headerActions={isConfirmed ? <Lock className="w-3 h-3 text-[#235443]" /> : undefined}
             >
               <div className="flex lg:flex-col gap-1.5 overflow-x-auto">
                 {PAPER_TOOLS.map((t) => {
@@ -5495,8 +5495,8 @@ export function CompartmentDesignView({
                       }}
                       className={`flex items-center gap-2 px-2.5 py-1.5 text-left rounded-lg border text-xs font-medium transition-colors whitespace-nowrap cursor-pointer disabled:opacity-45 ${
                         active
-                          ? 'bg-[#3f6351] border-[#557c68] text-white shadow-xs'
-                          : 'bg-[#27352d]/88 border-[#3a4a41] text-[#cdd8cf] hover:bg-[#36483e]'
+                          ? 'bg-[#2b614e] border-[#2d4a32]/55 text-white shadow-xs'
+                          : 'bg-[#ecf4e7]/88 border-[#478433]/38 text-[#243d28] hover:bg-[#c9dfc0]'
                       }`}
                     >
                       {t.id === 'select' && <MousePointer className="w-3.5 h-3.5 shrink-0" />}
@@ -5508,14 +5508,14 @@ export function CompartmentDesignView({
                       {t.id === 'cut-edge' && <Scissors className={`w-3.5 h-3.5 shrink-0 ${active ? 'text-white' : 'text-red-600'}`} />}
                       {t.id === 'circle-cut' && <Circle className="w-3.5 h-3.5 shrink-0" />}
                       {t.id === 'rect-cut' && <Square className="w-3.5 h-3.5 shrink-0" />}
-                      {t.id === 'symmetrize' && <FlipHorizontal2 className={`w-3.5 h-3.5 shrink-0 ${active ? 'text-white' : 'text-[#9ac3ad]'}`} />}
+                      {t.id === 'symmetrize' && <FlipHorizontal2 className={`w-3.5 h-3.5 shrink-0 ${active ? 'text-white' : 'text-[#235443]'}`} />}
                       <span>{t.label}</span>
                     </button>
                   );
                 })}
 
                 {/* Multi-Select Tool Toggle & Quick Helpers */}
-                <div className="pt-1 lg:pt-2 lg:border-t border-[#DBE5DC] flex lg:flex-col gap-1.5 shrink-0">
+                <div className="pt-1 lg:pt-2 lg:border-t border-[#478433]/30 flex lg:flex-col gap-1.5 shrink-0">
                   <button
                     type="button"
                     disabled={isConfirmed}
@@ -5526,14 +5526,14 @@ export function CompartmentDesignView({
                     title="Toggle Multi-Select mode (or hold Shift while clicking faces/edges)"
                     className={`flex items-center justify-between gap-2 px-2.5 py-1.5 text-left rounded-lg border text-xs font-semibold whitespace-nowrap cursor-pointer disabled:opacity-45 ${
                       multiSelectMode
-                        ? 'bg-[#3f6351] border-[#557c68] text-white'
-                        : 'bg-[#27352d]/88 border-[#3a4a41] text-[#cdd8cf] hover:bg-[#36483e]'
+                        ? 'bg-[#2b614e] border-[#2d4a32]/55 text-white'
+                        : 'bg-[#ecf4e7]/88 border-[#478433]/38 text-[#243d28] hover:bg-[#c9dfc0]'
                     }`}
                   >
                     <span>Multi-Select</span>
                     <span
                       className={`text-[10px] font-mono px-1 rounded ${
-                        multiSelectMode ? 'bg-white/20 text-white' : 'bg-[#2a3831] text-[#93a497]'
+                        multiSelectMode ? 'bg-white/20 text-white' : 'bg-[#e6f0e1] text-[#48664d]'
                       }`}
                     >
                       {multiSelectMode ? 'ON' : 'Shift'}
@@ -5547,7 +5547,7 @@ export function CompartmentDesignView({
                         onClick={() =>
                           setSelection({ kind: 'face', ids: Object.keys(paperMesh.faces) })
                         }
-                        className="px-1.5 py-1 rounded-md border border-[#3a4a41] bg-[#27352d]/85 hover:bg-[#36483e] text-[#aebfae] font-medium cursor-pointer"
+                        className="px-1.5 py-1 rounded-md border border-[#478433]/38 bg-[#ecf4e7]/85 hover:bg-[#c9dfc0] text-[#2d4a32] font-medium cursor-pointer"
                       >
                         All Faces
                       </button>
@@ -5555,7 +5555,7 @@ export function CompartmentDesignView({
                         type="button"
                         onClick={() => setSelection(null)}
                         disabled={!selection}
-                        className="px-1.5 py-1 rounded-md border border-[#3a4a41] bg-[#27352d]/85 hover:bg-[#36483e] text-[#aebfae] font-medium disabled:opacity-40 cursor-pointer"
+                        className="px-1.5 py-1 rounded-md border border-[#478433]/38 bg-[#ecf4e7]/85 hover:bg-[#c9dfc0] text-[#2d4a32] font-medium disabled:opacity-40 cursor-pointer"
                       >
                         Clear Sel
                       </button>
@@ -5572,13 +5572,13 @@ export function CompartmentDesignView({
                 priority="low"
                 summary={snapMm === 0 ? 'Free' : `${snapMm}mm`}
               >
-                <div className="space-y-2 text-[11px] text-[#a2b3a6]">
+                <div className="space-y-2 text-[11px] text-[#2d4a32]">
                   <div className="flex items-center justify-between">
-                    <span className="font-medium text-[#cdd8cf]">Increment</span>
+                    <span className="font-medium text-[#243d28]">Increment</span>
                     <select
                       value={snapMm}
                       onChange={(e) => setSnapMm(Number(e.target.value))}
-                      className="border border-[#3a4a41] rounded-md px-1.5 py-0.5 text-[11px] bg-[#34453c] font-mono text-[#dce4dd]"
+                      className="border border-[#478433]/38 rounded-md px-1.5 py-0.5 text-[11px] bg-[#e6f0e1] font-mono text-[#162a18]"
                     >
                       <option value={0.5}>0.5 mm</option>
                       <option value={1}>1.0 mm</option>
@@ -5607,8 +5607,8 @@ export function CompartmentDesignView({
                           }
                           className={`px-1.5 py-1 rounded-md border text-left font-medium cursor-pointer transition-colors flex items-center justify-between ${
                             enabled
-                              ? 'bg-[#293830] border-[#2D5A47]/40 text-[#c9e0d3]'
-                              : 'bg-[#27352d]/85 border-[#3a4a41] text-[#7c8f81] hover:text-[#3E4F44]'
+                              ? 'bg-[#e6f0e1] border-[#2d4a32]/45 text-[#162a18]'
+                              : 'bg-[#ecf4e7]/85 border-[#478433]/38 text-[#557359] hover:text-[#162a18]'
                           }`}
                         >
                           <span>{item.label}</span>
@@ -5617,7 +5617,7 @@ export function CompartmentDesignView({
                       );
                     })}
                   </div>
-                  <div className="space-y-1 text-[10px] text-[#93a497] pt-1">
+                  <div className="space-y-1 text-[10px] text-[#48664d] pt-1">
                     <div className="flex items-center gap-1.5">
                       <span className="w-2.5 h-0.5 bg-red-600 inline-block" />
                       <span>Red: Cut Here / Border</span>
@@ -5652,12 +5652,12 @@ export function CompartmentDesignView({
           </div>
 
           {webglLost && (
-            <div className="absolute inset-0 z-20 flex items-center justify-center bg-[#16211B]/80 p-4">
+            <div className="absolute inset-0 z-20 flex items-center justify-center bg-[#172821]/80 p-4">
               <div className="sage-hud-surface rounded-xl px-4 py-3 max-w-sm text-center space-y-2">
-                <p className="text-xs font-semibold text-[#dce4dd]">
+                <p className="text-xs font-semibold text-[#162a18]">
                   3D Graphics Context Paused
                 </p>
-                <p className="text-[11px] text-[#a2b3a6]">
+                <p className="text-[11px] text-[#2d4a32]">
                   Your browser reclaimed the WebGL context. Wait a moment for automatic recovery or reload if needed.
                 </p>
               </div>
@@ -5666,8 +5666,8 @@ export function CompartmentDesignView({
 
           {/* Static CAD HUD Overlay (No backdrop-blur over WebGL) */}
           <div className="pointer-events-none absolute top-3 left-3 flex flex-col gap-1.5 max-w-[68%]">
-            <div className="sage-hud-surface rounded-lg px-3 py-1.5 text-[11px] text-[#aebfae]">
-              <span className="font-semibold text-[#dce4dd]">
+            <div className="sage-hud-surface rounded-lg px-3 py-1.5 text-[11px] text-[#2d4a32]">
+              <span className="font-semibold text-[#162a18]">
                 {mode === 'paper'
                   ? isConfirmed
                     ? 'Confirmed Compartment (Locked)'
@@ -5675,16 +5675,16 @@ export function CompartmentDesignView({
                   : 'Foam Boolean Cuboid'}
               </span>
               {(selection?.kind === 'face' || selection?.kind === 'edge') && selection.ids.length > 1 && (
-                <span className="ml-2 px-1.5 py-0.5 rounded bg-[#293830] text-[#c9e0d3] font-semibold text-[10px]">
+                <span className="ml-2 px-1.5 py-0.5 rounded bg-[#e6f0e1] text-[#162a18] font-semibold text-[10px]">
                   {selection.ids.length} {selection.kind === 'face' ? 'faces' : 'edges'} selected
                 </span>
               )}
               {mode === 'paper' && activeSnapLabel && (
-                <span className="ml-2 px-1.5 py-0.5 rounded bg-[#2D5A47]/15 text-[#9ac3ad] font-mono font-semibold text-[10px]">
+                <span className="ml-2 px-1.5 py-0.5 rounded bg-[#2D5A47]/15 text-[#235443] font-mono font-semibold text-[10px]">
                   Snap: {activeSnapLabel}
                 </span>
               )}
-              <span className="text-[#8c9e90] ml-2">
+              <span className="text-[#48664d] ml-2">
                 {hoverInfo ||
                   (mode === 'paper'
                     ? isConfirmed
@@ -5705,19 +5705,19 @@ export function CompartmentDesignView({
             !isConfirmed &&
             ((tool === 'extrude-face' && selectedFaces.length > 0) ||
               (tool === 'extrude-edge' && selectedEdges.length > 0)) && (
-              <div className="absolute bottom-14 left-1/2 -translate-x-1/2 z-20 bg-[#34453c] border border-[#45584d] rounded-md shadow-md px-3 py-2 flex items-center gap-2.5 text-xs">
+              <div className="absolute bottom-14 left-1/2 -translate-x-1/2 z-20 bg-[#e6f0e1] border border-[#478433]/40 rounded-md shadow-md px-3 py-2 flex items-center gap-2.5 text-xs">
                 {tool === 'extrude-face' ? (
                   <>
-                    <span className="font-semibold text-[#d2dcd4] whitespace-nowrap">
+                    <span className="font-semibold text-[#1e3521] whitespace-nowrap">
                       Extrude {selectedFaces.length > 1 ? `${selectedFaces.length} Faces` : 'Face'}
                     </span>
-                    <span className="font-mono text-[11px] px-1.5 py-0.5 rounded bg-[#2a3831] text-[#d2dcd4] tabular-nums">
+                    <span className="font-mono text-[11px] px-1.5 py-0.5 rounded bg-[#e6f0e1] text-[#1e3521] tabular-nums">
                       ΔY {extrudeDepthMm >= 0 ? `+${extrudeDepthMm.toFixed(1)}` : extrudeDepthMm.toFixed(1)} mm
                     </span>
                     <button
                       type="button"
                       onClick={() => setExtrudeDepthMm((d) => (d === 0 ? -14 : -d))}
-                      className="px-2 py-1 text-[11px] font-medium border border-[#3a4a41] bg-[#25312b] hover:bg-[#33433a] text-[#c2cec4] rounded cursor-pointer whitespace-nowrap"
+                      className="px-2 py-1 text-[11px] font-medium border border-[#478433]/38 bg-[#e6f0e1] hover:bg-[#c9dfc0] text-[#2d4a32] rounded cursor-pointer whitespace-nowrap"
                     >
                       Flip ±Y
                     </button>
@@ -5741,10 +5741,10 @@ export function CompartmentDesignView({
                   </>
                 ) : (
                   <>
-                    <span className="font-semibold text-[#d2dcd4] whitespace-nowrap">
+                    <span className="font-semibold text-[#1e3521] whitespace-nowrap">
                       Extrude {selectedEdges.length > 1 ? `${selectedEdges.length} Edges` : 'Edge'}
                     </span>
-                    <span className="font-mono text-[11px] px-1.5 py-0.5 rounded bg-[#2a3831] text-[#d2dcd4] tabular-nums">
+                    <span className="font-mono text-[11px] px-1.5 py-0.5 rounded bg-[#e6f0e1] text-[#1e3521] tabular-nums">
                       Δ({edgeExtrudeDelta.x.toFixed(1)}, {edgeExtrudeDelta.y.toFixed(1)},{' '}
                       {edgeExtrudeDelta.z.toFixed(1)}) mm
                     </span>
@@ -5763,7 +5763,7 @@ export function CompartmentDesignView({
                           key={dir.label}
                           type="button"
                           onClick={() => setEdgeExtrudeDelta({ ...dir.d })}
-                          className="px-1.5 py-0.5 text-[10px] font-mono border border-[#3a4a41] bg-[#25312b] hover:bg-[#33433a] text-[#c2cec4] rounded cursor-pointer"
+                          className="px-1.5 py-0.5 text-[10px] font-mono border border-[#478433]/38 bg-[#e6f0e1] hover:bg-[#c9dfc0] text-[#2d4a32] rounded cursor-pointer"
                         >
                           {dir.label}
                         </button>
@@ -5794,9 +5794,9 @@ export function CompartmentDesignView({
           {contextMenu && mode === 'paper' && !isConfirmed && (
             <div
               style={{ left: contextMenu.x, top: contextMenu.y }}
-              className="absolute z-30 w-56 bg-[#34453c] border border-[#45584d] rounded-md shadow-lg py-1.5 text-xs"
+              className="absolute z-30 w-56 bg-[#e6f0e1] border border-[#478433]/40 rounded-md shadow-lg py-1.5 text-xs"
             >
-              <div className="px-3 py-1 border-b border-slate-100 flex items-center justify-between text-[11px] font-bold text-[#899b8e] uppercase tracking-wider">
+              <div className="px-3 py-1 border-b border-slate-100 flex items-center justify-between text-[11px] font-bold text-[#48664d] uppercase tracking-wider">
                 <span>
                   {contextMenu.ids.length > 1
                     ? `${contextMenu.ids.length} ${contextMenu.kind === 'edge' ? 'Edges' : 'Faces'}`
@@ -5807,7 +5807,7 @@ export function CompartmentDesignView({
                 <button
                   type="button"
                   onClick={() => setContextMenu(null)}
-                  className="text-[#738578] hover:text-slate-700 cursor-pointer"
+                  className="text-[#557359] hover:text-slate-700 cursor-pointer"
                 >
                   <X className="w-3.5 h-3.5" />
                 </button>
@@ -5820,7 +5820,7 @@ export function CompartmentDesignView({
                   setTool('move');
                   setContextMenu(null);
                 }}
-                className="w-full px-3 py-1.5 text-left hover:bg-blue-50 text-[#d2dcd4] flex items-center gap-2 cursor-pointer"
+                className="w-full px-3 py-1.5 text-left hover:bg-blue-50 text-[#1e3521] flex items-center gap-2 cursor-pointer"
               >
                 <Move className="w-3.5 h-3.5 text-blue-600" />
                 <span>
@@ -5836,7 +5836,7 @@ export function CompartmentDesignView({
                   setTool('scale');
                   setContextMenu(null);
                 }}
-                className="w-full px-3 py-1.5 text-left hover:bg-blue-50 text-[#d2dcd4] flex items-center gap-2 cursor-pointer"
+                className="w-full px-3 py-1.5 text-left hover:bg-blue-50 text-[#1e3521] flex items-center gap-2 cursor-pointer"
               >
                 <Maximize2 className="w-3.5 h-3.5 text-indigo-600" />
                 <span>
@@ -5852,7 +5852,7 @@ export function CompartmentDesignView({
                     prev ? { ...prev, showExtrude: !prev.showExtrude } : null
                   )
                 }
-                className="w-full px-3 py-1.5 text-left hover:bg-blue-50 text-[#d2dcd4] flex items-center gap-2 cursor-pointer"
+                className="w-full px-3 py-1.5 text-left hover:bg-blue-50 text-[#1e3521] flex items-center gap-2 cursor-pointer"
               >
                 <Layers className="w-3.5 h-3.5 text-emerald-600" />
                 <span>
@@ -5862,9 +5862,9 @@ export function CompartmentDesignView({
               </button>
 
               {contextMenu.showExtrude && (
-                <div className="px-3 py-2 bg-[#25312b] border-y border-[#3a4a41] space-y-1.5">
+                <div className="px-3 py-2 bg-[#e6f0e1] border-y border-[#478433]/38 space-y-1.5">
                   <div className="flex items-center gap-1.5">
-                    <span className="text-[11px] text-[#9fb0a3]">ΔY mm:</span>
+                    <span className="text-[11px] text-[#39573f]">ΔY mm:</span>
                     <input
                       type="number"
                       step={1}
@@ -5874,7 +5874,7 @@ export function CompartmentDesignView({
                         if (contextMenu.kind === 'face') setExtrudeDepthMm(v);
                         else setEdgeExtrudeDelta((prev) => ({ ...prev, y: v }));
                       }}
-                      className="w-16 px-1.5 py-0.5 border border-[#45584d] rounded font-mono text-xs bg-[#34453c]"
+                      className="w-16 px-1.5 py-0.5 border border-[#478433]/40 rounded font-mono text-xs bg-[#e6f0e1]"
                     />
                     <button
                       type="button"
@@ -5917,7 +5917,7 @@ export function CompartmentDesignView({
                       commitPaperMesh(toggleCutEdgesBatch(paperMesh, contextMenu.ids));
                       setContextMenu(null);
                     }}
-                    className="w-full px-3 py-1.5 text-left hover:bg-[#442929] text-[#e59a9a] flex items-center gap-2 cursor-pointer"
+                    className="w-full px-3 py-1.5 text-left hover:bg-[#f6dfdf] text-[#9b2c2c] flex items-center gap-2 cursor-pointer"
                   >
                     <Scissors className="w-3.5 h-3.5" />
                     <span>
@@ -5942,7 +5942,7 @@ export function CompartmentDesignView({
                       setSelection(null);
                       setContextMenu(null);
                     }}
-                    className="w-full px-3 py-1.5 text-left hover:bg-[#442929] text-[#e59a9a] flex items-center gap-2 cursor-pointer"
+                    className="w-full px-3 py-1.5 text-left hover:bg-[#f6dfdf] text-[#9b2c2c] flex items-center gap-2 cursor-pointer"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                     <span>
@@ -5965,7 +5965,7 @@ export function CompartmentDesignView({
                     setSelection(null);
                     setContextMenu(null);
                   }}
-                  className="w-full px-3 py-1.5 text-left hover:bg-[#442929] text-[#e59a9a] flex items-center gap-2 cursor-pointer"
+                  className="w-full px-3 py-1.5 text-left hover:bg-[#f6dfdf] text-[#9b2c2c] flex items-center gap-2 cursor-pointer"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
                   <span>
@@ -5981,7 +5981,7 @@ export function CompartmentDesignView({
                     setSelection(null);
                     setContextMenu(null);
                   }}
-                  className="w-full px-3 py-1.5 text-left hover:bg-[#33433a] text-[#9fb0a3] flex items-center gap-2 cursor-pointer"
+                  className="w-full px-3 py-1.5 text-left hover:bg-[#c9dfc0] text-[#39573f] flex items-center gap-2 cursor-pointer"
                 >
                   <X className="w-3.5 h-3.5" />
                   <span>Cancel Selection</span>
@@ -5992,16 +5992,16 @@ export function CompartmentDesignView({
           </div>
 
           {/* Bottom Viewport Status & Anti-Aliasing Panel */}
-          <div className="sage-glass border-t border-[#3a4a41] px-3 py-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px] shrink-0">
-            <div className="text-[#a2b3a6] font-mono tabular-nums flex items-center gap-2">
+          <div className="pdf-bottom-bar rounded-[5px] px-3 py-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px] shrink-0">
+            <div className="text-[#2d4a32] font-mono tabular-nums flex items-center gap-2">
               <span>Left click: select/apply · Middle/Right drag: orbit/pan · Scroll: zoom</span>
             </div>
 
             <div className="flex items-center gap-2">
-              <span className="text-[10px] font-semibold uppercase tracking-wider text-[#8c9e90]">
+              <span className="text-[10px] font-semibold uppercase tracking-wider text-[#48664d]">
                 Anti-Aliasing
               </span>
-              <div className="flex items-center gap-0.5 p-0.5 bg-[#26332c] rounded-md border border-[#3a4a41]">
+              <div className="flex items-center gap-0.5 p-0.5 bg-[#cde0c4] rounded-md border border-[#478433]/38">
                 {AA_MODE_OPTIONS.map((opt) => {
                   const active = aaMode === opt.id;
                   return (
@@ -6012,8 +6012,8 @@ export function CompartmentDesignView({
                       onClick={() => setAaMode(opt.id)}
                       className={`px-2 py-0.5 text-[11px] font-mono rounded cursor-pointer transition-colors ${
                         active
-                          ? 'bg-[#34453c] text-[#9ac3ad] font-semibold shadow-xs'
-                          : 'text-[#93a497] hover:text-[#edf2ee]'
+                          ? 'bg-[#e6f0e1] text-[#235443] font-semibold shadow-xs'
+                          : 'text-[#48664d] hover:text-[#162a18]'
                       }`}
                     >
                       {opt.shortLabel}
@@ -6021,7 +6021,7 @@ export function CompartmentDesignView({
                   );
                 })}
               </div>
-              <span className="font-mono text-[10px] text-[#8c9e90] tabular-nums">
+              <span className="font-mono text-[10px] text-[#48664d] tabular-nums">
                 {aaInfo.activeLabel}
                 {aaMode === 'msaa-8x' && aaInfo.maxSamples > 0 && aaInfo.maxSamples < 8
                   ? ` (GPU max ${aaInfo.maxSamples}×)`
@@ -6032,8 +6032,8 @@ export function CompartmentDesignView({
         </div>
 
         {/* Right Column: Inspector + Live Real-Time Unfolded Dieline */}
-        <aside className="w-full lg:w-[396px] sage-glass border-t lg:border-t-0 lg:border-l border-[#3a4a41] flex flex-col min-h-0 shrink-0">
-          <div className="overflow-y-auto max-h-[52vh] divide-y divide-[#DCE5DD]">
+        <aside className="w-full lg:w-[388px] pdf-panel border border-[#478433] rounded-[6px] flex flex-col min-h-0 shrink-0 overflow-hidden">
+          <div className="overflow-y-auto max-h-[52vh] divide-y divide-[#478433]/24">
             {mode === 'paper' ? (
               <>
                 {/* Multibody Compartment Manager */}
@@ -6046,7 +6046,7 @@ export function CompartmentDesignView({
                     <button
                       type="button"
                       onClick={onAddPaperBody}
-                      className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-semibold bg-[#3f6351] hover:bg-[#4d7561] text-white rounded-md cursor-pointer"
+                      className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-semibold bg-[#2b614e] hover:bg-[#225040] text-white rounded-md cursor-pointer"
                     >
                       <Plus className="w-3 h-3" />
                       <span>Add Body</span>
@@ -6064,8 +6064,8 @@ export function CompartmentDesignView({
                             key={b.id}
                             className={`flex items-center gap-1.5 px-2 py-1.5 rounded-lg border transition-colors ${
                               isActive
-                                ? 'bg-[#34453c] border-[#557c68] shadow-xs'
-                                : 'bg-[#26332c]/80 border-[#3a4a41] hover:bg-[#36483e]'
+                                ? 'bg-[#e6f0e1] border-[#2d4a32]/55 shadow-xs'
+                                : 'bg-[#cde0c4]/80 border-[#478433]/38 hover:bg-[#c9dfc0]'
                             }`}
                           >
                             <button
@@ -6086,18 +6086,18 @@ export function CompartmentDesignView({
                                   onUpdatePaperBodyMeta(b.id, { name: e.target.value }, false);
                                 }}
                                 aria-label="Active compartment body name"
-                                className="flex-1 min-w-0 px-1.5 py-0.5 text-[11px] font-semibold text-[#dce4dd] bg-[#F3F7F4] border border-[#3a4a41] rounded focus:outline-none focus:border-[#638f78]"
+                                className="flex-1 min-w-0 px-1.5 py-0.5 text-[11px] font-semibold text-[#162a18] bg-[#F3F7F4] border border-[#478433]/38 rounded focus:outline-none focus:border-[#2b614e]"
                               />
                             ) : (
                               <button
                                 type="button"
                                 onClick={() => onSelectPaperBody(b.id)}
-                                className="flex-1 min-w-0 text-left text-[11px] font-medium text-[#aebfae] truncate cursor-pointer"
+                                className="flex-1 min-w-0 text-left text-[11px] font-medium text-[#2d4a32] truncate cursor-pointer"
                               >
                                 {b.name}
                               </button>
                             )}
-                            <span className="text-[10px] font-mono text-[#6E7F75] shrink-0">
+                            <span className="text-[10px] font-mono text-[#557359] shrink-0">
                               {faceCount}f{cutCount > 0 ? `·${cutCount}c` : ''}
                             </span>
                             <button
@@ -6106,8 +6106,8 @@ export function CompartmentDesignView({
                               title={b.visible ? 'Hide body in 3D & assembly' : 'Show body'}
                               className={`p-1 rounded cursor-pointer ${
                                 b.visible
-                                  ? 'text-[#a2b3a6] hover:bg-[#314138]'
-                                  : 'text-[#8B9B91] bg-[#2a3831]'
+                                  ? 'text-[#2d4a32] hover:bg-[#c9dfc0]'
+                                  : 'text-[#8B9B91] bg-[#e6f0e1]'
                               }`}
                             >
                               {b.visible ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
@@ -6116,7 +6116,7 @@ export function CompartmentDesignView({
                               type="button"
                               onClick={() => onDuplicatePaperBody(b.id)}
                               title="Duplicate body with new color"
-                              className="p-1 text-[#a2b3a6] hover:text-[#c4dfd0] hover:bg-[#314138] rounded cursor-pointer"
+                              className="p-1 text-[#2d4a32] hover:text-[#c4dfd0] hover:bg-[#c9dfc0] rounded cursor-pointer"
                             >
                               <Copy className="w-3.5 h-3.5" />
                             </button>
@@ -6125,7 +6125,7 @@ export function CompartmentDesignView({
                                 type="button"
                                 onClick={() => onDeletePaperBody(b.id)}
                                 title="Delete compartment body"
-                                className="p-1 text-[#7c8f81] hover:text-red-600 hover:bg-[#442929] rounded cursor-pointer"
+                                className="p-1 text-[#557359] hover:text-red-600 hover:bg-[#f6dfdf] rounded cursor-pointer"
                               >
                                 <Trash2 className="w-3.5 h-3.5" />
                               </button>
@@ -6136,8 +6136,8 @@ export function CompartmentDesignView({
                     </div>
 
                     {/* Active Body Color Tag Swatches (visible in 3D & Assembly) */}
-                    <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-[#34433a]">
-                      <span className="text-[10px] font-semibold text-[#93a497]">
+                    <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-[#478433]/25">
+                      <span className="text-[10px] font-semibold text-[#48664d]">
                         Color ({activeBody.name})
                       </span>
                       <div className="flex items-center gap-1">
@@ -6166,7 +6166,7 @@ export function CompartmentDesignView({
                           onChange={(e) =>
                             onUpdatePaperBodyMeta(activeBody.id, { colorHex: e.target.value })
                           }
-                          className="w-5 h-4 p-0 border border-[#3a4a41] rounded cursor-pointer bg-[#34453c]"
+                          className="w-5 h-4 p-0 border border-[#478433]/38 rounded cursor-pointer bg-[#e6f0e1]"
                         />
                       </div>
                     </div>
@@ -6175,7 +6175,7 @@ export function CompartmentDesignView({
 
                 {/* Uncut Loops Resolution Banner */}
                 {unfoldResult.uncutLoopEdgeIds.length > 0 && (
-                  <div className="p-3 bg-[#352e1e]/90 space-y-2 text-xs">
+                  <div className="p-3 bg-[#f5ecd1]/90 space-y-2 text-xs">
                     <div className="flex items-start gap-2">
                       <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
                       <div className="flex-1 min-w-0">
@@ -6183,7 +6183,7 @@ export function CompartmentDesignView({
                           {unfoldResult.uncutLoopEdgeIds.length} Uncut Fold Loop
                           {unfoldResult.uncutLoopEdgeIds.length > 1 ? 's' : ''} Detected
                         </div>
-                        <p className="text-[11px] text-[#e0c383] leading-snug mt-0.5">
+                        <p className="text-[11px] text-[#6c4f13] leading-snug mt-0.5">
                           Closed loops prevent flat unfolding without overlapping panels.
                         </p>
                       </div>
@@ -6208,7 +6208,7 @@ export function CompartmentDesignView({
                         onClick={() =>
                           setSelection({ kind: 'edge', ids: unfoldResult.uncutLoopEdgeIds })
                         }
-                        className="px-2.5 py-1.5 text-[11px] font-semibold bg-[#34453c] border border-[#746036] text-[#e8cf97] hover:bg-[#443a24] rounded-lg cursor-pointer"
+                        className="px-2.5 py-1.5 text-[11px] font-semibold bg-[#e6f0e1] border border-[#b89543]/60 text-[#6c4f13] hover:bg-[#efe1b8] rounded-lg cursor-pointer"
                       >
                         Select Edges
                       </button>
@@ -6224,10 +6224,10 @@ export function CompartmentDesignView({
                   summary={`${paperSeamMetrics.thicknessMm.toFixed(2)}mm · Y=${actualDeckY.toFixed(0)}`}
                 >
                   <div className="space-y-3 text-xs">
-                    <div className="p-2.5 rounded-lg border border-[#3a4a41] bg-[#27352d]/88 space-y-2">
+                    <div className="p-2.5 rounded-lg border border-[#478433]/38 bg-[#ecf4e7]/88 space-y-2">
                       <div className="flex items-center justify-between">
-                        <span className="font-semibold text-[#dce4dd]">Paper Thickness &amp; Seams</span>
-                        <span className="font-mono text-[11px] font-semibold text-[#9ac3ad]">
+                        <span className="font-semibold text-[#162a18]">Paper Thickness &amp; Seams</span>
+                        <span className="font-mono text-[11px] font-semibold text-[#235443]">
                           {paperSeamMetrics.thicknessMm.toFixed(2)} mm
                         </span>
                       </div>
@@ -6269,7 +6269,7 @@ export function CompartmentDesignView({
                           })
                         );
                       }}
-                      className="w-16 px-1.5 py-0.5 border border-[#45584d] rounded font-mono text-xs bg-[#34453c] text-right"
+                      className="w-16 px-1.5 py-0.5 border border-[#478433]/40 rounded font-mono text-xs bg-[#e6f0e1] text-right"
                     />
                   </div>
                   <div className="grid grid-cols-4 gap-1 text-[10px]">
@@ -6291,14 +6291,14 @@ export function CompartmentDesignView({
                         className={`py-1 rounded border font-mono cursor-pointer ${
                           Math.abs(paperSeamMetrics.thicknessMm - p.t) < 0.04
                             ? 'bg-cyan-700 border-cyan-800 text-white'
-                            : 'bg-[#34453c] border-[#3a4a41] text-[#9fb0a3] hover:bg-[#33433a]'
+                            : 'bg-[#e6f0e1] border-[#478433]/38 text-[#39573f] hover:bg-[#c9dfc0]'
                         }`}
                       >
                         {p.label}
                       </button>
                     ))}
                   </div>
-                  <div className="grid grid-cols-2 gap-1 p-0.5 bg-[#34453c] border border-[#3a4a41] rounded text-[11px]">
+                  <div className="grid grid-cols-2 gap-1 p-0.5 bg-[#e6f0e1] border border-[#478433]/38 rounded text-[11px]">
                     {(
                       [
                         { id: 'v-groove', label: 'V-Groove Seam' },
@@ -6317,7 +6317,7 @@ export function CompartmentDesignView({
                         className={`py-1 rounded font-semibold cursor-pointer ${
                           paperSeamMetrics.method === m.id
                             ? 'bg-slate-900 text-white'
-                            : 'text-[#9fb0a3] hover:bg-[#2f3e36]'
+                            : 'text-[#39573f] hover:bg-[#c9dfc0]'
                         }`}
                       >
                         {m.label}
@@ -6327,7 +6327,7 @@ export function CompartmentDesignView({
                   {paperSeamMetrics.method === 'v-groove' ? (
                     <div className="grid grid-cols-2 gap-1.5 text-[11px]">
                       <label className="block">
-                        <span className="text-[10px] text-[#899b8e]">V-Angle (°)</span>
+                        <span className="text-[10px] text-[#48664d]">V-Angle (°)</span>
                         <input
                           type="number"
                           min={45}
@@ -6342,11 +6342,11 @@ export function CompartmentDesignView({
                               })
                             )
                           }
-                          className="w-full px-1.5 py-0.5 border border-[#3a4a41] rounded font-mono bg-[#34453c]"
+                          className="w-full px-1.5 py-0.5 border border-[#478433]/38 rounded font-mono bg-[#e6f0e1]"
                         />
                       </label>
                       <label className="block">
-                        <span className="text-[10px] text-[#899b8e]">Outer Web (mm)</span>
+                        <span className="text-[10px] text-[#48664d]">Outer Web (mm)</span>
                         <input
                           type="number"
                           min={0.1}
@@ -6361,13 +6361,13 @@ export function CompartmentDesignView({
                               })
                             )
                           }
-                          className="w-full px-1.5 py-0.5 border border-[#3a4a41] rounded font-mono bg-[#34453c]"
+                          className="w-full px-1.5 py-0.5 border border-[#478433]/38 rounded font-mono bg-[#e6f0e1]"
                         />
                       </label>
                     </div>
                   ) : (
                     <label className="flex items-center justify-between text-[11px]">
-                      <span className="text-[#9fb0a3]">Neutral Axis K-Factor</span>
+                      <span className="text-[#39573f]">Neutral Axis K-Factor</span>
                       <input
                         type="number"
                         min={0.2}
@@ -6382,11 +6382,11 @@ export function CompartmentDesignView({
                             })
                           )
                         }
-                        className="w-16 px-1.5 py-0.5 border border-[#3a4a41] rounded font-mono bg-[#34453c] text-right"
+                        className="w-16 px-1.5 py-0.5 border border-[#478433]/38 rounded font-mono bg-[#e6f0e1] text-right"
                       />
                     </label>
                   )}
-                  <div className="flex items-center justify-between text-[10px] font-mono bg-[#34453c] border border-[#3a4a41] rounded px-2 py-1 text-[#9fb0a3]">
+                  <div className="flex items-center justify-between text-[10px] font-mono bg-[#e6f0e1] border border-[#478433]/38 rounded px-2 py-1 text-[#39573f]">
                     {paperSeamMetrics.method === 'v-groove' ? (
                       <>
                         <span>Depth: {paperSeamMetrics.vGrooveDepth.toFixed(2)} mm</span>
@@ -6397,7 +6397,7 @@ export function CompartmentDesignView({
                     ) : (
                       <>
                         <span>Bend Allow: {paperSeamMetrics.bendAllowance.toFixed(2)} mm</span>
-                        <span className="text-[#99bfe3] font-semibold">
+                        <span className="text-[#1e4e79] font-semibold">
                           Score Gap: {paperSeamMetrics.doubleCreaseGap.toFixed(2)} mm
                         </span>
                       </>
@@ -6406,9 +6406,9 @@ export function CompartmentDesignView({
                 </div>
 
                 {/* Base Deck Elevation (= Actual Plane Y) */}
-                <div className="p-2.5 rounded border border-[#3a4a41] bg-[#25312b] space-y-1.5">
+                <div className="p-2.5 rounded border border-[#478433]/38 bg-[#e6f0e1] space-y-1.5">
                   <div className="flex items-center justify-between gap-2 text-xs">
-                    <span className="font-medium text-[#c2cec4]">Base Deck / Plane Y</span>
+                    <span className="font-medium text-[#2d4a32]">Base Deck / Plane Y</span>
                     <div className="flex items-center gap-1">
                       <input
                         type="number"
@@ -6426,9 +6426,9 @@ export function CompartmentDesignView({
                             onChangePaperMesh(setDeckElevation(paperMesh, val, cavity.cavityH));
                           }
                         }}
-                        className="w-16 px-1.5 py-0.5 border border-[#45584d] rounded font-mono text-xs bg-[#34453c] text-right"
+                        className="w-16 px-1.5 py-0.5 border border-[#478433]/40 rounded font-mono text-xs bg-[#e6f0e1] text-right"
                       />
-                      <span className="font-mono text-[11px] text-[#899b8e]">mm ({fmtUnit(actualDeckY)})</span>
+                      <span className="font-mono text-[11px] text-[#48664d]">mm ({fmtUnit(actualDeckY)})</span>
                     </div>
                   </div>
                   <input
@@ -6446,7 +6446,7 @@ export function CompartmentDesignView({
                       const val = parseFloat(e.target.value);
                       onChangePaperMesh(setDeckElevation(paperMesh, val, cavity.cavityH));
                     }}
-                    className="w-full accent-[#4d7561] disabled:opacity-45 cursor-pointer"
+                    className="w-full accent-[#2b614e] disabled:opacity-45 cursor-pointer"
                   />
                   </div>
                 </div>
@@ -6463,14 +6463,14 @@ export function CompartmentDesignView({
                   >
                   <div className="space-y-2 text-xs">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="font-semibold text-[#dce4dd]">
+                      <span className="font-semibold text-[#162a18]">
                         Plane / Silhouette
                       </span>
                       {importedMeshes.length > 1 ? (
                         <select
                           value={activeTargetMesh.id}
                           onChange={(e) => setSelection({ kind: 'mesh', id: e.target.value })}
-                          className="max-w-[130px] px-1.5 py-0.5 text-[10px] font-mono text-indigo-800 bg-[#34453c] border border-indigo-200 rounded"
+                          className="max-w-[130px] px-1.5 py-0.5 text-[10px] font-mono text-indigo-800 bg-[#e6f0e1] border border-indigo-200 rounded"
                         >
                           {importedMeshes.map((m) => (
                             <option key={m.id} value={m.id}>
@@ -6486,27 +6486,27 @@ export function CompartmentDesignView({
                     </div>
 
                     {meshBoolMode === 'slice' && activeTargetYRange && (
-                      <div className="flex items-center justify-between text-[10px] font-mono px-2 py-1 rounded bg-[#34453c] border border-indigo-200">
-                        <span className="text-[#9fb0a3]">
+                      <div className="flex items-center justify-between text-[10px] font-mono px-2 py-1 rounded bg-[#e6f0e1] border border-indigo-200">
+                        <span className="text-[#39573f]">
                           Mesh Y [{activeTargetYRange.minY.toFixed(1)}..{activeTargetYRange.maxY.toFixed(1)}] mm
                         </span>
                         {activeSlicePlaneY >= activeTargetYRange.minY - 0.05 &&
                         activeSlicePlaneY <= activeTargetYRange.maxY + 0.05 ? (
-                          <span className="text-[#8fc7a8] font-semibold">Intersects Plane Y</span>
+                          <span className="text-[#235443] font-semibold">Intersects Plane Y</span>
                         ) : (
-                          <span className="text-[#dfb96c] font-semibold">Misses Plane Y</span>
+                          <span className="text-[#7b5812] font-semibold">Misses Plane Y</span>
                         )}
                       </div>
                     )}
 
-                    <div className="grid grid-cols-2 gap-1 p-0.5 bg-[#34453c] border border-indigo-200 rounded">
+                    <div className="grid grid-cols-2 gap-1 p-0.5 bg-[#e6f0e1] border border-indigo-200 rounded">
                       <button
                         type="button"
                         onClick={() => setMeshBoolMode('slice')}
                         className={`py-1 px-2 rounded text-[11px] font-semibold cursor-pointer ${
                           meshBoolMode === 'slice'
                             ? 'bg-indigo-600 text-white'
-                            : 'text-[#c2cec4] hover:bg-[#2f3e36]'
+                            : 'text-[#2d4a32] hover:bg-[#c9dfc0]'
                         }`}
                       >
                         Exact Plane Cut
@@ -6517,7 +6517,7 @@ export function CompartmentDesignView({
                         className={`py-1 px-2 rounded text-[11px] font-semibold cursor-pointer ${
                           meshBoolMode === 'silhouette'
                             ? 'bg-indigo-600 text-white'
-                            : 'text-[#c2cec4] hover:bg-[#2f3e36]'
+                            : 'text-[#2d4a32] hover:bg-[#c9dfc0]'
                         }`}
                       >
                         Full Silhouette
@@ -6526,8 +6526,8 @@ export function CompartmentDesignView({
 
                     <div className="grid grid-cols-2 gap-2 items-end">
                       {meshBoolMode === 'slice' ? (
-                        <div className="px-2 py-1 bg-[#34453c] border border-indigo-200 rounded text-[10px] space-y-0.5">
-                          <div className="flex items-center justify-between text-[#899b8e]">
+                        <div className="px-2 py-1 bg-[#e6f0e1] border border-indigo-200 rounded text-[10px] space-y-0.5">
+                          <div className="flex items-center justify-between text-[#48664d]">
                             <span>
                               {selectedHorizontalFaceAvgY !== null &&
                               Math.abs(selectedHorizontalFaceAvgY - actualDeckY) > 0.05
@@ -6550,13 +6550,13 @@ export function CompartmentDesignView({
                           </div>
                         </div>
                       ) : (
-                        <div className="text-[10px] text-[#9fb0a3] pb-1">
+                        <div className="text-[10px] text-[#39573f] pb-1">
                           Projects full top-down silhouette onto deck
                         </div>
                       )}
 
                       <label className="block">
-                        <span className="text-[10px] text-[#9fb0a3] block mb-0.5">+Tolerance (mm)</span>
+                        <span className="text-[10px] text-[#39573f] block mb-0.5">+Tolerance (mm)</span>
                         <input
                           type="number"
                           min={0}
@@ -6566,7 +6566,7 @@ export function CompartmentDesignView({
                           onChange={(e) =>
                             setMeshBoolTolMm(Math.max(0, parseFloat(e.target.value) || 0))
                           }
-                          className="w-full px-2 py-1 border border-indigo-200 rounded font-mono text-xs bg-[#34453c]"
+                          className="w-full px-2 py-1 border border-indigo-200 rounded font-mono text-xs bg-[#e6f0e1]"
                         />
                       </label>
                     </div>
@@ -6576,7 +6576,7 @@ export function CompartmentDesignView({
                         type="button"
                         onClick={() => seatMeshThroughPlane(activeTargetMesh.id, activeSlicePlaneY)}
                         title="Center mesh vertically across Plane Y"
-                        className="px-2 py-1.5 text-[11px] font-semibold text-indigo-800 bg-[#34453c] border border-indigo-300 hover:bg-indigo-100 rounded cursor-pointer whitespace-nowrap"
+                        className="px-2 py-1.5 text-[11px] font-semibold text-indigo-800 bg-[#e6f0e1] border border-indigo-300 hover:bg-indigo-100 rounded cursor-pointer whitespace-nowrap"
                       >
                         Seat Through
                       </button>
@@ -6584,7 +6584,7 @@ export function CompartmentDesignView({
                         type="button"
                         onClick={() => restMeshOnY(activeTargetMesh.id, activeSlicePlaneY)}
                         title="Place lowest visible mesh surface flush on Plane Y"
-                        className="px-2 py-1.5 text-[11px] font-semibold text-[#c2cec4] bg-[#34453c] border border-[#45584d] hover:bg-[#2f3e36] rounded cursor-pointer whitespace-nowrap"
+                        className="px-2 py-1.5 text-[11px] font-semibold text-[#2d4a32] bg-[#e6f0e1] border border-[#478433]/40 hover:bg-[#c9dfc0] rounded cursor-pointer whitespace-nowrap"
                       >
                         Rest @ Y
                       </button>
@@ -6592,7 +6592,7 @@ export function CompartmentDesignView({
                         type="button"
                         disabled={isConfirmed}
                         onClick={() => runPaperMeshBooleanCut(activeTargetMesh.id)}
-                        className="flex-1 py-1.5 px-2.5 text-xs font-semibold text-white bg-[#3f6351] hover:bg-[#4d7561] disabled:opacity-45 rounded-lg cursor-pointer whitespace-nowrap"
+                        className="flex-1 py-1.5 px-2.5 text-xs font-semibold text-white bg-[#2b614e] hover:bg-[#225040] disabled:opacity-45 rounded-lg cursor-pointer whitespace-nowrap"
                       >
                         Cut Plane with Mesh
                       </button>
@@ -6611,7 +6611,7 @@ export function CompartmentDesignView({
                     summary="Origin X/Z = 0"
                   >
                   <div className="space-y-2 text-xs">
-                    <p className="text-[11px] text-[#a2b3a6] leading-snug">
+                    <p className="text-[11px] text-[#2d4a32] leading-snug">
                       Hover a highlighted reference half in the 3D viewport and click to clip, mirror, and merge seam vertices with outward normals, or pick an axis below:
                     </p>
                     <div className="grid grid-cols-2 gap-1.5">
@@ -6626,7 +6626,7 @@ export function CompartmentDesignView({
                             commitPaperMesh(symmetrizeCompartmentMesh(paperMesh, dir.id, 0));
                             setSelection(null);
                           }}
-                          className="px-2 py-1.5 rounded-lg border border-[#3a4a41] bg-[#34453c] hover:bg-[#2D5A47] hover:text-white text-[#c9e0d3] font-mono text-[11px] font-semibold cursor-pointer transition-colors disabled:opacity-45"
+                          className="px-2 py-1.5 rounded-lg border border-[#478433]/38 bg-[#e6f0e1] hover:bg-[#2D5A47] hover:text-white text-[#162a18] font-mono text-[11px] font-semibold cursor-pointer transition-colors disabled:opacity-45"
                         >
                           {dir.label}
                         </button>
@@ -6647,8 +6647,8 @@ export function CompartmentDesignView({
                   >
                   <div className="space-y-2 text-xs">
                     <div className="flex items-center justify-between">
-                      <span className="font-semibold text-[#dce4dd]">Loop Cut Axis</span>
-                      <div className="inline-flex border border-[#3a4a41] rounded-md overflow-hidden text-[10px]">
+                      <span className="font-semibold text-[#162a18]">Loop Cut Axis</span>
+                      <div className="inline-flex border border-[#478433]/38 rounded-md overflow-hidden text-[10px]">
                         {(['auto', 'x', 'y', 'z'] as const).map((ax) => (
                           <button
                             key={ax}
@@ -6657,7 +6657,7 @@ export function CompartmentDesignView({
                             className={`px-1.5 py-0.5 uppercase font-semibold cursor-pointer ${
                               loopAxisOverride === ax
                                 ? 'bg-cyan-700 text-white'
-                                : 'bg-[#34453c] text-[#c2cec4]'
+                                : 'bg-[#e6f0e1] text-[#2d4a32]'
                             }`}
                           >
                             {ax === 'auto' ? 'Auto' : ax}
@@ -6667,7 +6667,7 @@ export function CompartmentDesignView({
                     </div>
 
                     <div className="flex items-center justify-between text-xs pt-1 border-t border-cyan-200/70">
-                      <span className="text-[10px] font-semibold text-[#c2cec4]">Cut Scope</span>
+                      <span className="text-[10px] font-semibold text-[#2d4a32]">Cut Scope</span>
                       <div className="inline-flex border border-cyan-300 rounded overflow-hidden text-[10px]">
                         {(
                           [
@@ -6683,7 +6683,7 @@ export function CompartmentDesignView({
                             className={`px-1.5 py-0.5 font-semibold cursor-pointer ${
                               loopCutScope === sc.id
                                 ? 'bg-cyan-700 text-white'
-                                : 'bg-[#34453c] text-[#c2cec4]'
+                                : 'bg-[#e6f0e1] text-[#2d4a32]'
                             }`}
                           >
                             {sc.label}
@@ -6694,14 +6694,14 @@ export function CompartmentDesignView({
 
                     <div className="grid grid-cols-2 gap-2 items-center pt-1 border-t border-cyan-200/70">
                       <div>
-                        <span className="text-[10px] text-[#9fb0a3] block mb-0.5">
+                        <span className="text-[10px] text-[#39573f] block mb-0.5">
                           Number of Cuts ([ / ])
                         </span>
-                        <div className="flex items-center border border-cyan-300 rounded bg-[#34453c] overflow-hidden">
+                        <div className="flex items-center border border-cyan-300 rounded bg-[#e6f0e1] overflow-hidden">
                           <button
                             type="button"
                             onClick={() => setLoopCutCount((n) => Math.max(1, n - 1))}
-                            className="px-2 py-1 font-bold text-[#c2cec4] hover:bg-cyan-50 cursor-pointer"
+                            className="px-2 py-1 font-bold text-[#2d4a32] hover:bg-cyan-50 cursor-pointer"
                           >
                             -
                           </button>
@@ -6714,19 +6714,19 @@ export function CompartmentDesignView({
                             onChange={(e) =>
                               setLoopCutCount(Math.max(1, Math.min(24, Math.round(parseFloat(e.target.value) || 1))))
                             }
-                            className="w-full text-center font-mono text-xs py-1 bg-[#34453c] focus:outline-none"
+                            className="w-full text-center font-mono text-xs py-1 bg-[#e6f0e1] focus:outline-none"
                           />
                           <button
                             type="button"
                             onClick={() => setLoopCutCount((n) => Math.min(24, n + 1))}
-                            className="px-2 py-1 font-bold text-[#c2cec4] hover:bg-cyan-50 cursor-pointer"
+                            className="px-2 py-1 font-bold text-[#2d4a32] hover:bg-cyan-50 cursor-pointer"
                           >
                             +
                           </button>
                         </div>
                       </div>
                       <div>
-                        <span className="text-[10px] text-[#9fb0a3] block mb-0.5">Distribution</span>
+                        <span className="text-[10px] text-[#39573f] block mb-0.5">Distribution</span>
                         <div className="grid grid-cols-2 border border-cyan-300 rounded overflow-hidden text-[10px]">
                           <button
                             type="button"
@@ -6734,7 +6734,7 @@ export function CompartmentDesignView({
                             className={`py-1.5 font-semibold cursor-pointer ${
                               loopCutMode === 'span'
                                 ? 'bg-cyan-700 text-white'
-                                : 'bg-[#34453c] text-[#c2cec4]'
+                                : 'bg-[#e6f0e1] text-[#2d4a32]'
                             }`}
                           >
                             Equal Span
@@ -6745,7 +6745,7 @@ export function CompartmentDesignView({
                             className={`py-1.5 font-semibold cursor-pointer ${
                               loopCutMode === 'offset'
                                 ? 'bg-cyan-700 text-white'
-                                : 'bg-[#34453c] text-[#c2cec4]'
+                                : 'bg-[#e6f0e1] text-[#2d4a32]'
                             }`}
                           >
                             Offset Array
@@ -6757,17 +6757,17 @@ export function CompartmentDesignView({
                     {loopCutMode === 'offset' && (
                       <div className="grid grid-cols-2 gap-1.5">
                         <label className="block">
-                          <span className="text-[10px] text-[#9fb0a3] block mb-0.5">Step Offset (mm)</span>
+                          <span className="text-[10px] text-[#39573f] block mb-0.5">Step Offset (mm)</span>
                           <input
                             type="number"
                             step={1}
                             value={loopCutOffsetMm}
                             onChange={(e) => setLoopCutOffsetMm(parseFloat(e.target.value) || 0)}
-                            className="w-full px-2 py-1 border border-cyan-300 rounded font-mono text-xs bg-[#34453c]"
+                            className="w-full px-2 py-1 border border-cyan-300 rounded font-mono text-xs bg-[#e6f0e1]"
                           />
                         </label>
                         <label className="block">
-                          <span className="text-[10px] text-[#9fb0a3] block mb-0.5">Offset Scale (×)</span>
+                          <span className="text-[10px] text-[#39573f] block mb-0.5">Offset Scale (×)</span>
                           <input
                             type="number"
                             min={0.1}
@@ -6777,7 +6777,7 @@ export function CompartmentDesignView({
                             onChange={(e) =>
                               setLoopCutOffsetScale(Math.max(0.05, parseFloat(e.target.value) || 1))
                             }
-                            className="w-full px-2 py-1 border border-cyan-300 rounded font-mono text-xs bg-[#34453c]"
+                            className="w-full px-2 py-1 border border-cyan-300 rounded font-mono text-xs bg-[#e6f0e1]"
                           />
                         </label>
                       </div>
@@ -6856,21 +6856,21 @@ export function CompartmentDesignView({
                   <div className="space-y-2">
                     <div className="grid grid-cols-2 gap-2 items-center text-xs">
                       <label className="block">
-                        <span className="text-[11px] text-[#9fb0a3] block mb-0.5">Extrude Y (mm)</span>
+                        <span className="text-[11px] text-[#39573f] block mb-0.5">Extrude Y (mm)</span>
                         <input
                           type="number"
                           step={1}
                           value={extrudeDepthMm}
                           onChange={(e) => setExtrudeDepthMm(parseFloat(e.target.value) || 0)}
-                          className="w-full px-2 py-1 border border-[#45584d] rounded font-mono text-xs bg-[#34453c]"
+                          className="w-full px-2 py-1 border border-[#478433]/40 rounded font-mono text-xs bg-[#e6f0e1]"
                         />
                       </label>
-                      <label className="flex items-center gap-1.5 text-[11px] text-[#c2cec4] pt-4 cursor-pointer">
+                      <label className="flex items-center gap-1.5 text-[11px] text-[#2d4a32] pt-4 cursor-pointer">
                         <input
                           type="checkbox"
                           checked={extrudeOpenBottom}
                           onChange={(e) => setExtrudeOpenBottom(e.target.checked)}
-                          className="rounded border-[#45584d] text-blue-600"
+                          className="rounded border-[#478433]/40 text-blue-600"
                         />
                         <span>Open Bottom</span>
                       </label>
@@ -6889,7 +6889,7 @@ export function CompartmentDesignView({
                           commitPaperMesh(state);
                           if (newFaceIds.length > 0) setSelection({ kind: 'face', ids: newFaceIds });
                         }}
-                        className="flex-1 py-1.5 px-2.5 text-xs font-semibold text-white bg-[#3f6351] hover:bg-[#4d7561] rounded-lg cursor-pointer"
+                        className="flex-1 py-1.5 px-2.5 text-xs font-semibold text-white bg-[#2b614e] hover:bg-[#225040] rounded-lg cursor-pointer"
                       >
                         Extrude {selectedFaces.length > 1 ? `${selectedFaces.length} Faces` : 'Face'} (
                         {extrudeDepthMm > 0 ? `+${extrudeDepthMm}` : extrudeDepthMm} mm)
@@ -6919,7 +6919,7 @@ export function CompartmentDesignView({
                             if (newFaceIds.length > 0) setSelection({ kind: 'face', ids: newFaceIds });
                           }
                         }}
-                        className="py-1.5 px-2 text-[11px] font-medium text-[#cdd8cf] bg-[#34453c] border border-[#3a4a41] hover:bg-[#314138] rounded-lg cursor-pointer"
+                        className="py-1.5 px-2 text-[11px] font-medium text-[#243d28] bg-[#e6f0e1] border border-[#478433]/38 hover:bg-[#c9dfc0] rounded-lg cursor-pointer"
                       >
                         To Floor
                       </button>
@@ -6980,10 +6980,10 @@ export function CompartmentDesignView({
                         <span
                           className={`font-mono text-[10px] px-1.5 py-0.5 rounded font-semibold ${
                             selectedEdges.every((e) => e.isCut)
-                              ? 'bg-[#452828] text-[#e59a9a]'
+                              ? 'bg-[#452828] text-[#9b2c2c]'
                               : selectedEdges.every((e) => !e.isCut)
-                                ? 'bg-[#263647] text-[#99bfe3]'
-                                : 'bg-[#3e3521] text-[#e0c383]'
+                                ? 'bg-[#263647] text-[#1e4e79]'
+                                : 'bg-[#f2e5bf] text-[#6c4f13]'
                           }`}
                         >
                           {selectedEdges.every((e) => e.faceIds.length <= 1)
@@ -7010,7 +7010,7 @@ export function CompartmentDesignView({
                               )
                             )
                           }
-                          className="py-1.5 px-2 text-xs font-semibold rounded border border-[#7a4646] bg-[#34453c] text-[#e59a9a] hover:bg-[#442929] cursor-pointer"
+                          className="py-1.5 px-2 text-xs font-semibold rounded border border-[#7a4646] bg-[#e6f0e1] text-[#9b2c2c] hover:bg-[#f6dfdf] cursor-pointer"
                         >
                           Mark Cut Here
                         </button>
@@ -7025,7 +7025,7 @@ export function CompartmentDesignView({
                               )
                             )
                           }
-                          className="py-1.5 px-2 text-xs font-semibold rounded border border-[#456382] bg-[#34453c] text-[#99bfe3] hover:bg-blue-50 cursor-pointer"
+                          className="py-1.5 px-2 text-xs font-semibold rounded border border-[#456382] bg-[#e6f0e1] text-[#1e4e79] hover:bg-blue-50 cursor-pointer"
                         >
                           Fold Crease
                         </button>
@@ -7033,7 +7033,7 @@ export function CompartmentDesignView({
                     )}
 
                     <div className="pt-1 border-t border-emerald-200/70 space-y-1.5">
-                      <span className="text-[11px] font-medium text-[#c2cec4] block">
+                      <span className="text-[11px] font-medium text-[#2d4a32] block">
                         Extrude {selectedEdges.length > 1 ? `${selectedEdges.length} Edges` : 'Edge'} (ΔX / ΔY / ΔZ mm)
                       </span>
                       <div className="grid grid-cols-3 gap-1.5">
@@ -7050,7 +7050,7 @@ export function CompartmentDesignView({
                               }))
                             }
                             aria-label={`Extrude edge ${ax}`}
-                            className="px-2 py-1 border border-[#45584d] rounded font-mono text-xs bg-[#34453c]"
+                            className="px-2 py-1 border border-[#478433]/40 rounded font-mono text-xs bg-[#e6f0e1]"
                           />
                         ))}
                       </div>
@@ -7075,25 +7075,25 @@ export function CompartmentDesignView({
                     {/* Repeat Edge Array Modifier (equal X / Y(Z) offset) */}
                     <div className="pt-1.5 border-t border-emerald-200/70 space-y-1.5">
                       <div className="flex items-center justify-between">
-                        <span className="text-[11px] font-semibold text-[#d2dcd4] inline-flex items-center gap-1">
-                          <Grid3X3 className="w-3 h-3 text-[#8fc7a8]" />
+                        <span className="text-[11px] font-semibold text-[#1e3521] inline-flex items-center gap-1">
+                          <Grid3X3 className="w-3 h-3 text-[#235443]" />
                           Repeat Edge (Array)
                         </span>
-                        <label className="inline-flex items-center gap-1 text-[10px] text-[#9fb0a3] cursor-pointer">
+                        <label className="inline-flex items-center gap-1 text-[10px] text-[#39573f] cursor-pointer">
                           <input
                             type="checkbox"
                             checked={edgeArrayCfg.centered}
                             onChange={(e) =>
                               setEdgeArrayCfg((prev) => ({ ...prev, centered: e.target.checked }))
                             }
-                            className="rounded border-[#45584d] text-[#8fc7a8]"
+                            className="rounded border-[#478433]/40 text-[#235443]"
                           />
                           <span>Centered</span>
                         </label>
                       </div>
                       <div className="grid grid-cols-2 gap-1.5 text-[11px]">
                         <label className="block">
-                          <span className="text-[10px] text-[#899b8e]">Repeat X (Count)</span>
+                          <span className="text-[10px] text-[#48664d]">Repeat X (Count)</span>
                           <input
                             type="number"
                             min={1}
@@ -7105,11 +7105,11 @@ export function CompartmentDesignView({
                                 countX: Math.max(1, Math.min(24, Math.round(parseFloat(e.target.value) || 1))),
                               }))
                             }
-                            className="w-full px-1.5 py-0.5 border border-[#45584d] rounded font-mono bg-[#34453c]"
+                            className="w-full px-1.5 py-0.5 border border-[#478433]/40 rounded font-mono bg-[#e6f0e1]"
                           />
                         </label>
                         <label className="block">
-                          <span className="text-[10px] text-[#899b8e]">Offset X (mm)</span>
+                          <span className="text-[10px] text-[#48664d]">Offset X (mm)</span>
                           <input
                             type="number"
                             step={1}
@@ -7120,11 +7120,11 @@ export function CompartmentDesignView({
                                 offsetX: parseFloat(e.target.value) || 0,
                               }))
                             }
-                            className="w-full px-1.5 py-0.5 border border-[#45584d] rounded font-mono bg-[#34453c]"
+                            className="w-full px-1.5 py-0.5 border border-[#478433]/40 rounded font-mono bg-[#e6f0e1]"
                           />
                         </label>
                         <label className="block">
-                          <span className="text-[10px] text-[#899b8e]">Repeat Y/Z (Count)</span>
+                          <span className="text-[10px] text-[#48664d]">Repeat Y/Z (Count)</span>
                           <input
                             type="number"
                             min={1}
@@ -7136,11 +7136,11 @@ export function CompartmentDesignView({
                                 countZ: Math.max(1, Math.min(24, Math.round(parseFloat(e.target.value) || 1))),
                               }))
                             }
-                            className="w-full px-1.5 py-0.5 border border-[#45584d] rounded font-mono bg-[#34453c]"
+                            className="w-full px-1.5 py-0.5 border border-[#478433]/40 rounded font-mono bg-[#e6f0e1]"
                           />
                         </label>
                         <label className="block">
-                          <span className="text-[10px] text-[#899b8e]">Offset Y/Z (mm)</span>
+                          <span className="text-[10px] text-[#48664d]">Offset Y/Z (mm)</span>
                           <input
                             type="number"
                             step={1}
@@ -7151,12 +7151,12 @@ export function CompartmentDesignView({
                                 offsetZ: parseFloat(e.target.value) || 0,
                               }))
                             }
-                            className="w-full px-1.5 py-0.5 border border-[#45584d] rounded font-mono bg-[#34453c]"
+                            className="w-full px-1.5 py-0.5 border border-[#478433]/40 rounded font-mono bg-[#e6f0e1]"
                           />
                         </label>
                       </div>
                       <div className="flex items-center gap-1.5">
-                        <label className="flex items-center gap-1 text-[10px] text-[#9fb0a3] shrink-0">
+                        <label className="flex items-center gap-1 text-[10px] text-[#39573f] shrink-0">
                           <span>Scale ×</span>
                           <input
                             type="number"
@@ -7170,7 +7170,7 @@ export function CompartmentDesignView({
                                 offsetScale: Math.max(0.05, parseFloat(e.target.value) || 1),
                               }))
                             }
-                            className="w-14 px-1.5 py-0.5 border border-[#45584d] rounded font-mono bg-[#34453c]"
+                            className="w-14 px-1.5 py-0.5 border border-[#478433]/40 rounded font-mono bg-[#e6f0e1]"
                           />
                         </label>
                         <button
@@ -7210,8 +7210,8 @@ export function CompartmentDesignView({
                   >
                   <div className="space-y-2">
                     <div className="flex items-center justify-between text-[11px]">
-                      <span className="font-medium text-[#a2b3a6]">Center (mm)</span>
-                      <span className="font-mono text-[#dce4dd]">
+                      <span className="font-medium text-[#2d4a32]">Center (mm)</span>
+                      <span className="font-mono text-[#162a18]">
                         X {selectedCentroid.x.toFixed(1)} · Y {selectedCentroid.y.toFixed(1)} · Z{' '}
                         {selectedCentroid.z.toFixed(1)}
                       </span>
@@ -7234,7 +7234,7 @@ export function CompartmentDesignView({
                               moveSelectionVertices(paperMesh, vids, btn.d, cavity.cavityH)
                             );
                           }}
-                          className="py-1 rounded border border-[#3a4a41] bg-[#25312b] hover:bg-[#33433a] font-mono font-semibold text-[#c2cec4] cursor-pointer"
+                          className="py-1 rounded border border-[#478433]/38 bg-[#e6f0e1] hover:bg-[#c9dfc0] font-mono font-semibold text-[#2d4a32] cursor-pointer"
                         >
                           {btn.label}
                         </button>
@@ -7289,7 +7289,7 @@ export function CompartmentDesignView({
                               }))
                             }
                             aria-label={`Scale ${ax}`}
-                            className="px-1.5 py-1 border border-[#45584d] rounded font-mono bg-[#34453c]"
+                            className="px-1.5 py-1 border border-[#478433]/40 rounded font-mono bg-[#e6f0e1]"
                           />
                         ))}
                         <button
@@ -7327,16 +7327,16 @@ export function CompartmentDesignView({
                 >
                 <div className="space-y-3">
                 {/* Projected Cutout Ray Mode (Shared across Perpendicular / Folded Faces) */}
-                <div className="p-2.5 rounded-lg border border-[#3a4a41] bg-[#27352d]/88 space-y-2 text-xs">
+                <div className="p-2.5 rounded-lg border border-[#478433]/38 bg-[#ecf4e7]/88 space-y-2 text-xs">
                   <div className="flex items-center justify-between">
-                    <span className="font-semibold text-[#dce4dd]">
+                    <span className="font-semibold text-[#162a18]">
                       Projected Cutout Axis
                     </span>
-                    <span className="text-[10px] text-[#9ac3ad] font-medium">
+                    <span className="text-[10px] text-[#235443] font-medium">
                       Snap to edge for 50/50 split
                     </span>
                   </div>
-                  <div className="grid grid-cols-3 gap-1 p-0.5 bg-[#34453c] border border-cyan-200 rounded text-[10px]">
+                  <div className="grid grid-cols-3 gap-1 p-0.5 bg-[#e6f0e1] border border-cyan-200 rounded text-[10px]">
                     {(
                       [
                         { id: 'auto', label: 'Auto Surface / Fold' },
@@ -7351,7 +7351,7 @@ export function CompartmentDesignView({
                         className={`py-1 px-1 rounded font-semibold cursor-pointer ${
                           cutoutProjMode === m.id
                             ? 'bg-cyan-700 text-white'
-                            : 'text-[#9fb0a3] hover:bg-[#2f3e36]'
+                            : 'text-[#39573f] hover:bg-[#c9dfc0]'
                         }`}
                       >
                         {m.label}
@@ -7361,9 +7361,9 @@ export function CompartmentDesignView({
                 </div>
 
                 {/* Circular Cutout Boolean Controls (3D Projected + Non-destructive) */}
-                <div className="p-2.5 rounded border border-[#3a4a41] bg-[#24302a]/85 space-y-2">
+                <div className="p-2.5 rounded border border-[#478433]/38 bg-[#24302a]/85 space-y-2">
                   <div className="flex items-center justify-between">
-                    <span className="text-xs font-semibold text-[#d2dcd4]">
+                    <span className="text-xs font-semibold text-[#1e3521]">
                       Circular Cutouts ({paperMesh.cutouts.length})
                     </span>
                     <button
@@ -7375,19 +7375,19 @@ export function CompartmentDesignView({
                         commitPaperMesh(next);
                         if (added) setSelection({ kind: 'circle', id: added.id });
                       }}
-                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#99bfe3] hover:text-blue-900 disabled:opacity-40 cursor-pointer"
+                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#1e4e79] hover:text-blue-900 disabled:opacity-40 cursor-pointer"
                     >
                       <Plus className="w-3 h-3" /> Add Center Hole
                     </button>
                   </div>
                   <div className="flex items-center justify-between text-xs">
-                    <span className="text-[11px] text-[#899b8e]">
+                    <span className="text-[11px] text-[#48664d]">
                       {isConfirmed
                         ? 'Locked (Confirmed)'
                         : 'Use Circle Cut tool on any face or fold edge'}
                     </span>
                     <div className="flex items-center gap-1.5">
-                      <span className="text-[11px] text-[#9fb0a3]">Ø mm</span>
+                      <span className="text-[11px] text-[#39573f]">Ø mm</span>
                       <input
                         type="number"
                         min={4}
@@ -7398,7 +7398,7 @@ export function CompartmentDesignView({
                         onChange={(e) =>
                           setCircleDiameterMm(Math.max(4, parseFloat(e.target.value) || 10))
                         }
-                        className="w-16 px-2 py-0.5 border border-[#45584d] rounded font-mono text-xs bg-[#34453c]"
+                        className="w-16 px-2 py-0.5 border border-[#478433]/40 rounded font-mono text-xs bg-[#e6f0e1]"
                       />
                     </div>
                   </div>
@@ -7427,11 +7427,11 @@ export function CompartmentDesignView({
                         key={c.id}
                         onClick={() => !isConfirmed && setSelection({ kind: 'circle', id: c.id })}
                         className={`p-2 border rounded space-y-1.5 text-[11px] cursor-pointer ${
-                          active ? 'bg-indigo-50 border-indigo-400' : 'bg-[#34453c] border-[#3a4a41]'
+                          active ? 'bg-indigo-50 border-indigo-400' : 'bg-[#e6f0e1] border-[#478433]/38'
                         }`}
                       >
                         <div className="flex items-center justify-between gap-1">
-                          <span className="font-semibold text-[#d2dcd4] truncate">
+                          <span className="font-semibold text-[#1e3521] truncate">
                             {c.label || c.id}
                             {c.foldEdgeId && (
                               <span className="ml-1 px-1 py-0.5 rounded bg-cyan-100 text-cyan-800 text-[9px] font-mono">
@@ -7442,7 +7442,7 @@ export function CompartmentDesignView({
                           <div className="flex items-center gap-1">
                             <label
                               onClick={(e) => e.stopPropagation()}
-                              className="inline-flex items-center gap-1 text-[10px] text-[#9fb0a3] cursor-pointer"
+                              className="inline-flex items-center gap-1 text-[10px] text-[#39573f] cursor-pointer"
                             >
                               <input
                                 type="checkbox"
@@ -7470,7 +7470,7 @@ export function CompartmentDesignView({
                               className={`px-1 py-0.5 rounded border text-[9px] font-semibold cursor-pointer ${
                                 isRepOpen
                                   ? 'bg-indigo-100 border-indigo-300 text-indigo-800'
-                                  : 'bg-[#25312b] border-[#3a4a41] text-[#9fb0a3]'
+                                  : 'bg-[#e6f0e1] border-[#478433]/38 text-[#39573f]'
                               }`}
                             >
                               Array
@@ -7483,7 +7483,7 @@ export function CompartmentDesignView({
                                 commitPaperMesh(removeCircleCutout(paperMesh, c.id));
                                 if (active) setSelection(null);
                               }}
-                              className="p-0.5 text-red-600 hover:bg-[#442929] disabled:opacity-40 rounded cursor-pointer"
+                              className="p-0.5 text-red-600 hover:bg-[#f6dfdf] disabled:opacity-40 rounded cursor-pointer"
                               aria-label="Remove circular cutout"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
@@ -7493,7 +7493,7 @@ export function CompartmentDesignView({
 
                         <div className="grid grid-cols-3 gap-1.5 items-center">
                           <label className="block">
-                            <span className="text-[10px] text-[#738578] block">X</span>
+                            <span className="text-[10px] text-[#557359] block">X</span>
                             <input
                               type="number"
                               step={1}
@@ -7509,11 +7509,11 @@ export function CompartmentDesignView({
                                   })
                                 );
                               }}
-                              className="w-full px-1.5 py-0.5 border border-[#3a4a41] rounded font-mono bg-[#34453c]"
+                              className="w-full px-1.5 py-0.5 border border-[#478433]/38 rounded font-mono bg-[#e6f0e1]"
                             />
                           </label>
                           <label className="block">
-                            <span className="text-[10px] text-[#738578] block">Z</span>
+                            <span className="text-[10px] text-[#557359] block">Z</span>
                             <input
                               type="number"
                               step={1}
@@ -7529,11 +7529,11 @@ export function CompartmentDesignView({
                                   })
                                 );
                               }}
-                              className="w-full px-1.5 py-0.5 border border-[#3a4a41] rounded font-mono bg-[#34453c]"
+                              className="w-full px-1.5 py-0.5 border border-[#478433]/38 rounded font-mono bg-[#e6f0e1]"
                             />
                           </label>
                           <label className="block">
-                            <span className="text-[10px] text-[#738578] block">Ø mm</span>
+                            <span className="text-[10px] text-[#557359] block">Ø mm</span>
                             <input
                               type="number"
                               min={4}
@@ -7550,7 +7550,7 @@ export function CompartmentDesignView({
                                   })
                                 );
                               }}
-                              className="w-full px-1.5 py-0.5 border border-[#3a4a41] rounded font-mono bg-[#34453c]"
+                              className="w-full px-1.5 py-0.5 border border-[#478433]/38 rounded font-mono bg-[#e6f0e1]"
                             />
                           </label>
                         </div>
@@ -7561,7 +7561,7 @@ export function CompartmentDesignView({
                             className="grid grid-cols-4 gap-1 pt-1 border-t border-slate-100 text-[10px]"
                           >
                             <label>
-                              <span className="text-[#738578]">Cnt X</span>
+                              <span className="text-[#557359]">Cnt X</span>
                               <input
                                 type="number"
                                 min={1}
@@ -7572,21 +7572,21 @@ export function CompartmentDesignView({
                                     countX: Math.max(1, Math.min(24, Math.round(parseFloat(e.target.value) || 1))),
                                   })
                                 }
-                                className="w-full px-1 py-0.5 border border-[#3a4a41] rounded font-mono"
+                                className="w-full px-1 py-0.5 border border-[#478433]/38 rounded font-mono"
                               />
                             </label>
                             <label>
-                              <span className="text-[#738578]">Off X</span>
+                              <span className="text-[#557359]">Off X</span>
                               <input
                                 type="number"
                                 step={1}
                                 value={arr?.offsetX ?? Number((c.radius * 2 + 6).toFixed(1))}
                                 onChange={(e) => updateArr({ offsetX: parseFloat(e.target.value) || 0 })}
-                                className="w-full px-1 py-0.5 border border-[#3a4a41] rounded font-mono"
+                                className="w-full px-1 py-0.5 border border-[#478433]/38 rounded font-mono"
                               />
                             </label>
                             <label>
-                              <span className="text-[#738578]">Cnt Y</span>
+                              <span className="text-[#557359]">Cnt Y</span>
                               <input
                                 type="number"
                                 min={1}
@@ -7597,17 +7597,17 @@ export function CompartmentDesignView({
                                     countZ: Math.max(1, Math.min(24, Math.round(parseFloat(e.target.value) || 1))),
                                   })
                                 }
-                                className="w-full px-1 py-0.5 border border-[#3a4a41] rounded font-mono"
+                                className="w-full px-1 py-0.5 border border-[#478433]/38 rounded font-mono"
                               />
                             </label>
                             <label>
-                              <span className="text-[#738578]">Off Y</span>
+                              <span className="text-[#557359]">Off Y</span>
                               <input
                                 type="number"
                                 step={1}
                                 value={arr?.offsetZ ?? Number((c.radius * 2 + 6).toFixed(1))}
                                 onChange={(e) => updateArr({ offsetZ: parseFloat(e.target.value) || 0 })}
-                                className="w-full px-1 py-0.5 border border-[#3a4a41] rounded font-mono"
+                                className="w-full px-1 py-0.5 border border-[#478433]/38 rounded font-mono"
                               />
                             </label>
                           </div>
@@ -7618,9 +7618,9 @@ export function CompartmentDesignView({
                 </div>
 
                 {/* Rectangular Cutouts (Just Like Foam + 3D/Fold-Edge Projected) */}
-                <div className="p-2.5 rounded border border-[#3a4a41] bg-[#24302a]/85 space-y-2">
+                <div className="p-2.5 rounded border border-[#478433]/38 bg-[#24302a]/85 space-y-2">
                   <div className="flex items-center justify-between">
-                    <span className="text-xs font-semibold text-[#d2dcd4]">
+                    <span className="text-xs font-semibold text-[#1e3521]">
                       Rectangular Cutouts ({(paperMesh.rectCutouts ?? []).length})
                     </span>
                     <button
@@ -7640,14 +7640,14 @@ export function CompartmentDesignView({
                         commitPaperMesh(next);
                         if (added) setSelection({ kind: 'rect', id: added.id });
                       }}
-                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#99bfe3] hover:text-blue-900 disabled:opacity-40 cursor-pointer"
+                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#1e4e79] hover:text-blue-900 disabled:opacity-40 cursor-pointer"
                     >
                       <Plus className="w-3 h-3" /> Add Center Rect
                     </button>
                   </div>
                   <div className="grid grid-cols-3 gap-1.5 text-[11px]">
                     <label>
-                      <span className="text-[10px] text-[#899b8e]">W mm</span>
+                      <span className="text-[10px] text-[#48664d]">W mm</span>
                       <input
                         type="number"
                         min={4}
@@ -7661,11 +7661,11 @@ export function CompartmentDesignView({
                             width: Math.max(4, parseFloat(e.target.value) || 10),
                           }))
                         }
-                        className="w-full px-1.5 py-0.5 border border-[#45584d] rounded font-mono bg-[#34453c]"
+                        className="w-full px-1.5 py-0.5 border border-[#478433]/40 rounded font-mono bg-[#e6f0e1]"
                       />
                     </label>
                     <label>
-                      <span className="text-[10px] text-[#899b8e]">D mm</span>
+                      <span className="text-[10px] text-[#48664d]">D mm</span>
                       <input
                         type="number"
                         min={4}
@@ -7679,11 +7679,11 @@ export function CompartmentDesignView({
                             depth: Math.max(4, parseFloat(e.target.value) || 10),
                           }))
                         }
-                        className="w-full px-1.5 py-0.5 border border-[#45584d] rounded font-mono bg-[#34453c]"
+                        className="w-full px-1.5 py-0.5 border border-[#478433]/40 rounded font-mono bg-[#e6f0e1]"
                       />
                     </label>
                     <label>
-                      <span className="text-[10px] text-[#899b8e]">Fillet R</span>
+                      <span className="text-[10px] text-[#48664d]">Fillet R</span>
                       <input
                         type="number"
                         min={0}
@@ -7697,7 +7697,7 @@ export function CompartmentDesignView({
                             cornerRadius: Math.max(0, parseFloat(e.target.value) || 0),
                           }))
                         }
-                        className="w-full px-1.5 py-0.5 border border-[#45584d] rounded font-mono bg-[#34453c]"
+                        className="w-full px-1.5 py-0.5 border border-[#478433]/40 rounded font-mono bg-[#e6f0e1]"
                       />
                     </label>
                   </div>
@@ -7727,11 +7727,11 @@ export function CompartmentDesignView({
                         key={rc.id}
                         onClick={() => !isConfirmed && setSelection({ kind: 'rect', id: rc.id })}
                         className={`p-2 border rounded space-y-1.5 text-[11px] cursor-pointer ${
-                          active ? 'bg-indigo-50 border-indigo-400' : 'bg-[#34453c] border-[#3a4a41]'
+                          active ? 'bg-indigo-50 border-indigo-400' : 'bg-[#e6f0e1] border-[#478433]/38'
                         }`}
                       >
                         <div className="flex items-center justify-between gap-1">
-                          <span className="font-semibold text-[#d2dcd4] truncate">
+                          <span className="font-semibold text-[#1e3521] truncate">
                             {rc.label || rc.id}
                             {rc.foldEdgeId && (
                               <span className="ml-1 px-1 py-0.5 rounded bg-cyan-100 text-cyan-800 text-[9px] font-mono">
@@ -7742,7 +7742,7 @@ export function CompartmentDesignView({
                           <div className="flex items-center gap-1">
                             <label
                               onClick={(e) => e.stopPropagation()}
-                              className="inline-flex items-center gap-1 text-[10px] text-[#9fb0a3] cursor-pointer"
+                              className="inline-flex items-center gap-1 text-[10px] text-[#39573f] cursor-pointer"
                             >
                               <input
                                 type="checkbox"
@@ -7770,7 +7770,7 @@ export function CompartmentDesignView({
                               className={`px-1 py-0.5 rounded border text-[9px] font-semibold cursor-pointer ${
                                 isRepOpen
                                   ? 'bg-indigo-100 border-indigo-300 text-indigo-800'
-                                  : 'bg-[#25312b] border-[#3a4a41] text-[#9fb0a3]'
+                                  : 'bg-[#e6f0e1] border-[#478433]/38 text-[#39573f]'
                               }`}
                             >
                               Array
@@ -7783,7 +7783,7 @@ export function CompartmentDesignView({
                                 commitPaperMesh(removePaperRectCutout(paperMesh, rc.id));
                                 if (active) setSelection(null);
                               }}
-                              className="p-0.5 text-red-600 hover:bg-[#442929] disabled:opacity-40 rounded cursor-pointer"
+                              className="p-0.5 text-red-600 hover:bg-[#f6dfdf] disabled:opacity-40 rounded cursor-pointer"
                               aria-label="Remove rectangular cutout"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
@@ -7793,7 +7793,7 @@ export function CompartmentDesignView({
 
                         <div className="grid grid-cols-5 gap-1">
                           <label>
-                            <span className="text-[10px] text-[#738578]">X</span>
+                            <span className="text-[10px] text-[#557359]">X</span>
                             <input
                               type="number"
                               step={1}
@@ -7809,11 +7809,11 @@ export function CompartmentDesignView({
                                   })
                                 );
                               }}
-                              className="w-full px-1 py-0.5 border border-[#3a4a41] rounded font-mono bg-[#34453c]"
+                              className="w-full px-1 py-0.5 border border-[#478433]/38 rounded font-mono bg-[#e6f0e1]"
                             />
                           </label>
                           <label>
-                            <span className="text-[10px] text-[#738578]">Z</span>
+                            <span className="text-[10px] text-[#557359]">Z</span>
                             <input
                               type="number"
                               step={1}
@@ -7829,11 +7829,11 @@ export function CompartmentDesignView({
                                   })
                                 );
                               }}
-                              className="w-full px-1 py-0.5 border border-[#3a4a41] rounded font-mono bg-[#34453c]"
+                              className="w-full px-1 py-0.5 border border-[#478433]/38 rounded font-mono bg-[#e6f0e1]"
                             />
                           </label>
                           <label>
-                            <span className="text-[10px] text-[#738578]">W</span>
+                            <span className="text-[10px] text-[#557359]">W</span>
                             <input
                               type="number"
                               min={3}
@@ -7850,11 +7850,11 @@ export function CompartmentDesignView({
                                   })
                                 );
                               }}
-                              className="w-full px-1 py-0.5 border border-[#3a4a41] rounded font-mono bg-[#34453c]"
+                              className="w-full px-1 py-0.5 border border-[#478433]/38 rounded font-mono bg-[#e6f0e1]"
                             />
                           </label>
                           <label>
-                            <span className="text-[10px] text-[#738578]">D</span>
+                            <span className="text-[10px] text-[#557359]">D</span>
                             <input
                               type="number"
                               min={3}
@@ -7871,11 +7871,11 @@ export function CompartmentDesignView({
                                   })
                                 );
                               }}
-                              className="w-full px-1 py-0.5 border border-[#3a4a41] rounded font-mono bg-[#34453c]"
+                              className="w-full px-1 py-0.5 border border-[#478433]/38 rounded font-mono bg-[#e6f0e1]"
                             />
                           </label>
                           <label>
-                            <span className="text-[10px] text-[#738578]">R</span>
+                            <span className="text-[10px] text-[#557359]">R</span>
                             <input
                               type="number"
                               min={0}
@@ -7892,7 +7892,7 @@ export function CompartmentDesignView({
                                   })
                                 );
                               }}
-                              className="w-full px-1 py-0.5 border border-[#3a4a41] rounded font-mono bg-[#34453c]"
+                              className="w-full px-1 py-0.5 border border-[#478433]/38 rounded font-mono bg-[#e6f0e1]"
                             />
                           </label>
                         </div>
@@ -7903,7 +7903,7 @@ export function CompartmentDesignView({
                             className="grid grid-cols-4 gap-1 pt-1 border-t border-slate-100 text-[10px]"
                           >
                             <label>
-                              <span className="text-[#738578]">Cnt X</span>
+                              <span className="text-[#557359]">Cnt X</span>
                               <input
                                 type="number"
                                 min={1}
@@ -7914,21 +7914,21 @@ export function CompartmentDesignView({
                                     countX: Math.max(1, Math.min(24, Math.round(parseFloat(e.target.value) || 1))),
                                   })
                                 }
-                                className="w-full px-1 py-0.5 border border-[#3a4a41] rounded font-mono"
+                                className="w-full px-1 py-0.5 border border-[#478433]/38 rounded font-mono"
                               />
                             </label>
                             <label>
-                              <span className="text-[#738578]">Off X</span>
+                              <span className="text-[#557359]">Off X</span>
                               <input
                                 type="number"
                                 step={1}
                                 value={arr?.offsetX ?? Number((rc.width + 6).toFixed(1))}
                                 onChange={(e) => updateArr({ offsetX: parseFloat(e.target.value) || 0 })}
-                                className="w-full px-1 py-0.5 border border-[#3a4a41] rounded font-mono"
+                                className="w-full px-1 py-0.5 border border-[#478433]/38 rounded font-mono"
                               />
                             </label>
                             <label>
-                              <span className="text-[#738578]">Cnt Y</span>
+                              <span className="text-[#557359]">Cnt Y</span>
                               <input
                                 type="number"
                                 min={1}
@@ -7939,17 +7939,17 @@ export function CompartmentDesignView({
                                     countZ: Math.max(1, Math.min(24, Math.round(parseFloat(e.target.value) || 1))),
                                   })
                                 }
-                                className="w-full px-1 py-0.5 border border-[#3a4a41] rounded font-mono"
+                                className="w-full px-1 py-0.5 border border-[#478433]/38 rounded font-mono"
                               />
                             </label>
                             <label>
-                              <span className="text-[#738578]">Off Y</span>
+                              <span className="text-[#557359]">Off Y</span>
                               <input
                                 type="number"
                                 step={1}
                                 value={arr?.offsetZ ?? Number((rc.depth + 6).toFixed(1))}
                                 onChange={(e) => updateArr({ offsetZ: parseFloat(e.target.value) || 0 })}
-                                className="w-full px-1 py-0.5 border border-[#3a4a41] rounded font-mono"
+                                className="w-full px-1 py-0.5 border border-[#478433]/38 rounded font-mono"
                               />
                             </label>
                           </div>
@@ -7962,15 +7962,15 @@ export function CompartmentDesignView({
                 {/* Active Mesh Polygon Boolean Cutouts (Non-destructive until confirmed) */}
                 {(paperMesh.meshCutouts?.length ?? 0) > 0 && (
                   <div className="p-2.5 rounded border border-rose-200 bg-rose-50/40 space-y-1.5 text-xs">
-                    <span className="font-semibold text-[#d2dcd4] block">
+                    <span className="font-semibold text-[#1e3521] block">
                       Imported Mesh Boolean Cuts ({paperMesh.meshCutouts.length})
                     </span>
                     {paperMesh.meshCutouts.map((mc) => (
                       <div
                         key={mc.id}
-                        className="flex items-center justify-between bg-[#34453c] border border-[#3a4a41] rounded px-2 py-1 text-[11px]"
+                        className="flex items-center justify-between bg-[#e6f0e1] border border-[#478433]/38 rounded px-2 py-1 text-[11px]"
                       >
-                        <span className="truncate font-medium text-[#d2dcd4]">
+                        <span className="truncate font-medium text-[#1e3521]">
                           {mc.label} (
                           {mc.mode === 'slice'
                             ? `Plane Y=${(mc.planeY ?? paperMesh.deckHeight).toFixed(1)}`
@@ -8004,8 +8004,8 @@ export function CompartmentDesignView({
                 <div className="space-y-2 text-xs">
                   <label className="block">
                     <div className="flex justify-between mb-1">
-                      <span className="text-[#c2cec4] font-medium">Foam Block Height</span>
-                      <span className="font-mono text-[#dce4dd]">{fmtUnit(foamState.foamHeight)}</span>
+                      <span className="text-[#2d4a32] font-medium">Foam Block Height</span>
+                      <span className="font-mono text-[#162a18]">{fmtUnit(foamState.foamHeight)}</span>
                     </div>
                     <input
                       type="range"
@@ -8028,8 +8028,8 @@ export function CompartmentDesignView({
                   </label>
                   <label className="block">
                     <div className="flex justify-between mb-1">
-                      <span className="text-[#c2cec4] font-medium">Convex Hull Offset (+Tolerance)</span>
-                      <span className="font-mono text-[#dce4dd]">+{foamState.sdfToleranceMm.toFixed(1)} mm</span>
+                      <span className="text-[#2d4a32] font-medium">Convex Hull Offset (+Tolerance)</span>
+                      <span className="font-mono text-[#162a18]">+{foamState.sdfToleranceMm.toFixed(1)} mm</span>
                     </div>
                     <input
                       type="range"
@@ -8050,17 +8050,17 @@ export function CompartmentDesignView({
                       className="w-full accent-blue-600 cursor-pointer"
                     />
                   </label>
-                  <div className="pt-1.5 border-t border-[#3a4a41] space-y-1.5">
+                  <div className="pt-1.5 border-t border-[#478433]/38 space-y-1.5">
                     <div className="flex items-center justify-between">
-                      <span className="text-[#c2cec4] font-medium">Convex Hull Cut Depth</span>
-                      <div className="inline-flex border border-[#45584d] rounded overflow-hidden text-[10px]">
+                      <span className="text-[#2d4a32] font-medium">Convex Hull Cut Depth</span>
+                      <div className="inline-flex border border-[#478433]/40 rounded overflow-hidden text-[10px]">
                         <button
                           type="button"
                           onClick={() => setFoamSdfDepthMode('auto')}
                           className={`px-2 py-0.5 font-semibold cursor-pointer ${
                             foamSdfDepthMode === 'auto'
                               ? 'bg-slate-900 text-white'
-                              : 'bg-[#34453c] text-[#9fb0a3]'
+                              : 'bg-[#e6f0e1] text-[#39573f]'
                           }`}
                         >
                           Auto
@@ -8071,7 +8071,7 @@ export function CompartmentDesignView({
                           className={`px-2 py-0.5 font-semibold cursor-pointer ${
                             foamSdfDepthMode === 'custom'
                               ? 'bg-slate-900 text-white'
-                              : 'bg-[#34453c] text-[#9fb0a3]'
+                              : 'bg-[#e6f0e1] text-[#39573f]'
                           }`}
                         >
                           Custom
@@ -8082,11 +8082,11 @@ export function CompartmentDesignView({
                             setFoamSdfDepthMode('custom');
                             setFoamSdfCutDepthMm(foamState.foamHeight);
                           }}
-                          className={`px-2 py-0.5 font-semibold cursor-pointer border-l border-[#45584d] ${
+                          className={`px-2 py-0.5 font-semibold cursor-pointer border-l border-[#478433]/40 ${
                             foamSdfDepthMode === 'custom' &&
                             Math.abs(foamSdfCutDepthMm - foamState.foamHeight) < 0.2
                               ? 'bg-blue-600 text-white'
-                              : 'bg-[#34453c] text-[#9fb0a3]'
+                              : 'bg-[#e6f0e1] text-[#39573f]'
                           }`}
                         >
                           Through
@@ -8119,7 +8119,7 @@ export function CompartmentDesignView({
                               Math.max(2, Math.min(foamState.foamHeight, parseFloat(e.target.value) || 2))
                             )
                           }
-                          className="w-16 px-1.5 py-0.5 border border-[#45584d] rounded font-mono text-xs bg-[#34453c]"
+                          className="w-16 px-1.5 py-0.5 border border-[#478433]/40 rounded font-mono text-xs bg-[#e6f0e1]"
                         />
                       </div>
                     )}
@@ -8151,7 +8151,7 @@ export function CompartmentDesignView({
                       };
                       commitFoamState({ ...foamState, cutouts: [...foamState.cutouts, c] });
                     }}
-                    className="inline-flex items-center justify-center gap-1.5 py-2 px-2 text-xs font-semibold text-[#d2dcd4] bg-[#34453c] border border-[#45584d] hover:bg-[#2f3e36] rounded cursor-pointer"
+                    className="inline-flex items-center justify-center gap-1.5 py-2 px-2 text-xs font-semibold text-[#1e3521] bg-[#e6f0e1] border border-[#478433]/40 hover:bg-[#c9dfc0] rounded cursor-pointer"
                   >
                     <Square className="w-3.5 h-3.5 text-blue-600" />
                     <span>+ Rect Cutout</span>
@@ -8170,7 +8170,7 @@ export function CompartmentDesignView({
                       };
                       commitFoamState({ ...foamState, cutouts: [...foamState.cutouts, c] });
                     }}
-                    className="inline-flex items-center justify-center gap-1.5 py-2 px-2 text-xs font-semibold text-[#d2dcd4] bg-[#34453c] border border-[#45584d] hover:bg-[#2f3e36] rounded cursor-pointer"
+                    className="inline-flex items-center justify-center gap-1.5 py-2 px-2 text-xs font-semibold text-[#1e3521] bg-[#e6f0e1] border border-[#478433]/40 hover:bg-[#c9dfc0] rounded cursor-pointer"
                   >
                     <Circle className="w-3.5 h-3.5 text-blue-600" />
                     <span>+ Circle Cutout</span>
@@ -8203,9 +8203,9 @@ export function CompartmentDesignView({
                     };
 
                     return (
-                    <div key={c.id} className="p-2.5 border border-[#3a4a41] rounded bg-[#34453c] space-y-1.5 text-[11px]">
+                    <div key={c.id} className="p-2.5 border border-[#478433]/38 rounded bg-[#e6f0e1] space-y-1.5 text-[11px]">
                       <div className="flex items-center justify-between gap-1.5">
-                        <span className="font-semibold text-[#dce4dd] truncate">
+                        <span className="font-semibold text-[#162a18] truncate">
                           {c.label}
                           {totalInst > 1 && (
                             <span className="ml-1.5 px-1.5 py-0.5 rounded bg-indigo-50 border border-indigo-200 text-[10px] font-mono text-indigo-700">
@@ -8228,7 +8228,7 @@ export function CompartmentDesignView({
                             className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold border cursor-pointer ${
                               isRepeatOpen
                                 ? 'bg-indigo-50 border-indigo-300 text-indigo-700'
-                                : 'bg-[#25312b] border-[#3a4a41] text-[#9fb0a3] hover:bg-[#33433a]'
+                                : 'bg-[#e6f0e1] border-[#478433]/38 text-[#39573f] hover:bg-[#c9dfc0]'
                             }`}
                           >
                             <Copy className="w-3 h-3" />
@@ -8251,7 +8251,7 @@ export function CompartmentDesignView({
                       {c.kind === 'rect' && (
                         <div className="grid grid-cols-3 gap-1.5">
                           <label>
-                            <span className="text-[10px] text-[#738578]">W (mm)</span>
+                            <span className="text-[10px] text-[#557359]">W (mm)</span>
                             <input
                               type="number"
                               value={c.width}
@@ -8268,11 +8268,11 @@ export function CompartmentDesignView({
                                   ),
                                 });
                               }}
-                              className="w-full px-1.5 py-0.5 border border-[#3a4a41] rounded font-mono"
+                              className="w-full px-1.5 py-0.5 border border-[#478433]/38 rounded font-mono"
                             />
                           </label>
                           <label>
-                            <span className="text-[10px] text-[#738578]">D (mm)</span>
+                            <span className="text-[10px] text-[#557359]">D (mm)</span>
                             <input
                               type="number"
                               value={c.depth}
@@ -8289,11 +8289,11 @@ export function CompartmentDesignView({
                                   ),
                                 });
                               }}
-                              className="w-full px-1.5 py-0.5 border border-[#3a4a41] rounded font-mono"
+                              className="w-full px-1.5 py-0.5 border border-[#478433]/38 rounded font-mono"
                             />
                           </label>
                           <label>
-                            <span className="text-[10px] text-[#738578]">Depth</span>
+                            <span className="text-[10px] text-[#557359]">Depth</span>
                             <input
                               type="number"
                               max={foamState.foamHeight}
@@ -8317,11 +8317,11 @@ export function CompartmentDesignView({
                                   ),
                                 });
                               }}
-                              className="w-full px-1.5 py-0.5 border border-[#3a4a41] rounded font-mono"
+                              className="w-full px-1.5 py-0.5 border border-[#478433]/38 rounded font-mono"
                             />
                           </label>
                           <label>
-                            <span className="text-[10px] text-[#738578]">Center X</span>
+                            <span className="text-[10px] text-[#557359]">Center X</span>
                             <input
                               type="number"
                               value={c.cx}
@@ -8338,11 +8338,11 @@ export function CompartmentDesignView({
                                   ),
                                 });
                               }}
-                              className="w-full px-1.5 py-0.5 border border-[#3a4a41] rounded font-mono"
+                              className="w-full px-1.5 py-0.5 border border-[#478433]/38 rounded font-mono"
                             />
                           </label>
                           <label>
-                            <span className="text-[10px] text-[#738578]">Center Z</span>
+                            <span className="text-[10px] text-[#557359]">Center Z</span>
                             <input
                               type="number"
                               value={c.cz}
@@ -8359,11 +8359,11 @@ export function CompartmentDesignView({
                                   ),
                                 });
                               }}
-                              className="w-full px-1.5 py-0.5 border border-[#3a4a41] rounded font-mono"
+                              className="w-full px-1.5 py-0.5 border border-[#478433]/38 rounded font-mono"
                             />
                           </label>
                           <label>
-                            <span className="text-[10px] text-[#738578]">Fillet R</span>
+                            <span className="text-[10px] text-[#557359]">Fillet R</span>
                             <input
                               type="number"
                               min={0}
@@ -8381,7 +8381,7 @@ export function CompartmentDesignView({
                                   ),
                                 });
                               }}
-                              className="w-full px-1.5 py-0.5 border border-[#3a4a41] rounded font-mono"
+                              className="w-full px-1.5 py-0.5 border border-[#478433]/38 rounded font-mono"
                             />
                           </label>
                         </div>
@@ -8389,7 +8389,7 @@ export function CompartmentDesignView({
                       {c.kind === 'circle' && (
                         <div className="grid grid-cols-4 gap-1.5">
                           <label>
-                            <span className="text-[10px] text-[#738578]">X</span>
+                            <span className="text-[10px] text-[#557359]">X</span>
                             <input
                               type="number"
                               value={c.cx}
@@ -8406,11 +8406,11 @@ export function CompartmentDesignView({
                                   ),
                                 });
                               }}
-                              className="w-full px-1.5 py-0.5 border border-[#3a4a41] rounded font-mono"
+                              className="w-full px-1.5 py-0.5 border border-[#478433]/38 rounded font-mono"
                             />
                           </label>
                           <label>
-                            <span className="text-[10px] text-[#738578]">Z</span>
+                            <span className="text-[10px] text-[#557359]">Z</span>
                             <input
                               type="number"
                               value={c.cz}
@@ -8427,11 +8427,11 @@ export function CompartmentDesignView({
                                   ),
                                 });
                               }}
-                              className="w-full px-1.5 py-0.5 border border-[#3a4a41] rounded font-mono"
+                              className="w-full px-1.5 py-0.5 border border-[#478433]/38 rounded font-mono"
                             />
                           </label>
                           <label>
-                            <span className="text-[10px] text-[#738578]">Ø mm</span>
+                            <span className="text-[10px] text-[#557359]">Ø mm</span>
                             <input
                               type="number"
                               min={4}
@@ -8449,11 +8449,11 @@ export function CompartmentDesignView({
                                   ),
                                 });
                               }}
-                              className="w-full px-1.5 py-0.5 border border-[#3a4a41] rounded font-mono"
+                              className="w-full px-1.5 py-0.5 border border-[#478433]/38 rounded font-mono"
                             />
                           </label>
                           <label>
-                            <span className="text-[10px] text-[#738578]">Depth</span>
+                            <span className="text-[10px] text-[#557359]">Depth</span>
                             <input
                               type="number"
                               max={foamState.foamHeight}
@@ -8477,7 +8477,7 @@ export function CompartmentDesignView({
                                   ),
                                 });
                               }}
-                              className="w-full px-1.5 py-0.5 border border-[#3a4a41] rounded font-mono"
+                              className="w-full px-1.5 py-0.5 border border-[#478433]/38 rounded font-mono"
                             />
                           </label>
                         </div>
@@ -8485,7 +8485,7 @@ export function CompartmentDesignView({
                       {c.kind === 'sdf' && (
                         <div className="space-y-1.5 pt-0.5">
                           <div className="flex items-center justify-between text-[11px]">
-                            <span className="text-[#9fb0a3]">
+                            <span className="text-[#39573f]">
                               {c.contours.length} contour(s) · +{c.toleranceMm.toFixed(1)}mm tol
                             </span>
                             <button
@@ -8503,14 +8503,14 @@ export function CompartmentDesignView({
                               className={`px-1.5 py-0.5 rounded text-[10px] font-semibold border cursor-pointer ${
                                 Math.abs(c.cutDepth - foamState.foamHeight) < 0.2
                                   ? 'bg-blue-600 border-blue-600 text-white'
-                                  : 'bg-[#25312b] border-[#45584d] text-[#c2cec4] hover:bg-[#33433a]'
+                                  : 'bg-[#e6f0e1] border-[#478433]/40 text-[#2d4a32] hover:bg-[#c9dfc0]'
                               }`}
                             >
                               Thru ({foamState.foamHeight.toFixed(0)}mm)
                             </button>
                           </div>
                           <div className="flex items-center gap-2">
-                            <span className="text-[10px] text-[#899b8e] shrink-0">Depth</span>
+                            <span className="text-[10px] text-[#48664d] shrink-0">Depth</span>
                             <input
                               type="range"
                               min={2}
@@ -8562,7 +8562,7 @@ export function CompartmentDesignView({
                                   ),
                                 });
                               }}
-                              className="w-14 px-1.5 py-0.5 border border-[#3a4a41] rounded font-mono bg-[#34453c]"
+                              className="w-14 px-1.5 py-0.5 border border-[#478433]/38 rounded font-mono bg-[#e6f0e1]"
                             />
                           </div>
                         </div>
@@ -8576,7 +8576,7 @@ export function CompartmentDesignView({
                               Array Repeat ({totalInst} inst.)
                             </span>
                             <div className="flex items-center gap-2">
-                              <label className="inline-flex items-center gap-1 text-[10px] text-[#9fb0a3] cursor-pointer">
+                              <label className="inline-flex items-center gap-1 text-[10px] text-[#39573f] cursor-pointer">
                                 <input
                                   type="checkbox"
                                   checked={Boolean(arr?.centered)}
@@ -8585,7 +8585,7 @@ export function CompartmentDesignView({
                                     updateArray({ centered: e.target.checked });
                                     disarmContinuousHistory();
                                   }}
-                                  className="rounded border-[#45584d] text-indigo-600"
+                                  className="rounded border-[#478433]/40 text-indigo-600"
                                 />
                                 <span>Center</span>
                               </label>
@@ -8597,7 +8597,7 @@ export function CompartmentDesignView({
                                       commitFoamState(bakeFoamCutoutArray(foamState, c.id))
                                     }
                                     title="Split repeated array into standalone editable cutouts"
-                                    className="px-1.5 py-0.5 text-[10px] font-semibold bg-[#34453c] border border-indigo-200 text-indigo-700 hover:bg-indigo-100 rounded cursor-pointer"
+                                    className="px-1.5 py-0.5 text-[10px] font-semibold bg-[#e6f0e1] border border-indigo-200 text-indigo-700 hover:bg-indigo-100 rounded cursor-pointer"
                                   >
                                     Separate
                                   </button>
@@ -8616,7 +8616,7 @@ export function CompartmentDesignView({
                                       setOpenFoamRepeatIds((prev) => ({ ...prev, [c.id]: false }));
                                     }}
                                     title="Clear array repeat back to 1×1"
-                                    className="px-1.5 py-0.5 text-[10px] font-semibold bg-[#34453c] border border-[#3a4a41] text-[#9fb0a3] hover:bg-[#33433a] rounded cursor-pointer"
+                                    className="px-1.5 py-0.5 text-[10px] font-semibold bg-[#e6f0e1] border border-[#478433]/38 text-[#39573f] hover:bg-[#c9dfc0] rounded cursor-pointer"
                                   >
                                     Reset
                                   </button>
@@ -8626,7 +8626,7 @@ export function CompartmentDesignView({
                           </div>
                           <div className="grid grid-cols-2 gap-1.5">
                             <label>
-                              <span className="text-[10px] text-[#899b8e]">Repeat X (Count)</span>
+                              <span className="text-[10px] text-[#48664d]">Repeat X (Count)</span>
                               <input
                                 type="number"
                                 min={1}
@@ -8640,11 +8640,11 @@ export function CompartmentDesignView({
                                     countX: Math.max(1, Math.min(24, Math.round(parseFloat(e.target.value) || 1))),
                                   });
                                 }}
-                                className="w-full px-1.5 py-0.5 border border-indigo-200 rounded font-mono bg-[#34453c]"
+                                className="w-full px-1.5 py-0.5 border border-indigo-200 rounded font-mono bg-[#e6f0e1]"
                               />
                             </label>
                             <label>
-                              <span className="text-[10px] text-[#899b8e]">Offset X (mm)</span>
+                              <span className="text-[10px] text-[#48664d]">Offset X (mm)</span>
                               <input
                                 type="number"
                                 step={1}
@@ -8655,11 +8655,11 @@ export function CompartmentDesignView({
                                   armContinuousHistory();
                                   updateArray({ offsetX: parseFloat(e.target.value) || 0 });
                                 }}
-                                className="w-full px-1.5 py-0.5 border border-indigo-200 rounded font-mono bg-[#34453c]"
+                                className="w-full px-1.5 py-0.5 border border-indigo-200 rounded font-mono bg-[#e6f0e1]"
                               />
                             </label>
                             <label>
-                              <span className="text-[10px] text-[#899b8e]">Repeat Y/Z (Count)</span>
+                              <span className="text-[10px] text-[#48664d]">Repeat Y/Z (Count)</span>
                               <input
                                 type="number"
                                 min={1}
@@ -8673,11 +8673,11 @@ export function CompartmentDesignView({
                                     countZ: Math.max(1, Math.min(24, Math.round(parseFloat(e.target.value) || 1))),
                                   });
                                 }}
-                                className="w-full px-1.5 py-0.5 border border-indigo-200 rounded font-mono bg-[#34453c]"
+                                className="w-full px-1.5 py-0.5 border border-indigo-200 rounded font-mono bg-[#e6f0e1]"
                               />
                             </label>
                             <label>
-                              <span className="text-[10px] text-[#899b8e]">Offset Y/Z (mm)</span>
+                              <span className="text-[10px] text-[#48664d]">Offset Y/Z (mm)</span>
                               <input
                                 type="number"
                                 step={1}
@@ -8688,12 +8688,12 @@ export function CompartmentDesignView({
                                   armContinuousHistory();
                                   updateArray({ offsetZ: parseFloat(e.target.value) || 0 });
                                 }}
-                                className="w-full px-1.5 py-0.5 border border-indigo-200 rounded font-mono bg-[#34453c]"
+                                className="w-full px-1.5 py-0.5 border border-indigo-200 rounded font-mono bg-[#e6f0e1]"
                               />
                             </label>
                           </div>
                           <div className="flex items-center gap-2 pt-0.5">
-                            <span className="text-[10px] text-[#9fb0a3] shrink-0">Offset Scale</span>
+                            <span className="text-[10px] text-[#39573f] shrink-0">Offset Scale</span>
                             <input
                               type="range"
                               min={0.25}
@@ -8723,9 +8723,9 @@ export function CompartmentDesignView({
                                   offsetScale: Math.max(0.05, parseFloat(e.target.value) || 1),
                                 });
                               }}
-                              className="w-12 px-1 py-0.5 border border-indigo-200 rounded font-mono bg-[#34453c] text-right"
+                              className="w-12 px-1 py-0.5 border border-indigo-200 rounded font-mono bg-[#e6f0e1] text-right"
                             />
-                            <span className="text-[10px] text-[#899b8e]">×</span>
+                            <span className="text-[10px] text-[#48664d]">×</span>
                           </div>
                         </div>
                       )}
@@ -8748,12 +8748,12 @@ export function CompartmentDesignView({
                 summary={`${importedMeshes.length}`}
                 headerActions={
                   selectedImported ? (
-                    <div className="inline-flex border border-[#3a4a41] rounded-md overflow-hidden text-[10px]">
+                    <div className="inline-flex border border-[#478433]/38 rounded-md overflow-hidden text-[10px]">
                       <button
                         type="button"
                         onClick={() => setGizmoMode('translate')}
                         className={`px-1.5 py-0.5 cursor-pointer ${
-                          gizmoMode === 'translate' ? 'bg-[#3f6351] text-white' : 'bg-[#34453c] text-[#aebfae]'
+                          gizmoMode === 'translate' ? 'bg-[#2b614e] text-white' : 'bg-[#e6f0e1] text-[#2d4a32]'
                         }`}
                       >
                         Move
@@ -8761,8 +8761,8 @@ export function CompartmentDesignView({
                       <button
                         type="button"
                         onClick={() => setGizmoMode('rotate')}
-                        className={`px-1.5 py-0.5 cursor-pointer border-x border-[#3a4a41] ${
-                          gizmoMode === 'rotate' ? 'bg-[#3f6351] text-white' : 'bg-[#34453c] text-[#aebfae]'
+                        className={`px-1.5 py-0.5 cursor-pointer border-x border-[#478433]/38 ${
+                          gizmoMode === 'rotate' ? 'bg-[#2b614e] text-white' : 'bg-[#e6f0e1] text-[#2d4a32]'
                         }`}
                       >
                         Rot
@@ -8771,7 +8771,7 @@ export function CompartmentDesignView({
                         type="button"
                         onClick={() => setGizmoMode('scale')}
                         className={`px-1.5 py-0.5 cursor-pointer ${
-                          gizmoMode === 'scale' ? 'bg-[#3f6351] text-white' : 'bg-[#34453c] text-[#aebfae]'
+                          gizmoMode === 'scale' ? 'bg-[#2b614e] text-white' : 'bg-[#e6f0e1] text-[#2d4a32]'
                         }`}
                       >
                         Scale
@@ -8783,7 +8783,7 @@ export function CompartmentDesignView({
               <div className="space-y-2">
 
                 {importedMeshes.map((m) => (
-                  <div key={m.id} className="p-2 bg-[#34453c] border border-[#3a4a41] rounded space-y-1.5 text-[11px]">
+                  <div key={m.id} className="p-2 bg-[#e6f0e1] border border-[#478433]/38 rounded space-y-1.5 text-[11px]">
                     <div className="flex items-center justify-between gap-2">
                       <button
                         type="button"
@@ -8791,7 +8791,7 @@ export function CompartmentDesignView({
                         className={`font-semibold truncate text-left cursor-pointer ${
                           selection?.kind === 'mesh' && selection.id === m.id
                             ? 'text-indigo-700 underline'
-                            : 'text-[#d2dcd4]'
+                            : 'text-[#1e3521]'
                         }`}
                       >
                         {m.name}
@@ -8806,7 +8806,7 @@ export function CompartmentDesignView({
                     </div>
                     <div className="grid grid-cols-3 gap-1.5">
                       <label>
-                        <span className="text-[10px] text-[#738578]">Scale</span>
+                        <span className="text-[10px] text-[#557359]">Scale</span>
                         <input
                           type="number"
                           step={0.1}
@@ -8821,11 +8821,11 @@ export function CompartmentDesignView({
                               { continuous: true }
                             )
                           }
-                          className="w-full px-1.5 py-0.5 border border-[#3a4a41] rounded font-mono"
+                          className="w-full px-1.5 py-0.5 border border-[#478433]/38 rounded font-mono"
                         />
                       </label>
                       <label>
-                        <span className="text-[10px] text-[#738578]">Rot X°</span>
+                        <span className="text-[10px] text-[#557359]">Rot X°</span>
                         <input
                           type="number"
                           step={15}
@@ -8845,11 +8845,11 @@ export function CompartmentDesignView({
                               { continuous: true }
                             )
                           }
-                          className="w-full px-1.5 py-0.5 border border-[#3a4a41] rounded font-mono"
+                          className="w-full px-1.5 py-0.5 border border-[#478433]/38 rounded font-mono"
                         />
                       </label>
                       <label>
-                        <span className="text-[10px] text-[#738578]">Rot Y°</span>
+                        <span className="text-[10px] text-[#557359]">Rot Y°</span>
                         <input
                           type="number"
                           step={15}
@@ -8869,7 +8869,7 @@ export function CompartmentDesignView({
                               { continuous: true }
                             )
                           }
-                          className="w-full px-1.5 py-0.5 border border-[#3a4a41] rounded font-mono"
+                          className="w-full px-1.5 py-0.5 border border-[#478433]/38 rounded font-mono"
                         />
                       </label>
                     </div>
@@ -8881,13 +8881,13 @@ export function CompartmentDesignView({
                             onChange={(e) =>
                               setMeshBoolMode(e.target.value as 'slice' | 'silhouette')
                             }
-                            className="px-1.5 py-1 border border-[#3a4a41] rounded text-[11px] bg-[#34453c]"
+                            className="px-1.5 py-1 border border-[#478433]/38 rounded text-[11px] bg-[#e6f0e1]"
                           >
                             <option value="slice">Exact Plane Cut</option>
                             <option value="silhouette">Full Silhouette</option>
                           </select>
                           <label className="flex items-center gap-1">
-                            <span className="text-[10px] text-[#899b8e]">+Tol</span>
+                            <span className="text-[10px] text-[#48664d]">+Tol</span>
                             <input
                               type="number"
                               min={0}
@@ -8897,7 +8897,7 @@ export function CompartmentDesignView({
                               onChange={(e) =>
                                 setMeshBoolTolMm(Math.max(0, parseFloat(e.target.value) || 0))
                               }
-                              className="w-full px-1.5 py-0.5 border border-[#3a4a41] rounded font-mono text-[11px]"
+                              className="w-full px-1.5 py-0.5 border border-[#478433]/38 rounded font-mono text-[11px]"
                             />
                           </label>
                         </div>
@@ -8922,14 +8922,14 @@ export function CompartmentDesignView({
                     ) : (
                       <div className="pt-1.5 border-t border-slate-100 space-y-1.5">
                         <div className="flex items-center justify-between gap-1.5">
-                          <span className="text-[10px] text-[#9fb0a3]">Cut Depth</span>
+                          <span className="text-[10px] text-[#39573f]">Cut Depth</span>
                           <div className="flex items-center gap-1">
                             <select
                               value={foamSdfDepthMode}
                               onChange={(e) =>
                                 setFoamSdfDepthMode(e.target.value as 'auto' | 'custom')
                               }
-                              className="px-1.5 py-0.5 border border-[#3a4a41] rounded text-[10px] bg-[#34453c]"
+                              className="px-1.5 py-0.5 border border-[#478433]/38 rounded text-[10px] bg-[#e6f0e1]"
                             >
                               <option value="auto">Auto (Mesh Y)</option>
                               <option value="custom">Custom (mm)</option>
@@ -8946,7 +8946,7 @@ export function CompartmentDesignView({
                                     Math.max(2, Math.min(foamState.foamHeight, parseFloat(e.target.value) || 2))
                                   )
                                 }
-                                className="w-14 px-1.5 py-0.5 border border-[#3a4a41] rounded font-mono text-[11px] bg-[#34453c]"
+                                className="w-14 px-1.5 py-0.5 border border-[#478433]/38 rounded font-mono text-[11px] bg-[#e6f0e1]"
                               />
                             )}
                           </div>
@@ -8968,7 +8968,7 @@ export function CompartmentDesignView({
           </div>
 
           {/* Bottom Half: Live Real-Time 2D Dieline / Technical Drawing */}
-          <div className="flex-1 flex flex-col min-h-[220px] border-t border-[#3a4a41] bg-[#EDF2ED]/70">
+          <div className="flex-1 flex flex-col min-h-[220px] border-t border-[#478433]/38 bg-[#EDF2ED]/70">
             <CollapsiblePanel
               panelId="compartment.liveDieline"
               title={
@@ -8995,18 +8995,18 @@ export function CompartmentDesignView({
                           }
                         }}
                         title="Click to auto-resolve uncut loops by cutting cycle seams"
-                        className="inline-flex items-center gap-1 text-[10px] font-semibold px-1.5 py-0.5 rounded bg-[#3e3521] hover:bg-[#4f442a] text-[#e8cf97] cursor-pointer disabled:opacity-50"
+                        className="inline-flex items-center gap-1 text-[10px] font-semibold px-1.5 py-0.5 rounded bg-[#f2e5bf] hover:bg-[#4f442a] text-[#6c4f13] cursor-pointer disabled:opacity-50"
                       >
                         <AlertTriangle className="w-3 h-3" />
                         Resolve {unfoldResult.uncutLoopEdgeIds.length}
                       </button>
                     ) : unfoldResult.overlapCount > 0 ? (
-                      <span className="inline-flex items-center gap-1 text-[10px] font-semibold px-1.5 py-0.5 rounded bg-[#3e3521] text-[#e0c383]">
+                      <span className="inline-flex items-center gap-1 text-[10px] font-semibold px-1.5 py-0.5 rounded bg-[#f2e5bf] text-[#6c4f13]">
                         <AlertTriangle className="w-3 h-3" />
                         {unfoldResult.overlapCount} overlap
                       </span>
                     ) : (
-                      <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-[#293830] text-[#c9e0d3]">
+                      <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-[#e6f0e1] text-[#162a18]">
                         Clean
                       </span>
                     )}
@@ -9024,7 +9024,7 @@ export function CompartmentDesignView({
                   className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border text-[10px] font-semibold whitespace-nowrap cursor-pointer ${
                     dielinePreviewScope === 'active'
                       ? 'bg-slate-900 border-slate-900 text-white'
-                      : 'bg-[#34453c] border-[#3a4a41] text-[#c2cec4] hover:bg-[#33433a]'
+                      : 'bg-[#e6f0e1] border-[#478433]/38 text-[#2d4a32] hover:bg-[#c9dfc0]'
                   }`}
                 >
                   <span
@@ -9039,7 +9039,7 @@ export function CompartmentDesignView({
                   className={`px-2 py-0.5 rounded border text-[10px] font-semibold whitespace-nowrap cursor-pointer ${
                     dielinePreviewScope === 'all'
                       ? 'bg-blue-600 border-blue-700 text-white'
-                      : 'bg-[#34453c] border-[#3a4a41] text-[#c2cec4] hover:bg-[#33433a]'
+                      : 'bg-[#e6f0e1] border-[#478433]/38 text-[#2d4a32] hover:bg-[#c9dfc0]'
                   }`}
                 >
                   All Separated ({paperBodies.length})
@@ -9052,7 +9052,7 @@ export function CompartmentDesignView({
                     className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border text-[10px] font-medium whitespace-nowrap cursor-pointer ${
                       dielinePreviewScope === b.id
                         ? 'bg-slate-800 border-slate-900 text-white'
-                        : 'bg-[#34453c] border-[#3a4a41] text-[#9fb0a3] hover:bg-[#33433a]'
+                        : 'bg-[#e6f0e1] border-[#478433]/38 text-[#39573f] hover:bg-[#c9dfc0]'
                     }`}
                   >
                     <span
@@ -9065,7 +9065,7 @@ export function CompartmentDesignView({
               </div>
             )}
 
-            <div className="bg-[#1c2621] border border-[#3a4a41] rounded-lg overflow-hidden flex items-center justify-center p-2 min-h-[190px]">
+            <div className="bg-[#1c2621] border border-[#478433]/38 rounded-lg overflow-hidden flex items-center justify-center p-2 min-h-[190px]">
               <LiveDielineSvgPreview dieline={activeDieline} />
             </div>
             </div>
@@ -9110,10 +9110,10 @@ function LoopCutExactForm({
   return (
     <div className="p-2 rounded border border-[#3a6066] bg-[#243233] space-y-1.5 text-xs">
       <div className="flex items-center justify-between">
-        <span className="font-semibold text-[#dce4dd]">
+        <span className="font-semibold text-[#162a18]">
           Exact Loop Cut ({axis.toUpperCase()} axis)
         </span>
-        <span className="font-mono text-[11px] text-[#899b8e]">
+        <span className="font-mono text-[11px] text-[#48664d]">
           [{min.toFixed(0)} .. {max.toFixed(0)}] mm
         </span>
       </div>
@@ -9129,7 +9129,7 @@ function LoopCutExactForm({
               ? 'Span mode divides full width evenly'
               : 'Start coordinate in mm'
           }
-          className="flex-1 px-2 py-1 border border-[#45584d] rounded font-mono text-xs bg-[#26332c] text-[#dce4dd] disabled:bg-[#202a24] disabled:text-[#6f8274]"
+          className="flex-1 px-2 py-1 border border-[#478433]/40 rounded font-mono text-xs bg-[#cde0c4] text-[#162a18] disabled:bg-[#202a24] disabled:text-[#6f8274]"
         />
         <button
           type="button"
