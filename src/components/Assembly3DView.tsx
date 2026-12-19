@@ -15,6 +15,8 @@ import {
   Camera,
   Package,
   SlidersHorizontal,
+  Grid3x3,
+  Sun,
 } from 'lucide-react';
 import {
   BoxParams,
@@ -52,6 +54,7 @@ import {
   getWrapTemplateLayout,
   renderWrapTextureToCanvas,
 } from '../engine/wrapUvEngine';
+import { createPaperPbrTextures, PaperPbrTextureSet } from '../engine/paperMaterials';
 import {
   AA_MODE_OPTIONS,
   AaMode,
@@ -79,6 +82,140 @@ interface Assembly3DViewProps {
 
 type OutlineMode = 'fine' | 'minimal' | 'off';
 type CameraProjectionMode = 'persp' | 'ortho';
+type WrapTextureRes = 2048 | 4096;
+type StudioPresetId = 'blender-dark' | 'blender-grey' | 'studio-light' | 'soft-sage';
+
+interface StudioSceneSettings {
+  presetId: StudioPresetId | 'custom';
+  bgColor: string;
+  showGrid: boolean;
+  fogEnabled: boolean;
+  keyColor: string;
+  keyIntensity: number;
+  keyAzimuthDeg: number;
+  keyElevationDeg: number;
+  fillIntensity: number;
+  rimIntensity: number;
+  ambientIntensity: number;
+  envIntensity: number;
+  shadowOpacity: number;
+  shadowRadius: number;
+  exposure: number;
+  wrapResolution: WrapTextureRes;
+}
+
+const STUDIO_SETTINGS_STORAGE_KEY = 'foldcraft.assembly3d.studioSettings.v1';
+
+const STUDIO_PRESETS: Record<StudioPresetId, { label: string; settings: StudioSceneSettings }> = {
+  'blender-dark': {
+    label: 'Blender Dark',
+    settings: {
+      presetId: 'blender-dark',
+      bgColor: '#262626',
+      showGrid: false,
+      fogEnabled: false,
+      keyColor: '#ffffff',
+      keyIntensity: 2.35,
+      keyAzimuthDeg: 38,
+      keyElevationDeg: 52,
+      fillIntensity: 0.28,
+      rimIntensity: 0.3,
+      ambientIntensity: 0.34,
+      envIntensity: 0.22,
+      shadowOpacity: 0.5,
+      shadowRadius: 1.5,
+      exposure: 1.04,
+      wrapResolution: 4096,
+    },
+  },
+  'blender-grey': {
+    label: 'Blender Grey',
+    settings: {
+      presetId: 'blender-grey',
+      bgColor: '#707070',
+      showGrid: false,
+      fogEnabled: false,
+      keyColor: '#ffffff',
+      keyIntensity: 2.25,
+      keyAzimuthDeg: 36,
+      keyElevationDeg: 50,
+      fillIntensity: 0.32,
+      rimIntensity: 0.28,
+      ambientIntensity: 0.38,
+      envIntensity: 0.24,
+      shadowOpacity: 0.42,
+      shadowRadius: 1.8,
+      exposure: 1.0,
+      wrapResolution: 4096,
+    },
+  },
+  'studio-light': {
+    label: 'Light',
+    settings: {
+      presetId: 'studio-light',
+      bgColor: '#e8ebe6',
+      showGrid: true,
+      fogEnabled: false,
+      keyColor: '#fff9f0',
+      keyIntensity: 1.9,
+      keyAzimuthDeg: 40,
+      keyElevationDeg: 54,
+      fillIntensity: 0.55,
+      rimIntensity: 0.42,
+      ambientIntensity: 0.58,
+      envIntensity: 0.5,
+      shadowOpacity: 0.22,
+      shadowRadius: 2.8,
+      exposure: 1.0,
+      wrapResolution: 4096,
+    },
+  },
+  'soft-sage': {
+    label: 'Sage',
+    settings: {
+      presetId: 'soft-sage',
+      bgColor: '#46534c',
+      showGrid: true,
+      fogEnabled: true,
+      keyColor: '#fff4e2',
+      keyIntensity: 1.85,
+      keyAzimuthDeg: 44,
+      keyElevationDeg: 52,
+      fillIntensity: 0.48,
+      rimIntensity: 0.65,
+      ambientIntensity: 0.62,
+      envIntensity: 0.55,
+      shadowOpacity: 0.28,
+      shadowRadius: 2.6,
+      exposure: 1.02,
+      wrapResolution: 4096,
+    },
+  },
+};
+
+const BG_SWATCHES = ['#262626', '#707070', '#e8ebe6', '#46534c', '#111827', '#ffffff'];
+
+function loadInitialStudioSettings(): StudioSceneSettings {
+  try {
+    const raw = window.localStorage.getItem(STUDIO_SETTINGS_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<StudioSceneSettings>;
+      return { ...STUDIO_PRESETS['blender-dark'].settings, ...parsed };
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return { ...STUDIO_PRESETS['blender-dark'].settings };
+}
+
+function isLightHexColor(hex: string): boolean {
+  const clean = hex.replace('#', '');
+  if (clean.length !== 6) return false;
+  const r = parseInt(clean.slice(0, 2), 16) / 255;
+  const g = parseInt(clean.slice(2, 4), 16) / 255;
+  const b = parseInt(clean.slice(4, 6), 16) / 255;
+  return 0.299 * r + 0.587 * g + 0.114 * b > 0.58;
+}
 
 interface CameraPreset {
   label: string;
@@ -161,7 +298,7 @@ export function Assembly3DView({
   const [isPlaying, setIsPlaying] = useState(false);
   const [playSpeed, setPlaySpeed] = useState<0.5 | 1 | 2>(1);
   const [wireframe, setWireframe] = useState(false);
-  const [outlineMode, setOutlineMode] = useState<OutlineMode>('fine');
+  const [outlineMode, setOutlineMode] = useState<OutlineMode>('off');
   const [projectionMode, setProjectionMode] = useState<CameraProjectionMode>('persp');
   const [showFlapsHighlight, setShowFlapsHighlight] = useState(true);
   const [showWrapArtwork, setShowWrapArtwork] = useState(true);
@@ -171,6 +308,7 @@ export function Assembly3DView({
   const [zoomPercent, setZoomPercent] = useState(100);
   const [textureRevision, setTextureRevision] = useState(0);
   const [webglError, setWebglError] = useState<string | null>(null);
+  const [studio, setStudio] = useState<StudioSceneSettings>(loadInitialStudioSettings);
   const [aaMode, setAaMode] = useState<AaMode>('msaa-8x');
   const [aaInfo, setAaInfo] = useState<AaPipelineInfo>({
     requested: 'msaa-8x',
@@ -182,7 +320,7 @@ export function Assembly3DView({
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const imageCacheRef = useRef<Map<string, HTMLImageElement>>(new Map());
   const wrapTexturesRef = useRef<Map<WrapTargetId, THREE.CanvasTexture>>(new Map());
-  const wrapMaterialsRef = useRef<Map<WrapTargetId, THREE.MeshStandardMaterial>>(new Map());
+  const wrapMaterialsRef = useRef<Map<WrapTargetId, THREE.MeshPhysicalMaterial>>(new Map());
   const gizmoRef = useRef<CameraOrientationGizmoHandle | null>(null);
   const [cameraPresetState, setCameraPresetState] = useState<{
     active: 'iso' | 'corner' | AxisViewDirection;
@@ -238,13 +376,18 @@ export function Assembly3DView({
     cavityGroup: THREE.Group;
     productsGroup: THREE.Group;
     floorMesh: THREE.Mesh;
+    floorMat: THREE.ShadowMaterial;
     gridHelper: THREE.GridHelper;
+    hemiLight: THREE.HemisphereLight;
     keyLight: THREE.DirectionalLight;
-    boardMat: THREE.MeshStandardMaterial;
-    paperMat: THREE.MeshStandardMaterial;
+    fillLight: THREE.DirectionalLight;
+    rimLight: THREE.DirectionalLight;
+    boardMat: THREE.MeshPhysicalMaterial;
+    paperMat: THREE.MeshPhysicalMaterial;
     dynamicPaperMaterials: THREE.Material[];
-    foamMat: THREE.MeshStandardMaterial;
-    foamFloorMat: THREE.MeshStandardMaterial;
+    foamMat: THREE.MeshPhysicalMaterial;
+    foamFloorMat: THREE.MeshPhysicalMaterial;
+    paperPbr: PaperPbrTextureSet;
     boardLineMat: THREE.LineBasicMaterial;
     flapLineMat: THREE.LineBasicMaterial;
     compEdgeMat: THREE.LineBasicMaterial;
@@ -268,6 +411,34 @@ export function Assembly3DView({
   projectionModeRef.current = projectionMode;
   const aaModeRef = useRef<AaMode>(aaMode);
   aaModeRef.current = aaMode;
+  const studioRef = useRef<StudioSceneSettings>(studio);
+  studioRef.current = studio;
+
+  const updateStudio = useCallback((patch: Partial<StudioSceneSettings>) => {
+    setStudio((prev) => {
+      const next: StudioSceneSettings = {
+        ...prev,
+        ...patch,
+        presetId: patch.presetId ?? 'custom',
+      };
+      try {
+        window.localStorage.setItem(STUDIO_SETTINGS_STORAGE_KEY, JSON.stringify(next));
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  }, []);
+
+  const applyStudioPreset = useCallback((id: StudioPresetId) => {
+    const next = { ...STUDIO_PRESETS[id].settings };
+    setStudio(next);
+    try {
+      window.localStorage.setItem(STUDIO_SETTINGS_STORAGE_KEY, JSON.stringify(next));
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
 
   // Initialize Three.js Studio Renderer, Lighting, Environment, and OrbitControls
   useEffect(() => {
@@ -297,11 +468,12 @@ export function Assembly3DView({
     const initW = Math.max(1, Math.round(rect.width || 960));
     const initH = Math.max(1, Math.round(rect.height || 600));
 
+    const initStudio = studioRef.current;
     renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
     renderer.setSize(initW, initH);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.04;
+    renderer.toneMappingExposure = initStudio.exposure;
     renderer.shadowMap.enabled = !isSoftwareGl;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.domElement.style.display = 'block';
@@ -310,19 +482,25 @@ export function Assembly3DView({
     container.appendChild(renderer.domElement);
 
     const scene = new THREE.Scene();
-    const bgColor = new THREE.Color('#46534c');
-    scene.background = bgColor;
-    scene.fog = new THREE.Fog('#46534c', sceneScaleRef * 5.2, sceneScaleRef * 14);
+    scene.background = new THREE.Color(initStudio.bgColor);
+    scene.fog = initStudio.fogEnabled
+      ? new THREE.Fog(initStudio.bgColor, sceneScaleRef * 5.2, sceneScaleRef * 14)
+      : null;
 
     const pmremGen = new THREE.PMREMGenerator(renderer);
     const roomEnv = new RoomEnvironment();
     const envRt = pmremGen.fromScene(roomEnv, 0.04);
     roomEnv.dispose();
     scene.environment = envRt.texture;
-    scene.environmentIntensity = 0.62;
+    scene.environmentIntensity = initStudio.envIntensity;
 
     const aspect = initW / initH;
-    const perspCam = new THREE.PerspectiveCamera(36, aspect, 1, 20000);
+    const perspCam = new THREE.PerspectiveCamera(
+      36,
+      aspect,
+      Math.max(2, sceneScaleRef * 0.025),
+      Math.max(3000, sceneScaleRef * 10)
+    );
     const orthoCam = new THREE.OrthographicCamera(-200 * aspect, 200 * aspect, 200, -200, -5000, 20000);
     const activeCam = projectionModeRef.current === 'ortho' ? orthoCam : perspCam;
 
@@ -357,21 +535,29 @@ export function Assembly3DView({
     controls.rotateSpeed = 0.78;
     controls.zoomSpeed = 0.92;
     controls.panSpeed = 0.85;
-    controls.minDistance = 40;
-    controls.maxDistance = 5000;
+    controls.minDistance = Math.max(30, sceneScaleRef * 0.22);
+    controls.maxDistance = Math.max(2000, sceneScaleRef * 6.5);
     controls.maxPolarAngle = Math.PI;
     controls.update();
 
-    const hemiLight = new THREE.HemisphereLight(0xf8fafc, 0xcbd5e1, 0.75);
+    const hemiLight = new THREE.HemisphereLight(0xffffff, 0x383838, initStudio.ambientIntensity);
     scene.add(hemiLight);
 
-    const keyLight = new THREE.DirectionalLight(0xfffbeb, 1.55);
-    keyLight.position.set(sceneScaleRef * 0.9, sceneScaleRef * 1.45, sceneScaleRef * 0.85);
+    const az = THREE.MathUtils.degToRad(initStudio.keyAzimuthDeg);
+    const el = THREE.MathUtils.degToRad(initStudio.keyElevationDeg);
+    const lightDist = sceneScaleRef * 1.8;
+    const keyLight = new THREE.DirectionalLight(initStudio.keyColor, initStudio.keyIntensity);
+    keyLight.position.set(
+      lightDist * Math.cos(el) * Math.sin(az),
+      lightDist * Math.sin(el),
+      lightDist * Math.cos(el) * Math.cos(az)
+    );
     keyLight.castShadow = !isSoftwareGl;
     keyLight.shadow.mapSize.set(2048, 2048);
-    keyLight.shadow.bias = -0.0005;
-    keyLight.shadow.normalBias = 0.04;
-    const sc = sceneScaleRef * 1.3;
+    keyLight.shadow.radius = initStudio.shadowRadius;
+    keyLight.shadow.bias = -0.00025;
+    keyLight.shadow.normalBias = 0.06;
+    const sc = sceneScaleRef * 1.25;
     keyLight.shadow.camera.left = -sc;
     keyLight.shadow.camera.right = sc;
     keyLight.shadow.camera.top = sc;
@@ -380,27 +566,40 @@ export function Assembly3DView({
     keyLight.shadow.camera.far = sceneScaleRef * 5;
     scene.add(keyLight);
 
-    const rimLight = new THREE.DirectionalLight(0xdbeafe, 0.55);
-    rimLight.position.set(-sceneScaleRef * 0.9, sceneScaleRef * 0.65, -sceneScaleRef * 1.0);
+    const fillLight = new THREE.DirectionalLight(0xeef1f5, initStudio.fillIntensity);
+    fillLight.position.set(
+      -lightDist * 0.72 * Math.cos(el * 0.65) * Math.sin(az + 0.9),
+      lightDist * 0.48,
+      -lightDist * 0.72 * Math.cos(el * 0.65) * Math.cos(az + 0.9)
+    );
+    scene.add(fillLight);
+
+    const rimLight = new THREE.DirectionalLight(0xffffff, initStudio.rimIntensity);
+    rimLight.position.set(
+      -lightDist * 0.8 * Math.sin(az),
+      lightDist * 0.65,
+      -lightDist * 0.8 * Math.cos(az)
+    );
     scene.add(rimLight);
 
     const floorGeo = new THREE.PlaneGeometry(8000, 8000);
     floorGeo.rotateX(-Math.PI / 2);
-    const floorMat = new THREE.ShadowMaterial({ opacity: 0.11 });
+    const floorMat = new THREE.ShadowMaterial({ opacity: initStudio.shadowOpacity });
     const floorMesh = new THREE.Mesh(floorGeo, floorMat);
     floorMesh.position.y = -0.35;
     floorMesh.receiveShadow = true;
     scene.add(floorMesh);
 
     const gridSize = Math.max(800, Math.ceil((sceneScaleRef * 2.5) / 50) * 50);
-    const gridHelper = new THREE.GridHelper(gridSize, 28, 0x475569, 0x7c8ea3);
-    gridHelper.position.y = -0.45;
+    const gridHelper = new THREE.GridHelper(gridSize, 28, 0x525252, 0x3b3b3b);
+    gridHelper.position.y = -0.6;
+    gridHelper.visible = initStudio.showGrid;
     const gridMats = Array.isArray(gridHelper.material)
       ? gridHelper.material
       : [gridHelper.material];
     gridMats.forEach((m) => {
       m.transparent = true;
-      m.opacity = 0.65;
+      m.opacity = 0.55;
       m.depthWrite = false;
     });
     scene.add(gridHelper);
@@ -413,35 +612,54 @@ export function Assembly3DView({
     cavityGroup.add(productsGroup);
     scene.add(boxGroup, outlineGroup, hingeGroup, cavityGroup);
 
-    const boardMat = new THREE.MeshStandardMaterial({
+    const maxAniso = renderer.capabilities.getMaxAnisotropy();
+    const paperPbr = createPaperPbrTextures(maxAniso);
+
+    // Matte unbleached / greyboard rigid cardboard PBR material (no polygonOffset to prevent depth jitter!)
+    const boardMat = new THREE.MeshPhysicalMaterial({
       vertexColors: true,
-      roughness: 0.84,
-      metalness: 0.02,
-      polygonOffset: true,
-      polygonOffsetFactor: 1,
-      polygonOffsetUnits: 1,
-    });
-    const paperMat = new THREE.MeshStandardMaterial({
-      color: 0xfaf7ef,
-      roughness: 0.8,
+      roughness: 1.0,
+      roughnessMap: paperPbr.boardRoughness,
+      bumpMap: paperPbr.boardBump,
+      bumpScale: 0.022,
       metalness: 0.0,
+      ior: 1.46,
+      specularIntensity: 0.16,
+      sheen: 0.1,
+      sheenRoughness: 0.88,
+      sheenColor: new THREE.Color('#f4efe8'),
+      envMapIntensity: initStudio.envIntensity,
+    });
+    const paperMat = new THREE.MeshPhysicalMaterial({
+      color: 0xfaf7ef,
+      roughness: 1.0,
+      roughnessMap: paperPbr.paperRoughness,
+      bumpMap: paperPbr.paperBump,
+      bumpScale: 0.012,
+      metalness: 0.0,
+      ior: 1.45,
+      specularIntensity: 0.18,
+      sheen: 0.12,
+      sheenRoughness: 0.84,
+      sheenColor: new THREE.Color('#f7f2e8'),
+      envMapIntensity: initStudio.envIntensity,
       side: THREE.DoubleSide,
-      polygonOffset: true,
-      polygonOffsetFactor: 1,
-      polygonOffsetUnits: 1,
     });
-    const foamMat = new THREE.MeshStandardMaterial({
+    const foamMat = new THREE.MeshPhysicalMaterial({
       color: 0x334155,
-      roughness: 0.9,
-      metalness: 0.02,
-      polygonOffset: true,
-      polygonOffsetFactor: 1,
-      polygonOffsetUnits: 1,
+      roughness: 0.96,
+      metalness: 0.0,
+      specularIntensity: 0.1,
+      sheen: 0.04,
+      sheenRoughness: 0.92,
+      envMapIntensity: initStudio.envIntensity * 0.7,
     });
-    const foamFloorMat = new THREE.MeshStandardMaterial({
+    const foamFloorMat = new THREE.MeshPhysicalMaterial({
       color: 0x1e293b,
-      roughness: 0.92,
-      metalness: 0.02,
+      roughness: 0.97,
+      metalness: 0.0,
+      specularIntensity: 0.08,
+      envMapIntensity: initStudio.envIntensity * 0.65,
     });
 
     const boardLineMat = new THREE.LineBasicMaterial({
@@ -680,13 +898,18 @@ export function Assembly3DView({
       cavityGroup,
       productsGroup,
       floorMesh,
+      floorMat,
       gridHelper,
+      hemiLight,
       keyLight,
+      fillLight,
+      rimLight,
       boardMat,
       paperMat,
       dynamicPaperMaterials: [],
       foamMat,
       foamFloorMat,
+      paperPbr,
       boardLineMat,
       flapLineMat,
       compEdgeMat,
@@ -731,6 +954,7 @@ export function Assembly3DView({
       threeCtxRef.current?.dynamicPaperMaterials.forEach((m) => m.dispose());
       foamMat.dispose();
       foamFloorMat.dispose();
+      paperPbr.dispose();
       boardLineMat.dispose();
       flapLineMat.dispose();
       compEdgeMat.dispose();
@@ -763,16 +987,82 @@ export function Assembly3DView({
     ctx.requestRender();
   }, [aaMode]);
 
-  // Re-frame shadows, fog & camera limits when overall box scale changes cleanly
+  // Live Studio Scene, Background, Grid, Lighting, Shadows & Exposure sync
   useEffect(() => {
     const ctx = threeCtxRef.current;
     if (!ctx) return;
+
+    ctx.scene.background = new THREE.Color(studio.bgColor);
+    ctx.scene.fog = studio.fogEnabled
+      ? new THREE.Fog(studio.bgColor, sceneScaleRef * 5.2, sceneScaleRef * 14)
+      : null;
+    ctx.scene.environmentIntensity = studio.envIntensity;
+    ctx.renderer.toneMappingExposure = studio.exposure;
+
+    ctx.gridHelper.visible = studio.showGrid;
+    const isLightBg = isLightHexColor(studio.bgColor);
+    const gridMats = Array.isArray(ctx.gridHelper.material)
+      ? ctx.gridHelper.material
+      : [ctx.gridHelper.material];
+    if (gridMats.length >= 2) {
+      (gridMats[0] as THREE.LineBasicMaterial).color.setHex(isLightBg ? 0x64748b : 0x5c5c5c);
+      (gridMats[1] as THREE.LineBasicMaterial).color.setHex(isLightBg ? 0x94a3b8 : 0x3a3a3a);
+      gridMats.forEach((m) => {
+        m.opacity = isLightBg ? 0.42 : 0.55;
+      });
+    } else if (gridMats[0]) {
+      (gridMats[0] as THREE.LineBasicMaterial).color.setHex(isLightBg ? 0x64748b : 0x525252);
+    }
+
+    ctx.hemiLight.intensity = studio.ambientIntensity;
+    ctx.hemiLight.color.set(isLightBg ? 0xffffff : 0xf4f6f8);
+    ctx.hemiLight.groundColor.set(isLightBg ? 0x9ca3af : 0x2e2e2e);
+
+    const az = THREE.MathUtils.degToRad(studio.keyAzimuthDeg);
+    const el = THREE.MathUtils.degToRad(studio.keyElevationDeg);
+    const lightDist = sceneScaleRef * 1.8;
+    ctx.keyLight.color.set(studio.keyColor);
+    ctx.keyLight.intensity = studio.keyIntensity;
+    ctx.keyLight.position.set(
+      lightDist * Math.cos(el) * Math.sin(az),
+      lightDist * Math.sin(el),
+      lightDist * Math.cos(el) * Math.cos(az)
+    );
+    ctx.keyLight.shadow.radius = studio.shadowRadius;
+    ctx.keyLight.shadow.bias = -0.00025;
+    ctx.keyLight.shadow.normalBias = 0.06;
+
+    ctx.fillLight.intensity = studio.fillIntensity;
+    ctx.fillLight.position.set(
+      -lightDist * 0.72 * Math.cos(el * 0.65) * Math.sin(az + 0.9),
+      lightDist * 0.48,
+      -lightDist * 0.72 * Math.cos(el * 0.65) * Math.cos(az + 0.9)
+    );
+
+    ctx.rimLight.intensity = studio.rimIntensity;
+    ctx.rimLight.position.set(
+      -lightDist * 0.8 * Math.sin(az),
+      lightDist * 0.65,
+      -lightDist * 0.8 * Math.cos(az)
+    );
+
+    ctx.floorMat.opacity = studio.shadowOpacity;
+
+    ctx.boardMat.envMapIntensity = studio.envIntensity;
+    ctx.paperMat.envMapIntensity = studio.envIntensity;
+    ctx.foamMat.envMapIntensity = studio.envIntensity * 0.7;
+    ctx.foamFloorMat.envMapIntensity = studio.envIntensity * 0.65;
+    wrapMaterialsRef.current.forEach((mat) => {
+      mat.envMapIntensity = mat.clearcoat > 0 ? studio.envIntensity * 1.15 : studio.envIntensity;
+    });
+
     if (Math.abs(ctx.lastScaleRef - sceneScaleRef) > 1) {
       ctx.lastScaleRef = sceneScaleRef;
       ctx.baseCamDist = Math.max(240, sceneScaleRef * 1.48);
-      ctx.scene.fog = new THREE.Fog('#94a3b8', sceneScaleRef * 5.2, sceneScaleRef * 14);
-      ctx.keyLight.position.set(sceneScaleRef * 0.9, sceneScaleRef * 1.45, sceneScaleRef * 0.85);
-      const sc = sceneScaleRef * 1.3;
+      ctx.perspCam.near = Math.max(2, sceneScaleRef * 0.025);
+      ctx.perspCam.far = Math.max(3000, sceneScaleRef * 10);
+      ctx.perspCam.updateProjectionMatrix();
+      const sc = sceneScaleRef * 1.25;
       ctx.keyLight.shadow.camera.left = -sc;
       ctx.keyLight.shadow.camera.right = sc;
       ctx.keyLight.shadow.camera.top = sc;
@@ -782,8 +1072,9 @@ export function Assembly3DView({
       ctx.controls.minDistance = Math.max(30, sceneScaleRef * 0.22);
       ctx.controls.maxDistance = Math.max(2000, sceneScaleRef * 6.5);
     }
+
     ctx.requestRender();
-  }, [sceneScaleRef]);
+  }, [studio, sceneScaleRef]);
 
   // Toggle Perspective / Orthographic seamlessly without jumping zoom
   useEffect(() => {
@@ -817,7 +1108,11 @@ export function Assembly3DView({
 
     let cancelled = false;
     const targets = getAvailableWrapTargets(params.style);
-    const maxAniso = Math.min(8, ctx.renderer.capabilities.getMaxAnisotropy());
+    const maxAniso = ctx.renderer.capabilities.getMaxAnisotropy();
+    const maxGpuTex = ctx.renderer.capabilities.maxTextureSize || 2048;
+    const effectiveRes = ctx.isSoftwareGl
+      ? Math.min(2048, studio.wrapResolution, maxGpuTex)
+      : Math.min(studio.wrapResolution, maxGpuTex);
 
     const ensureTextures = async () => {
       const pendingUrls: string[] = [];
@@ -859,33 +1154,68 @@ export function Assembly3DView({
         let texCanvas: HTMLCanvasElement;
         if (!tex) {
           texCanvas = document.createElement('canvas');
-          renderWrapTextureToCanvas(texCanvas, layout, design, imageCacheRef.current, 1024);
+          renderWrapTextureToCanvas(texCanvas, layout, design, imageCacheRef.current, effectiveRes);
           tex = new THREE.CanvasTexture(texCanvas);
           tex.colorSpace = THREE.SRGBColorSpace;
           tex.flipY = false;
+          tex.generateMipmaps = true;
           tex.anisotropy = maxAniso;
           tex.minFilter = THREE.LinearMipmapLinearFilter;
           tex.magFilter = THREE.LinearFilter;
           wrapTexturesRef.current.set(t.id, tex);
         } else {
           texCanvas = tex.image as HTMLCanvasElement;
-          renderWrapTextureToCanvas(texCanvas, layout, design, imageCacheRef.current, 1024);
-          tex.needsUpdate = true;
+          const prevW = texCanvas.width;
+          const prevH = texCanvas.height;
+          renderWrapTextureToCanvas(texCanvas, layout, design, imageCacheRef.current, effectiveRes);
+          if (texCanvas.width !== prevW || texCanvas.height !== prevH) {
+            // Recreate CanvasTexture when dimensions change so WebGL reallocates full resolution storage
+            tex.dispose();
+            tex = new THREE.CanvasTexture(texCanvas);
+            tex.colorSpace = THREE.SRGBColorSpace;
+            tex.flipY = false;
+            tex.generateMipmaps = true;
+            tex.anisotropy = maxAniso;
+            tex.minFilter = THREE.LinearMipmapLinearFilter;
+            tex.magFilter = THREE.LinearFilter;
+            wrapTexturesRef.current.set(t.id, tex);
+          } else {
+            tex.anisotropy = maxAniso;
+            tex.needsUpdate = true;
+          }
         }
 
+        const isSatin = design.paperFinish === 'satin';
+        const envMul = isSatin ? studio.envIntensity * 1.15 : studio.envIntensity;
         let mat = wrapMaterialsRef.current.get(t.id);
         if (!mat) {
-          mat = new THREE.MeshStandardMaterial({
+          mat = new THREE.MeshPhysicalMaterial({
             map: tex,
-            roughness: design.paperFinish === 'satin' ? 0.42 : 0.68,
-            metalness: 0.02,
-            polygonOffset: true,
-            polygonOffsetFactor: 1,
-            polygonOffsetUnits: 1,
+            roughness: 1.0,
+            roughnessMap: isSatin ? ctx.paperPbr.satinRoughness : ctx.paperPbr.paperRoughness,
+            bumpMap: isSatin ? ctx.paperPbr.satinBump : ctx.paperPbr.paperBump,
+            bumpScale: isSatin ? 0.006 : 0.012,
+            metalness: 0.0,
+            ior: isSatin ? 1.5 : 1.45,
+            specularIntensity: isSatin ? 0.42 : 0.16,
+            clearcoat: isSatin ? 0.12 : 0.0,
+            clearcoatRoughness: 0.42,
+            sheen: isSatin ? 0.0 : 0.1,
+            sheenRoughness: 0.85,
+            sheenColor: new THREE.Color('#f7f2e8'),
+            envMapIntensity: envMul,
           });
           wrapMaterialsRef.current.set(t.id, mat);
         } else {
-          mat.roughness = design.paperFinish === 'satin' ? 0.42 : 0.68;
+          mat.roughness = 1.0;
+          mat.roughnessMap = isSatin ? ctx.paperPbr.satinRoughness : ctx.paperPbr.paperRoughness;
+          mat.bumpMap = isSatin ? ctx.paperPbr.satinBump : ctx.paperPbr.paperBump;
+          mat.bumpScale = isSatin ? 0.006 : 0.012;
+          mat.ior = isSatin ? 1.5 : 1.45;
+          mat.specularIntensity = isSatin ? 0.42 : 0.16;
+          mat.clearcoat = isSatin ? 0.12 : 0.0;
+          mat.sheen = isSatin ? 0.0 : 0.1;
+          mat.envMapIntensity = envMul;
           mat.map = tex;
           mat.needsUpdate = true;
         }
@@ -900,7 +1230,7 @@ export function Assembly3DView({
     return () => {
       cancelled = true;
     };
-  }, [wrapDesigns, params, showWrapArtwork]);
+  }, [wrapDesigns, params, showWrapArtwork, studio.wrapResolution, studio.envIntensity]);
 
   // Smooth folding animation loop
   useEffect(() => {
@@ -969,6 +1299,22 @@ export function Assembly3DView({
     const nVec = new THREE.Vector3();
     let minWorldY = 0;
 
+    const untexturedUv: number[] = [];
+    const boardUvScale = 64; // 64mm per tile for authentic cardboard fiber scale
+
+    const pushBoxUv = (p: Vec3, nx: number, ny: number, nz: number) => {
+      const ax = Math.abs(nx);
+      const ay = Math.abs(ny);
+      const az = Math.abs(nz);
+      if (ay >= ax && ay >= az) {
+        untexturedUv.push(p.x / boardUvScale, p.z / boardUvScale);
+      } else if (ax >= az) {
+        untexturedUv.push(p.z / boardUvScale, p.y / boardUvScale);
+      } else {
+        untexturedUv.push(p.x / boardUvScale, p.y / boardUvScale);
+      }
+    };
+
     const pushUntexturedTri = (
       a: Vec3,
       b: Vec3,
@@ -983,6 +1329,9 @@ export function Assembly3DView({
       untexturedPos.push(a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z);
       untexturedNorm.push(nx, ny, nz, nx, ny, nz, nx, ny, nz);
       untexturedCol.push(r, g, bl, r, g, bl, r, g, bl);
+      pushBoxUv(a, nx, ny, nz);
+      pushBoxUv(b, nx, ny, nz);
+      pushBoxUv(c, nx, ny, nz);
     };
 
     const pushTexturedTri = (
@@ -1080,6 +1429,7 @@ export function Assembly3DView({
       geo.setAttribute('position', new THREE.Float32BufferAttribute(untexturedPos, 3));
       geo.setAttribute('normal', new THREE.Float32BufferAttribute(untexturedNorm, 3));
       geo.setAttribute('color', new THREE.Float32BufferAttribute(untexturedCol, 3));
+      geo.setAttribute('uv', new THREE.Float32BufferAttribute(untexturedUv, 2));
       const mesh = new THREE.Mesh(geo, ctx.boardMat);
       mesh.castShadow = true;
       mesh.receiveShadow = true;
@@ -1211,14 +1561,20 @@ export function Assembly3DView({
               0.2,
               Math.min(6.0, bodyMesh.paperThicknessMm ?? Math.min(params.boardThickness, 3.0))
             );
-            const bodyMat = new THREE.MeshStandardMaterial({
+            const bodyMat = new THREE.MeshPhysicalMaterial({
               color: body.colorHex,
-              roughness: 0.78,
-              metalness: 0.02,
+              roughness: 1.0,
+              roughnessMap: ctx.paperPbr.paperRoughness,
+              bumpMap: ctx.paperPbr.paperBump,
+              bumpScale: 0.01,
+              metalness: 0.0,
+              ior: 1.45,
+              specularIntensity: 0.18,
+              sheen: 0.12,
+              sheenRoughness: 0.84,
+              sheenColor: new THREE.Color('#f7f2e8'),
+              envMapIntensity: studioRef.current.envIntensity,
               side: paperT >= 0.35 ? THREE.FrontSide : THREE.DoubleSide,
-              polygonOffset: true,
-              polygonOffsetFactor: 1,
-              polygonOffsetUnits: 1,
             });
             ctx.dynamicPaperMaterials.push(bodyMat);
 
@@ -1278,6 +1634,13 @@ export function Assembly3DView({
                     basis.origin.y + basis.uAxis.y * lx + basis.vAxis.y * ly + basis.normal.y * lz,
                     basis.origin.z + basis.uAxis.z * lx + basis.vAxis.z * ly + basis.normal.z * lz
                   );
+                }
+                const uvAttr = sheetGeo.getAttribute('uv');
+                if (uvAttr) {
+                  for (let i = 0; i < uvAttr.count; i++) {
+                    uvAttr.setXY(i, uvAttr.getX(i) / 64, uvAttr.getY(i) / 64);
+                  }
+                  uvAttr.needsUpdate = true;
                 }
                 posAttr.needsUpdate = true;
                 sheetGeo.computeVertexNormals();
@@ -1469,10 +1832,10 @@ export function Assembly3DView({
       }
     }
 
-    // Keep ground floor cleanly beneath lowest slab (e.g. when RTE carton stands upright)
+    // Keep ground floor cleanly beneath lowest slab with wider gap to grid to prevent depth fighting
     const groundY = Math.min(0, minWorldY) - 0.35;
     ctx.floorMesh.position.y = groundY;
-    ctx.gridHelper.position.y = groundY - 0.1;
+    ctx.gridHelper.position.y = groundY - 0.25;
 
     ctx.requestRender();
   }, [
@@ -1680,6 +2043,20 @@ export function Assembly3DView({
                 <span>Wrap</span>
               </button>
 
+              <button
+                type="button"
+                onClick={() => updateStudio({ showGrid: !studio.showGrid })}
+                title={studio.showGrid ? 'Hide floor grid' : 'Show floor grid'}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-lg border cursor-pointer transition-colors whitespace-nowrap ${
+                  studio.showGrid
+                    ? 'bg-[#2b614e] border-[#1f4839] text-[#f1f7ee]'
+                    : 'bg-[#d8e8d1]/75 border-[#2d4a32]/35 text-[#2d4a32] hover:bg-[#ecf4e7] hover:text-[#162a18]'
+                }`}
+              >
+                <Grid3x3 className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Grid</span>
+              </button>
+
               {importedMeshes.length > 0 && (
                 <button
                   type="button"
@@ -1776,7 +2153,10 @@ export function Assembly3DView({
           </div>
 
           {/* Interactive Three.js Viewport */}
-          <div className="flex-1 relative select-none bg-[#3e4b44] rounded-[6px] border border-[#478433]/80 shadow-[0_6px_20px_-8px_rgba(14,42,27,0.32)] overflow-hidden">
+          <div
+            className="flex-1 relative select-none rounded-[6px] border border-[#478433]/80 shadow-[0_6px_20px_-8px_rgba(14,42,27,0.32)] overflow-hidden"
+            style={{ backgroundColor: studio.bgColor }}
+          >
             <div
               ref={viewportRef}
               className="w-full h-full cursor-grab active:cursor-grabbing"
@@ -1918,6 +2298,307 @@ export function Assembly3DView({
                 className="px-2.5 py-1 text-[11px] font-semibold text-[#162a18] bg-[#b2ea95] hover:bg-[#a2e281] border border-[#2d4a32]/45 rounded-md cursor-pointer"
               >
                 Wrap Studio
+              </button>
+            </div>
+          </CollapsiblePanel>
+
+          <CollapsiblePanel
+            panelId="assembly3d.sceneLighting"
+            title="Scene & Lighting"
+            priority="high"
+            summary={
+              studio.presetId === 'custom'
+                ? 'Custom'
+                : STUDIO_PRESETS[studio.presetId].label
+            }
+            headerActions={<Sun className="w-3.5 h-3.5 text-[#2b614e] mr-0.5" aria-hidden="true" />}
+          >
+            <div className="space-y-3 text-[11px]">
+              {/* Quick Blender & Studio Presets */}
+              <div className="grid grid-cols-2 gap-1">
+                {(Object.keys(STUDIO_PRESETS) as StudioPresetId[]).map((pid) => {
+                  const active = studio.presetId === pid;
+                  return (
+                    <button
+                      key={pid}
+                      type="button"
+                      onClick={() => applyStudioPreset(pid)}
+                      className={`py-1 px-2 text-[11px] font-medium rounded-md border transition-colors cursor-pointer ${
+                        active
+                          ? 'bg-[#b2ea95] border-[#2d4a32]/55 text-[#162a18] font-semibold'
+                          : 'bg-[#ecf4e7] border-[#478433]/30 text-[#2d4a32] hover:bg-[#c9dfc0]'
+                      }`}
+                    >
+                      {STUDIO_PRESETS[pid].label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Background Color + Swatches */}
+              <div className="space-y-1.5 pt-2 border-t border-[#478433]/20">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-medium text-[#2d4a32]">Background</span>
+                  <div className="flex items-center gap-1.5">
+                    <span className="font-mono text-[10px] text-[#48664d] uppercase">
+                      {studio.bgColor}
+                    </span>
+                    <input
+                      type="color"
+                      aria-label="3D scene background color"
+                      value={studio.bgColor}
+                      onChange={(e) => updateStudio({ bgColor: e.target.value })}
+                      className="w-6 h-5 rounded border border-[#478433]/40 bg-transparent cursor-pointer p-0"
+                    />
+                  </div>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  {BG_SWATCHES.map((sw) => (
+                    <button
+                      key={sw}
+                      type="button"
+                      title={sw}
+                      onClick={() => updateStudio({ bgColor: sw })}
+                      className={`w-5 h-5 rounded border cursor-pointer transition-transform ${
+                        studio.bgColor.toLowerCase() === sw.toLowerCase()
+                          ? 'border-[#162a18] ring-1 ring-[#2b614e] scale-110'
+                          : 'border-[#478433]/40 hover:scale-105'
+                      }`}
+                      style={{ backgroundColor: sw }}
+                    />
+                  ))}
+                </div>
+              </div>
+
+              {/* Grid, Fog & Wrap Texture Quality */}
+              <div className="grid grid-cols-2 gap-1.5 pt-2 border-t border-[#478433]/20">
+                <button
+                  type="button"
+                  onClick={() => updateStudio({ showGrid: !studio.showGrid })}
+                  className={`inline-flex items-center justify-center gap-1 py-1 px-2 rounded-md border font-medium cursor-pointer ${
+                    studio.showGrid
+                      ? 'bg-[#2b614e] border-[#1f4839] text-[#f1f7ee]'
+                      : 'bg-[#ecf4e7] border-[#478433]/30 text-[#2d4a32] hover:bg-[#c9dfc0]'
+                  }`}
+                >
+                  <Grid3x3 className="w-3 h-3" aria-hidden="true" />
+                  <span>{studio.showGrid ? 'Grid On' : 'Grid Off'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => updateStudio({ fogEnabled: !studio.fogEnabled })}
+                  className={`py-1 px-2 rounded-md border font-medium cursor-pointer ${
+                    studio.fogEnabled
+                      ? 'bg-[#2b614e] border-[#1f4839] text-[#f1f7ee]'
+                      : 'bg-[#ecf4e7] border-[#478433]/30 text-[#2d4a32] hover:bg-[#c9dfc0]'
+                  }`}
+                >
+                  {studio.fogEnabled ? 'Fog On' : 'Fog Off'}
+                </button>
+              </div>
+
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[#48664d]">Wrap Quality</span>
+                <div className="flex items-center gap-0.5 p-0.5 bg-[#ecf4e7] rounded border border-[#478433]/30">
+                  {([2048, 4096] as const).map((res) => (
+                    <button
+                      key={res}
+                      type="button"
+                      onClick={() => updateStudio({ wrapResolution: res })}
+                      className={`px-2 py-0.5 text-[10px] font-mono rounded cursor-pointer ${
+                        studio.wrapResolution === res
+                          ? 'bg-[#b2ea95] text-[#162a18] font-semibold'
+                          : 'text-[#2d4a32] hover:text-[#162a18]'
+                      }`}
+                    >
+                      {res === 4096 ? '4K' : '2K'}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Lighting Sliders */}
+              <div className="space-y-2 pt-2 border-t border-[#478433]/20">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-medium text-[#2d4a32]">Key Light</span>
+                  <div className="flex items-center gap-1.5">
+                    <span className="font-mono text-[10px] text-[#48664d] tabular-nums">
+                      {studio.keyIntensity.toFixed(2)}
+                    </span>
+                    <input
+                      type="color"
+                      aria-label="Key light color"
+                      value={studio.keyColor}
+                      onChange={(e) => updateStudio({ keyColor: e.target.value })}
+                      className="w-5 h-4 rounded border border-[#478433]/40 bg-transparent cursor-pointer p-0"
+                    />
+                  </div>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={4}
+                  step={0.05}
+                  value={studio.keyIntensity}
+                  onChange={(e) => updateStudio({ keyIntensity: Number(e.target.value) })}
+                  className="w-full accent-[#2b614e] cursor-pointer"
+                />
+
+                <div className="space-y-1">
+                  <div className="flex justify-between text-[#48664d]">
+                    <span>Key Azimuth</span>
+                    <span className="font-mono tabular-nums">{studio.keyAzimuthDeg}°</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={-180}
+                    max={180}
+                    step={2}
+                    value={studio.keyAzimuthDeg}
+                    onChange={(e) => updateStudio({ keyAzimuthDeg: Number(e.target.value) })}
+                    className="w-full accent-[#2b614e] cursor-pointer"
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <div className="flex justify-between text-[#48664d]">
+                    <span>Key Elevation</span>
+                    <span className="font-mono tabular-nums">{studio.keyElevationDeg}°</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={10}
+                    max={88}
+                    step={1}
+                    value={studio.keyElevationDeg}
+                    onChange={(e) => updateStudio({ keyElevationDeg: Number(e.target.value) })}
+                    className="w-full accent-[#2b614e] cursor-pointer"
+                  />
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <div className="space-y-0.5">
+                    <div className="flex justify-between text-[#48664d]">
+                      <span>Fill</span>
+                      <span className="font-mono tabular-nums">{studio.fillIntensity.toFixed(2)}</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={2}
+                      step={0.04}
+                      value={studio.fillIntensity}
+                      onChange={(e) => updateStudio({ fillIntensity: Number(e.target.value) })}
+                      className="w-full accent-[#2b614e] cursor-pointer"
+                    />
+                  </div>
+                  <div className="space-y-0.5">
+                    <div className="flex justify-between text-[#48664d]">
+                      <span>Rim</span>
+                      <span className="font-mono tabular-nums">{studio.rimIntensity.toFixed(2)}</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={2}
+                      step={0.04}
+                      value={studio.rimIntensity}
+                      onChange={(e) => updateStudio({ rimIntensity: Number(e.target.value) })}
+                      className="w-full accent-[#2b614e] cursor-pointer"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <div className="space-y-0.5">
+                    <div className="flex justify-between text-[#48664d]">
+                      <span>Ambient</span>
+                      <span className="font-mono tabular-nums">{studio.ambientIntensity.toFixed(2)}</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={1.8}
+                      step={0.04}
+                      value={studio.ambientIntensity}
+                      onChange={(e) => updateStudio({ ambientIntensity: Number(e.target.value) })}
+                      className="w-full accent-[#2b614e] cursor-pointer"
+                    />
+                  </div>
+                  <div className="space-y-0.5">
+                    <div className="flex justify-between text-[#48664d]">
+                      <span>Env IBL</span>
+                      <span className="font-mono tabular-nums">{studio.envIntensity.toFixed(2)}</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={1.5}
+                      step={0.02}
+                      value={studio.envIntensity}
+                      onChange={(e) => updateStudio({ envIntensity: Number(e.target.value) })}
+                      className="w-full accent-[#2b614e] cursor-pointer"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <div className="space-y-0.5">
+                    <div className="flex justify-between text-[#48664d]">
+                      <span>Shadow</span>
+                      <span className="font-mono tabular-nums">{studio.shadowOpacity.toFixed(2)}</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={0.85}
+                      step={0.02}
+                      value={studio.shadowOpacity}
+                      onChange={(e) => updateStudio({ shadowOpacity: Number(e.target.value) })}
+                      className="w-full accent-[#2b614e] cursor-pointer"
+                    />
+                  </div>
+                  <div className="space-y-0.5">
+                    <div className="flex justify-between text-[#48664d]">
+                      <span>Softness</span>
+                      <span className="font-mono tabular-nums">{studio.shadowRadius.toFixed(1)}</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0.5}
+                      max={6}
+                      step={0.1}
+                      value={studio.shadowRadius}
+                      onChange={(e) => updateStudio({ shadowRadius: Number(e.target.value) })}
+                      className="w-full accent-[#2b614e] cursor-pointer"
+                    />
+                  </div>
+                </div>
+
+                <div className="space-y-0.5">
+                  <div className="flex justify-between text-[#48664d]">
+                    <span>Exposure</span>
+                    <span className="font-mono tabular-nums">{studio.exposure.toFixed(2)}</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0.6}
+                    max={1.6}
+                    step={0.02}
+                    value={studio.exposure}
+                    onChange={(e) => updateStudio({ exposure: Number(e.target.value) })}
+                    className="w-full accent-[#2b614e] cursor-pointer"
+                  />
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => applyStudioPreset('blender-dark')}
+                className="w-full inline-flex items-center justify-center gap-1.5 py-1.5 text-[11px] font-medium rounded-md border bg-[#ecf4e7] border-[#478433]/35 text-[#2d4a32] hover:bg-[#c9dfc0] cursor-pointer"
+              >
+                <RotateCcw className="w-3 h-3" aria-hidden="true" />
+                <span>Reset Scene</span>
               </button>
             </div>
           </CollapsiblePanel>

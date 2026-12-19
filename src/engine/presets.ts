@@ -357,8 +357,8 @@ export function computeDrawerMetrics(params: BoxParams): DrawerMetrics {
         dividers.push({
           x0: dx0,
           x1: dx0 + dividerT,
-          y0: T,
-          y1: T + sleeveInnerH,
+          y0: T + 0.08,
+          y1: T + sleeveInnerH - 0.08,
           z0: -sleeveLength / 2 + 1,
           z1: sleeveLength / 2 - 1,
           label: `DIVIDER_V_${i + 1}`,

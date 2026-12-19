@@ -199,10 +199,11 @@ export function buildFoldingTray(opts: {
   const yMin = invertZ ? -T : 0;
   const yMax = invertZ ? 0 : T;
 
-  const nsWallX0 = isEW ? -hx - creaseStep : -hx - creaseStep + T;
-  const nsWallX1 = isEW ? hx + creaseStep : hx + creaseStep - T;
-  const weWallZ0 = isEW ? -hz - creaseStep + T : -hz - creaseStep;
-  const weWallZ1 = isEW ? hz + creaseStep - T : hz + creaseStep;
+  const cornerEps = 0.04;
+  const nsWallX0 = isEW ? -hx - creaseStep : -hx - creaseStep + T + cornerEps;
+  const nsWallX1 = isEW ? hx + creaseStep : hx + creaseStep - T - cornerEps;
+  const weWallZ0 = isEW ? -hz - creaseStep + T + cornerEps : -hz - creaseStep;
+  const weWallZ1 = isEW ? hz + creaseStep - T - cornerEps : hz + creaseStep;
 
   const trayName = `${objectPrefix}_Tray`;
   const flapName = `${objectPrefix}_GlueFlaps`;
@@ -218,8 +219,8 @@ export function buildFoldingTray(opts: {
     wrapTarget ? { 0: { target: wrapTarget, corners } } : undefined;
 
   // 1. Floor Panel
-  const floorInsetX = isVGroove ? T * tWE : 0;
-  const floorInsetZ = isVGroove ? T * tNS : 0;
+  const floorInsetX = isVGroove ? (T + cornerEps) * tWE : 0;
+  const floorInsetZ = isVGroove ? (T + cornerEps) * tNS : 0;
   slabs.push({
     x0: -hx - creaseStep + floorInsetX,
     x1: hx + creaseStep - floorInsetX,
@@ -415,6 +416,7 @@ export function buildFoldingTray(opts: {
 
   // 6. Corner Glue Flaps
   if (includeGlueFlaps) {
+  const flapClear = 0.08 * tFlap;
   const flapY0 = yMin - dir * T * tFlap;
   const flapY1 = yMax - dir * T * tFlap;
 
@@ -423,12 +425,12 @@ export function buildFoldingTray(opts: {
     const westFlapX0 = Math.min(westFlapX1 - 1, -wallExtend + taper);
     const flapRootZ_N = -hz - creaseStep + T;
     const flapRootZ_S = hz + creaseStep - T;
-    const nwFlapHingeZ = flapRootZ_N + T * tFlap;
-    const swFlapHingeZ = flapRootZ_S - T * tFlap;
+    const nwFlapHingeZ = flapRootZ_N + T * tFlap + flapClear;
+    const swFlapHingeZ = flapRootZ_S - T * tFlap - flapClear;
 
     const nwFlapMat = matMul(
       westMat,
-      matMul(matTranslate(0, dir * T * tFlap, nwFlapHingeZ), matRotX(dir * flapFoldRad))
+      matMul(matTranslate(0, dir * (T * tFlap + flapClear), nwFlapHingeZ), matRotX(dir * flapFoldRad))
     );
     slabs.push({
       x0: westFlapX0,
@@ -446,7 +448,7 @@ export function buildFoldingTray(opts: {
 
     const swFlapMat = matMul(
       westMat,
-      matMul(matTranslate(0, dir * T * tFlap, swFlapHingeZ), matRotX(-dir * flapFoldRad))
+      matMul(matTranslate(0, dir * (T * tFlap + flapClear), swFlapHingeZ), matRotX(-dir * flapFoldRad))
     );
     slabs.push({
       x0: westFlapX0,
@@ -466,7 +468,7 @@ export function buildFoldingTray(opts: {
     const eastFlapX1 = Math.max(eastFlapX0 + 1, wallExtend - taper);
     const neFlapMat = matMul(
       eastMat,
-      matMul(matTranslate(0, dir * T * tFlap, nwFlapHingeZ), matRotX(dir * flapFoldRad))
+      matMul(matTranslate(0, dir * (T * tFlap + flapClear), nwFlapHingeZ), matRotX(dir * flapFoldRad))
     );
     slabs.push({
       x0: eastFlapX0,
@@ -484,7 +486,7 @@ export function buildFoldingTray(opts: {
 
     const seFlapMat = matMul(
       eastMat,
-      matMul(matTranslate(0, dir * T * tFlap, swFlapHingeZ), matRotX(-dir * flapFoldRad))
+      matMul(matTranslate(0, dir * (T * tFlap + flapClear), swFlapHingeZ), matRotX(-dir * flapFoldRad))
     );
     slabs.push({
       x0: eastFlapX0,
@@ -504,12 +506,12 @@ export function buildFoldingTray(opts: {
     const northFlapZ0 = Math.min(northFlapZ1 - 1, -wallExtend + taper);
     const flapRootX_W = -hx - creaseStep + T;
     const flapRootX_E = hx + creaseStep - T;
-    const westFlapHingeX = flapRootX_W + T * tFlap;
-    const eastFlapHingeX = flapRootX_E - T * tFlap;
+    const westFlapHingeX = flapRootX_W + T * tFlap + flapClear;
+    const eastFlapHingeX = flapRootX_E - T * tFlap - flapClear;
 
     const nwFlapMat = matMul(
       northMat,
-      matMul(matTranslate(westFlapHingeX, dir * T * tFlap, 0), matRotZ(-dir * flapFoldRad))
+      matMul(matTranslate(westFlapHingeX, dir * (T * tFlap + flapClear), 0), matRotZ(-dir * flapFoldRad))
     );
     slabs.push({
       x0: -tabLen,
@@ -527,7 +529,7 @@ export function buildFoldingTray(opts: {
 
     const neFlapMat = matMul(
       northMat,
-      matMul(matTranslate(eastFlapHingeX, dir * T * tFlap, 0), matRotZ(dir * flapFoldRad))
+      matMul(matTranslate(eastFlapHingeX, dir * (T * tFlap + flapClear), 0), matRotZ(dir * flapFoldRad))
     );
     slabs.push({
       x0: 0,
@@ -547,7 +549,7 @@ export function buildFoldingTray(opts: {
     const southFlapZ1 = Math.max(southFlapZ0 + 1, wallExtend - taper);
     const swFlapMat = matMul(
       southMat,
-      matMul(matTranslate(westFlapHingeX, dir * T * tFlap, 0), matRotZ(-dir * flapFoldRad))
+      matMul(matTranslate(westFlapHingeX, dir * (T * tFlap + flapClear), 0), matRotZ(-dir * flapFoldRad))
     );
     slabs.push({
       x0: -tabLen,
@@ -565,7 +567,7 @@ export function buildFoldingTray(opts: {
 
     const seFlapMat = matMul(
       southMat,
-      matMul(matTranslate(eastFlapHingeX, dir * T * tFlap, 0), matRotZ(dir * flapFoldRad))
+      matMul(matTranslate(eastFlapHingeX, dir * (T * tFlap + flapClear), 0), matRotZ(dir * flapFoldRad))
     );
     slabs.push({
       x0: 0,
@@ -1611,10 +1613,6 @@ export function buildBox3DScene(
     dividers,
   } = dm;
 
-  const bendAllowance = (Math.PI / 2) * params.kFactor * T;
-  const panelTopW = isVGroove ? sleeveInnerL + 2 * T : sleeveInnerL + bendAllowance;
-  const panelSideW = isVGroove ? sleeveInnerH + 2 * T : sleeveInnerH + bendAllowance;
-  const gap = isVGroove ? 0 : T;
   const glueLapW = hasGlueFlaps ? Math.max(4, params.glueFlapLength) : 0;
 
   // Sleeve folds grounded at X=0, Z=0 (0..38% when multi-drawer, 0..54% when single drawer)
@@ -1624,15 +1622,20 @@ export function buildBox3DScene(
   const sleeveFlapFold = easeInOut((simProgress - 16 * sScale) / (16 * sScale)) * (Math.PI / 2);
   const sleeveRightFold = easeInOut((simProgress - 30 * sScale) / (12 * sScale)) * (Math.PI / 2);
   const sleeveTopFold = easeInOut((simProgress - 40 * sScale) / (14 * sScale)) * (Math.PI / 2);
-  const sleeveRoot = matTranslate(-panelTopW / 2, 0, 0);
+  const tLeft = sleeveLeftFold / (Math.PI / 2);
+  const tRight = sleeveRightFold / (Math.PI / 2);
+  const tTop = sleeveTopFold / (Math.PI / 2);
+  const tFlap = sleeveFlapFold / (Math.PI / 2);
+  const sleeveEps = 0.04;
+  const sleeveRoot = matIdentity();
 
   // Flat-fold staging geometry (guaranteed zero overlap between adjacent drawers & sleeve)
   const trayFlatHalfW = trayOuterL * 0.5 + trayOuterH;
   const drawerStepX = trayOuterL + 2 * trayOuterH + 18;
-  const drawerBaseFlatX = -(panelTopW * 0.5 + panelSideW + glueLapW + trayFlatHalfW + 30);
+  const drawerBaseFlatX = -(sleeveInnerL * 0.5 + sleeveInnerH + glueLapW + trayFlatHalfW + 30);
 
   const compStepX = params.length + 24;
-  const compBaseFlatX = +(panelTopW * 0.5 + panelSideW + panelTopW + params.length * 0.5 + 30);
+  const compBaseFlatX = +(sleeveInnerL * 0.5 + sleeveInnerH + sleeveInnerL + params.length * 0.5 + 30);
 
   const sleeveClearZ = sleeveLength + 28;
   const drawerCavityTransforms: Mat4[] = [];
@@ -1688,9 +1691,9 @@ export function buildBox3DScene(
       longWallFoldRad: pDrLong * (Math.PI / 2),
       shortWallFoldRad: pDrShort * (Math.PI / 2),
       flapFoldRad: pDrFlap * (Math.PI / 2),
-      boardColor: '#E2E8F0',
+      boardColor: '#e2d8c8',
       flapColor: flapCol,
-      edgeColor: '#475569',
+      edgeColor: '#5c5246',
       partGroup: 'base',
       objectPrefix: 'DRAWER_01',
       wrapTarget: 'base',
@@ -1779,9 +1782,9 @@ export function buildBox3DScene(
         longWallFoldRad: pDrLong * (Math.PI / 2),
         shortWallFoldRad: pDrShort * (Math.PI / 2),
         flapFoldRad: pDrFlap * (Math.PI / 2),
-        boardColor: i % 2 === 0 ? '#E2E8F0' : '#DCE4E8',
+        boardColor: i % 2 === 0 ? '#e2d8c8' : '#d8cebe',
         flapColor: flapCol,
-        edgeColor: '#475569',
+        edgeColor: '#5c5246',
         partGroup: 'base',
         objectPrefix: `DRAWER_0${i + 1}`,
         wrapTarget: 'base',
@@ -1811,8 +1814,8 @@ export function buildBox3DScene(
         z0: d.z0 + divBackZ,
         z1: d.z1 + divBackZ,
         m: matIdentity(),
-        color: '#CBD5E1',
-        edgeColor: '#475569',
+        color: '#cec3b1',
+        edgeColor: '#5c5246',
         partGroup: 'sleeve',
         objectName: d.label,
       });
@@ -1837,16 +1840,23 @@ export function buildBox3DScene(
     (yMm + sSheetH / 2) / sSheetH,
   ];
 
+  // Exact inner-corner butt-joint kinematics for drawer sleeve (zero corner overlap in BOTH V-groove & double-crease):
+  // - At 0% flat: all 4 panels + glue lap lie strictly edge-to-edge on Y ∈ [0, T].
+  // - At 100% closed: exact outer shell [-sleeveInnerL/2 - T, +sleeveInnerL/2 + T] × [0, 2*T + sleeveInnerH]
+  //   with exact inner cavity [-sleeveInnerL/2, +sleeveInnerL/2] × [T, T + sleeveInnerH].
+  const halfInnerL = sleeveInnerL * 0.5;
+
+  // Bottom panel: expands outward by T on each side as the side walls fold up 90° so it butt-caps both walls cleanly
   allSlabs.push({
-    x0: 0,
-    x1: panelTopW,
+    x0: -halfInnerL - T * tLeft,
+    x1: halfInnerL + T * tRight,
     y0: 0,
     y1: T,
     z0: -sleeveLength / 2,
     z1: sleeveLength / 2,
     m: sleeveRoot,
-    color: '#DBEAFE',
-    edgeColor: '#1D4ED8',
+    color: '#dad0bf',
+    edgeColor: '#5c5246',
     partGroup: 'sleeve',
     objectName: 'SLEEVE_01_Outer',
     uvFaces: {
@@ -1862,17 +1872,18 @@ export function buildBox3DScene(
     },
   });
 
-  const rMat = matMul(sleeveRoot, matMul(matTranslate(panelTopW + gap, 0, 0), matRotZ(sleeveRightFold)));
+  // Right wall: hinged at inner bottom-right corner (+halfInnerL, T), sits strictly between Y = T+eps and Y = T+sleeveInnerH-eps
+  const rMat = matMul(sleeveRoot, matMul(matTranslate(halfInnerL, T, 0), matRotZ(sleeveRightFold)));
   allSlabs.push({
-    x0: 0,
-    x1: panelSideW,
-    y0: 0,
-    y1: T,
+    x0: sleeveEps * tRight,
+    x1: sleeveInnerH - sleeveEps * tTop,
+    y0: -T,
+    y1: 0,
     z0: -sleeveLength / 2,
     z1: sleeveLength / 2,
     m: rMat,
-    color: '#BFDBFE',
-    edgeColor: '#1D4ED8',
+    color: '#cfc4b2',
+    edgeColor: '#5c5246',
     partGroup: 'sleeve',
     objectName: 'SLEEVE_01_Outer',
     uvFaces: {
@@ -1888,17 +1899,18 @@ export function buildBox3DScene(
     },
   });
 
-  const tMat = matMul(rMat, matMul(matTranslate(panelSideW + gap, 0, 0), matRotZ(sleeveTopFold)));
+  // Top panel: hinged at Right wall inner top-right corner, expands ±T along X when closed to cap both walls cleanly
+  const tMat = matMul(rMat, matMul(matTranslate(sleeveInnerH, 0, 0), matRotZ(sleeveTopFold)));
   allSlabs.push({
-    x0: 0,
-    x1: panelTopW,
-    y0: 0,
-    y1: T,
+    x0: -T * tTop,
+    x1: sleeveInnerL + T * tTop,
+    y0: -T,
+    y1: 0,
     z0: -sleeveLength / 2,
     z1: sleeveLength / 2,
     m: tMat,
-    color: '#DBEAFE',
-    edgeColor: '#1D4ED8',
+    color: '#dad0bf',
+    edgeColor: '#5c5246',
     partGroup: 'sleeve',
     objectName: 'SLEEVE_01_Outer',
     uvFaces: {
@@ -1914,17 +1926,18 @@ export function buildBox3DScene(
     },
   });
 
-  const lMat = matMul(sleeveRoot, matMul(matTranslate(-gap, 0, 0), matRotZ(-sleeveLeftFold)));
+  // Left wall: hinged at inner bottom-left corner (-halfInnerL, T), sits strictly between Y = T+eps and Y = T+sleeveInnerH-eps
+  const lMat = matMul(sleeveRoot, matMul(matTranslate(-halfInnerL, T, 0), matRotZ(-sleeveLeftFold)));
   allSlabs.push({
-    x0: -panelSideW,
-    x1: 0,
-    y0: 0,
-    y1: T,
+    x0: -sleeveInnerH + sleeveEps * tTop,
+    x1: -sleeveEps * tLeft,
+    y0: -T,
+    y1: 0,
     z0: -sleeveLength / 2,
     z1: sleeveLength / 2,
     m: lMat,
-    color: '#BFDBFE',
-    edgeColor: '#1D4ED8',
+    color: '#cfc4b2',
+    edgeColor: '#5c5246',
     partGroup: 'sleeve',
     objectName: 'SLEEVE_01_Outer',
     uvFaces: {
@@ -1940,22 +1953,23 @@ export function buildBox3DScene(
     },
   });
 
+  // Glue lap: tucks strictly inside top-left corner beneath Top panel (Y ∈ [sleeveInnerH-0.08, T+sleeveInnerH-0.08])
   if (hasGlueFlaps) {
-    const gfTuckShift = T * (sleeveFlapFold / (Math.PI / 2));
+    const lapClear = 0.08 * tFlap;
     const gfMat = matMul(
       lMat,
-      matMul(matTranslate(-panelSideW + gfTuckShift, 0, 0), matRotZ(-sleeveFlapFold))
+      matMul(matTranslate(-sleeveInnerH + T * tFlap + lapClear, 0, 0), matRotZ(-sleeveFlapFold))
     );
     allSlabs.push({
       x0: -glueLapW,
-      x1: 0,
-      y0: 0,
-      y1: T,
+      x1: -lapClear,
+      y0: -T,
+      y1: 0,
       z0: -sleeveLength / 2 + 4,
       z1: sleeveLength / 2 - 4,
       m: gfMat,
       color: flapCol,
-      edgeColor: '#B45309',
+      edgeColor: '#8c6b32',
       partGroup: 'flap',
       objectName: 'SLEEVE_01_GlueLap',
     });

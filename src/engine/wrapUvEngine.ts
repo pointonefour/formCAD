@@ -943,7 +943,7 @@ export function renderWrapTextureToCanvas(
   layout: WrapTemplateLayout,
   design: WrapSurfaceDesign,
   imageMap: Map<string, HTMLImageElement>,
-  maxResolution = 1536
+  maxResolution = 2048
 ): void {
   const aspect = layout.sheetWidth / Math.max(1, layout.sheetHeight);
   let pxW: number;
@@ -963,6 +963,9 @@ export function renderWrapTextureToCanvas(
 
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
+
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
 
   const pxPerMm = pxW / layout.sheetWidth;
 
@@ -1030,27 +1033,33 @@ export function renderWrapTextureToCanvas(
     } else if (el.kind === 'image' && el.imageDataUrl) {
       const img = imageMap.get(el.imageDataUrl);
       if (img && img.complete && img.naturalWidth > 0) {
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
         ctx.drawImage(img, -el.width / 2, -el.height / 2, el.width, el.height);
       }
     } else if (el.kind === 'text' && el.text) {
-      const fontSize = Math.max(1.5, el.fontSize ?? 10);
+      // Render in true canvas pixel space so browsers perform full high-res glyph rasterization
+      // instead of quantizing/hinting tiny millimeter font sizes (e.g. 3.5px–10px).
+      ctx.scale(1 / pxPerMm, 1 / pxPerMm);
+      const fontSizeMm = Math.max(1.5, el.fontSize ?? 10);
+      const fontSizePx = Math.max(4, fontSizeMm * pxPerMm);
       const weight = el.fontWeight ?? '600';
       const family = el.fontFamily ?? 'Plus Jakarta Sans, sans-serif';
       ctx.fillStyle = el.color;
-      ctx.font = `${weight} ${fontSize}px ${family}`;
+      ctx.font = `${weight} ${fontSizePx.toFixed(2)}px ${family}`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
 
-      const spacing = el.letterSpacing ?? 0;
-      if (Math.abs(spacing) > 0.05) {
+      const spacingPx = (el.letterSpacing ?? 0) * pxPerMm;
+      if (Math.abs(spacingPx) > 0.25) {
         const chars = Array.from(el.text);
         const widths = chars.map((c) => ctx.measureText(c).width);
         const totalW =
-          widths.reduce((a, b) => a + b, 0) + spacing * Math.max(0, chars.length - 1);
+          widths.reduce((a, b) => a + b, 0) + spacingPx * Math.max(0, chars.length - 1);
         let cursor = -totalW / 2;
         for (let i = 0; i < chars.length; i++) {
           ctx.fillText(chars[i], cursor + widths[i] / 2, 0);
-          cursor += widths[i] + spacing;
+          cursor += widths[i] + spacingPx;
         }
       } else {
         ctx.fillText(el.text, 0, 0);

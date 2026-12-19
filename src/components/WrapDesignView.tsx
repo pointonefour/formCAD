@@ -323,7 +323,7 @@ export function WrapDesignView({
             })
         )
     );
-    renderWrapTextureToCanvas(offscreen, layout, design, imgCache, 2048);
+    renderWrapTextureToCanvas(offscreen, layout, design, imgCache, 4096);
     offscreen.toBlob((blob) => {
       if (!blob) return;
       const url = URL.createObjectURL(blob);
