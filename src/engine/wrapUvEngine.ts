@@ -345,7 +345,7 @@ export function getWrapTemplateLayout(
       bleed: params.bleed,
       turnIn: 0,
       wrapOutline: [
-        [m.x0, m.y0 + m.glueTaper],
+        ...(m.glueLap > 0 ? [[m.x0, m.y0 + m.glueTaper] as [number, number]] : []),
         [m.x1, m.y0],
         [m.x1, m.yTopDust],
         [m.x2 - m.dustRelief - m.dustTaper, m.yTopDust],
@@ -378,10 +378,10 @@ export function getWrapTemplateLayout(
         [m.x2 - m.dustRelief - m.dustTaper, m.yBotDust],
         [m.x1, m.yBotDust],
         [m.x1, m.y1],
-        [m.x0, m.y1 - m.glueTaper],
+        ...(m.glueLap > 0 ? [[m.x0, m.y1 - m.glueTaper] as [number, number]] : []),
       ],
       foldLines: [
-        [m.x1, m.y0, m.x1, m.y1],
+        ...(m.glueLap > 0 ? [[m.x1, m.y0, m.x1, m.y1] as [number, number, number, number]] : []),
         [m.x2, m.y0, m.x2, m.y1],
         [m.x3, m.y0, m.x3, m.y1],
         [m.x4, m.y0, m.x4, m.y1],
@@ -463,17 +463,21 @@ export function getWrapTemplateLayout(
           advertInset: 2.5,
           uprightRotation: 0,
         },
-        {
-          id: 'glue',
-          label: 'Side Glue Flap',
-          role: 'flap',
-          x: m.x0,
-          y: m.y0,
-          w: m.glueLap,
-          h: m.bodyH,
-          advertInset: 1.5,
-          uprightRotation: 0,
-        },
+        ...(m.glueLap > 0
+          ? [
+              {
+                id: 'glue',
+                label: 'Side Glue Flap',
+                role: 'flap' as const,
+                x: m.x0,
+                y: m.y0,
+                w: m.glueLap,
+                h: m.bodyH,
+                advertInset: 1.5,
+                uprightRotation: 0,
+              },
+            ]
+          : []),
         ...(m.isBottomGlued
           ? [
               {

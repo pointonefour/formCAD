@@ -38,6 +38,7 @@ export interface BoxParams {
   vGrooveWeb: number; // remaining outer web thickness in mm (e.g. 0.35)
   kFactor: number; // neutral axis factor for double-crease (0.35 - 0.5)
   glueFlapLength: number; // corner glue flap / sleeve lap extent in mm
+  includeGlueFlaps?: boolean; // toggle corner/sleeve/side glue flaps across all box types
   // Overwrap & tolerances (mm)
   wrapThickness: number;
   wrapTurnIn: number;

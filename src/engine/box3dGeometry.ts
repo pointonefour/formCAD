@@ -122,6 +122,7 @@ export function buildFoldingTray(opts: {
   isVGroove: boolean;
   kFactor: number;
   glueFlapLength: number;
+  includeGlueFlaps?: boolean;
   flapOrientation?: 'east-west' | 'north-south';
   wallFoldRad: number;
   longWallFoldRad?: number;
@@ -147,6 +148,7 @@ export function buildFoldingTray(opts: {
     isVGroove,
     kFactor,
     glueFlapLength,
+    includeGlueFlaps = true,
     flapOrientation = 'east-west',
     wallFoldRad,
     longWallFoldRad,
@@ -412,6 +414,7 @@ export function buildFoldingTray(opts: {
   });
 
   // 6. Corner Glue Flaps
+  if (includeGlueFlaps) {
   const flapY0 = yMin - dir * T * tFlap;
   const flapY1 = yMax - dir * T * tFlap;
 
@@ -578,6 +581,7 @@ export function buildFoldingTray(opts: {
       objectName: flapName,
     });
   }
+  }
 
   return { slabs, hinges };
 }
@@ -622,6 +626,7 @@ export function buildBox3DScene(
   const wT = params.wrapThickness;
   const clear = params.fitClearance;
   const isVGroove = params.creaseMethod === 'v-groove';
+  const hasGlueFlaps = params.includeGlueFlaps !== false;
 
   // Longest-chain-first rigid tray fold progression (0..54%):
   // 1) Flap-carrying walls (longer chain: wall -> 2 glue flaps) fold 90°
@@ -740,29 +745,31 @@ export function buildBox3DScene(
     });
 
     // 3. Side Glue Flap
-    const glueMat = matMul(
-      leftMat,
-      matMul(matTranslate(-m.pSide + T * pSideGlue, -T * pSideGlue, 0), matRotZ(sideGlueRad))
-    );
-    allSlabs.push({
-      x0: -m.glueLap,
-      x1: 0,
-      y0: -T,
-      y1: 0,
-      z0: bodyZ0 + m.glueTaper,
-      z1: bodyZ1 - m.glueTaper,
-      m: glueMat,
-      color: flapCol,
-      edgeColor: '#B45309',
-      partGroup: 'flap',
-      objectName: 'CARTON_01_GlueFlap',
-    });
-    allHinges.push({
-      a: { x: -m.pSide, y: 0, z: bodyZ0 },
-      b: { x: -m.pSide, y: 0, z: bodyZ1 },
-      m: leftMat,
-      color: '#2563EB',
-    });
+    if (m.glueLap > 0) {
+      const glueMat = matMul(
+        leftMat,
+        matMul(matTranslate(-m.pSide + T * pSideGlue, -T * pSideGlue, 0), matRotZ(sideGlueRad))
+      );
+      allSlabs.push({
+        x0: -m.glueLap,
+        x1: 0,
+        y0: -T,
+        y1: 0,
+        z0: bodyZ0 + m.glueTaper,
+        z1: bodyZ1 - m.glueTaper,
+        m: glueMat,
+        color: flapCol,
+        edgeColor: '#B45309',
+        partGroup: 'flap',
+        objectName: 'CARTON_01_GlueFlap',
+      });
+      allHinges.push({
+        a: { x: -m.pSide, y: 0, z: bodyZ0 },
+        b: { x: -m.pSide, y: 0, z: bodyZ1 },
+        m: leftMat,
+        color: '#2563EB',
+      });
+    }
 
     // 4. Right Side Panel
     const rightMat = matMul(
@@ -1033,6 +1040,7 @@ export function buildBox3DScene(
       isVGroove,
       kFactor: params.kFactor,
       glueFlapLength: params.glueFlapLength,
+      includeGlueFlaps: hasGlueFlaps,
       flapOrientation: 'east-west',
       wallFoldRad,
       longWallFoldRad,
@@ -1089,6 +1097,7 @@ export function buildBox3DScene(
       isVGroove,
       kFactor: params.kFactor,
       glueFlapLength: params.glueFlapLength,
+      includeGlueFlaps: hasGlueFlaps,
       flapOrientation: 'north-south',
       wallFoldRad,
       longWallFoldRad,
@@ -1148,6 +1157,7 @@ export function buildBox3DScene(
       isVGroove,
       kFactor: params.kFactor,
       glueFlapLength: params.glueFlapLength,
+      includeGlueFlaps: hasGlueFlaps,
       flapOrientation: 'east-west',
       wallFoldRad,
       longWallFoldRad,
@@ -1186,6 +1196,7 @@ export function buildBox3DScene(
       isVGroove,
       kFactor: params.kFactor,
       glueFlapLength: params.glueFlapLength,
+      includeGlueFlaps: hasGlueFlaps,
       flapOrientation: 'east-west',
       wallFoldRad,
       longWallFoldRad,
@@ -1238,6 +1249,7 @@ export function buildBox3DScene(
       isVGroove,
       kFactor: params.kFactor,
       glueFlapLength: params.glueFlapLength,
+      includeGlueFlaps: hasGlueFlaps,
       flapOrientation: 'north-south',
       wallFoldRad,
       longWallFoldRad,
@@ -1309,6 +1321,7 @@ export function buildBox3DScene(
       isVGroove,
       kFactor: params.kFactor,
       glueFlapLength: params.glueFlapLength,
+      includeGlueFlaps: hasGlueFlaps,
       wallFoldRad: ((pTrayLong + pTrayShort) * 0.5) * (Math.PI / 2),
       longWallFoldRad: pTrayLong * (Math.PI / 2),
       shortWallFoldRad: pTrayShort * (Math.PI / 2),
@@ -1602,7 +1615,7 @@ export function buildBox3DScene(
   const panelTopW = isVGroove ? sleeveInnerL + 2 * T : sleeveInnerL + bendAllowance;
   const panelSideW = isVGroove ? sleeveInnerH + 2 * T : sleeveInnerH + bendAllowance;
   const gap = isVGroove ? 0 : T;
-  const glueLapW = Math.max(4, params.glueFlapLength);
+  const glueLapW = hasGlueFlaps ? Math.max(4, params.glueFlapLength) : 0;
 
   // Sleeve folds grounded at X=0, Z=0 (0..38% when multi-drawer, 0..54% when single drawer)
   const sleeveEnd = drawerCount > 1 ? 38 : 54;
@@ -1669,6 +1682,7 @@ export function buildBox3DScene(
       isVGroove,
       kFactor: params.kFactor,
       glueFlapLength: params.glueFlapLength,
+      includeGlueFlaps: hasGlueFlaps,
       flapOrientation: 'east-west',
       wallFoldRad: ((pDrLong + pDrShort) * 0.5) * (Math.PI / 2),
       longWallFoldRad: pDrLong * (Math.PI / 2),
@@ -1759,6 +1773,7 @@ export function buildBox3DScene(
         isVGroove,
         kFactor: params.kFactor,
         glueFlapLength: params.glueFlapLength,
+        includeGlueFlaps: hasGlueFlaps,
         flapOrientation: 'east-west',
         wallFoldRad: ((pDrLong + pDrShort) * 0.5) * (Math.PI / 2),
         longWallFoldRad: pDrLong * (Math.PI / 2),
@@ -1925,24 +1940,26 @@ export function buildBox3DScene(
     },
   });
 
-  const gfTuckShift = T * (sleeveFlapFold / (Math.PI / 2));
-  const gfMat = matMul(
-    lMat,
-    matMul(matTranslate(-panelSideW + gfTuckShift, 0, 0), matRotZ(-sleeveFlapFold))
-  );
-  allSlabs.push({
-    x0: -glueLapW,
-    x1: 0,
-    y0: 0,
-    y1: T,
-    z0: -sleeveLength / 2 + 4,
-    z1: sleeveLength / 2 - 4,
-    m: gfMat,
-    color: flapCol,
-    edgeColor: '#B45309',
-    partGroup: 'flap',
-    objectName: 'SLEEVE_01_GlueLap',
-  });
+  if (hasGlueFlaps) {
+    const gfTuckShift = T * (sleeveFlapFold / (Math.PI / 2));
+    const gfMat = matMul(
+      lMat,
+      matMul(matTranslate(-panelSideW + gfTuckShift, 0, 0), matRotZ(-sleeveFlapFold))
+    );
+    allSlabs.push({
+      x0: -glueLapW,
+      x1: 0,
+      y0: 0,
+      y1: T,
+      z0: -sleeveLength / 2 + 4,
+      z1: sleeveLength / 2 - 4,
+      m: gfMat,
+      color: flapCol,
+      edgeColor: '#B45309',
+      partGroup: 'flap',
+      objectName: 'SLEEVE_01_GlueLap',
+    });
+  }
 
   const spreadX =
     drawerCount > 1

@@ -19,6 +19,7 @@ export const DEFAULT_BOX_PARAMS: BoxParams = {
   vGrooveWeb: 0.35,
   kFactor: 0.45,
   glueFlapLength: 15,
+  includeGlueFlaps: true,
   wrapThickness: 0.15,
   wrapTurnIn: 16,
   fitClearance: 0.6,
@@ -195,8 +196,9 @@ export function computeRteMetrics(params: BoxParams): RteMetrics {
   const pSide = innerW + T;
   const bodyH = innerH + 2 * T;
 
-  const glueLap = Math.max(8, Math.min(params.glueFlapLength, innerW * 0.85));
-  const glueTaper = Math.min(4, glueLap * 0.3);
+  const hasGlueFlaps = params.includeGlueFlaps !== false;
+  const glueLap = hasGlueFlaps ? Math.max(8, Math.min(params.glueFlapLength, innerW * 0.85)) : 0;
+  const glueTaper = hasGlueFlaps ? Math.min(4, glueLap * 0.3) : 0;
   const dustH = Math.max(10, Math.min(innerW * 0.58, 45));
   const dustRelief = Math.max(1.2, T * 2.5);
   const dustTaper = Math.min(6, dustH * 0.25);
@@ -335,10 +337,13 @@ export function computeDrawerMetrics(params: BoxParams): DrawerMetrics {
   const slotOffsets: Array<{ x: number; y: number }> = [];
   const dividers: DrawerMetrics['dividers'] = [];
 
+  const hasGlueFlaps = params.includeGlueFlaps !== false;
+  const sleeveLapT = hasGlueFlaps ? T : 0;
+
   if (layout === 'horizontal') {
     sleeveInnerL =
       count * trayWrappedL + (count - 1) * dividerT + (count + 1) * clear;
-    sleeveInnerH = trayWrappedH + T + 2 * clear;
+    sleeveInnerH = trayWrappedH + sleeveLapT + 2 * clear;
 
     const pitchX = trayWrappedL + clear + dividerT;
     const startX = -sleeveInnerL / 2 + clear + trayWrappedL / 2;
@@ -364,7 +369,7 @@ export function computeDrawerMetrics(params: BoxParams): DrawerMetrics {
     // Vertical stack (default): N drawers stacked along Y inside a single tall rigid sleeve
     sleeveInnerL = trayWrappedL + 2 * clear;
     sleeveInnerH =
-      count * trayWrappedH + (count - 1) * dividerT + (count + 1) * clear + T;
+      count * trayWrappedH + (count - 1) * dividerT + (count + 1) * clear + sleeveLapT;
 
     const pitchY = trayWrappedH + clear + dividerT;
     const startY = T + wT + clear;

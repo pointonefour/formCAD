@@ -34,6 +34,7 @@ interface NumericFieldProps {
   maxMm: number;
   stepMm?: number;
   decimals?: number;
+  disabled?: boolean;
   onChangeMm: (nextMm: number) => void;
 }
 
@@ -45,6 +46,7 @@ function NumericField({
   maxMm,
   stepMm = 1,
   decimals,
+  disabled = false,
   onChangeMm,
 }: NumericFieldProps) {
   const dec = decimals ?? (unit === 'in' ? 3 : 2);
@@ -107,7 +109,10 @@ function NumericField({
             e.currentTarget.blur();
           }
         }}
-        className="w-full h-9 px-2.5 text-sm font-mono tabular-nums text-[#dce4dd] bg-[#27352d]/88 border border-[#3a4a41] rounded-lg focus:outline-none focus:bg-[#2d3d34] focus:border-[#638f78] transition-colors"
+        disabled={disabled}
+        className={`w-full h-9 px-2.5 text-sm font-mono tabular-nums text-[#dce4dd] bg-[#27352d]/88 border border-[#3a4a41] rounded-lg focus:outline-none focus:bg-[#2d3d34] focus:border-[#638f78] transition-colors ${
+          disabled ? 'opacity-45 cursor-not-allowed' : ''
+        }`}
       />
     </label>
   );
@@ -251,6 +256,47 @@ export function ParameterSidebar({
             </div>
           </div>
         )}
+
+        <div className="mt-3 pt-3 border-t border-[#35443b]">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <div className="text-[11px] font-medium text-[#93a497]">Glue Flaps</div>
+              <div className="text-[10px] text-[#7c8f81]">
+                {params.includeGlueFlaps !== false ? 'Included on dieline & 3D' : 'Omitted on dieline & 3D'}
+              </div>
+            </div>
+            <div
+              className="grid grid-cols-2 p-0.5 bg-[#26332c] rounded-lg border border-[#3a4a41] shrink-0"
+              role="group"
+              aria-label="Include glue flaps"
+            >
+              <button
+                type="button"
+                aria-pressed={params.includeGlueFlaps !== false}
+                onClick={() => update('includeGlueFlaps', true)}
+                className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors cursor-pointer ${
+                  params.includeGlueFlaps !== false
+                    ? 'bg-[#3f6351] text-[#e8efe9] shadow-xs'
+                    : 'text-[#93a497] hover:text-[#edf2ee]'
+                }`}
+              >
+                On
+              </button>
+              <button
+                type="button"
+                aria-pressed={params.includeGlueFlaps === false}
+                onClick={() => update('includeGlueFlaps', false)}
+                className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors cursor-pointer ${
+                  params.includeGlueFlaps === false
+                    ? 'bg-[#34453c] text-[#dce4dd] shadow-xs'
+                    : 'text-[#93a497] hover:text-[#edf2ee]'
+                }`}
+              >
+                Off
+              </button>
+            </div>
+          </div>
+        </div>
       </CollapsiblePanel>
 
       {/* High Priority: Internal Cavity Dimensions */}
@@ -663,6 +709,7 @@ export function ParameterSidebar({
               maxMm={80}
               stepMm={1}
               decimals={params.unit === 'in' ? 3 : 1}
+              disabled={params.includeGlueFlaps === false}
               onChangeMm={(v) => update('glueFlapLength', v)}
             />
             <div className="pb-2">
@@ -671,13 +718,21 @@ export function ParameterSidebar({
                 min={4}
                 max={60}
                 step={0.5}
+                disabled={params.includeGlueFlaps === false}
                 value={Math.min(60, params.glueFlapLength)}
                 onChange={(e) => update('glueFlapLength', parseFloat(e.target.value))}
                 aria-label="Glue flap extent slider"
-                className="w-full accent-[#4d7561] cursor-pointer"
+                className={`w-full accent-[#4d7561] ${
+                  params.includeGlueFlaps === false ? 'opacity-45 cursor-not-allowed' : 'cursor-pointer'
+                }`}
               />
             </div>
           </div>
+          {params.includeGlueFlaps === false && (
+            <div className="mt-1.5 text-[11px] text-[#7c8f81]">
+              Glue flaps are disabled in Box Architecture.
+            </div>
+          )}
         </div>
 
         <div className="mt-3 p-2.5 bg-[#26332c]/80 border border-[#3a4a41] rounded-lg text-xs">
