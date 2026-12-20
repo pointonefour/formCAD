@@ -46,6 +46,7 @@ import {
   CompartmentHistorySnapshot,
   CompartmentMeshState,
   CompartmentMode,
+  CompartmentSelectionSnapshot,
   DrawerCompartmentConfig,
   FoamDesignState,
   ImportedMeshMeta,
@@ -58,6 +59,58 @@ import {
 } from './types/dieline';
 
 const STORAGE_KEY = 'formacad_saved_presets_v1';
+
+function cloneCompartmentSelection(
+  sel?: CompartmentSelectionSnapshot
+): CompartmentSelectionSnapshot {
+  if (!sel) return null;
+  if (sel.kind === 'face' || sel.kind === 'edge') {
+    return { kind: sel.kind, ids: [...sel.ids] };
+  }
+  return { ...sel };
+}
+
+function areCompartmentSelectionsEqual(
+  a: CompartmentSelectionSnapshot,
+  b: CompartmentSelectionSnapshot
+): boolean {
+  if (a === b) return true;
+  if (!a || !b || a.kind !== b.kind) return false;
+  if (a.kind === 'face' || a.kind === 'edge') {
+    if (b.kind !== a.kind || a.ids.length !== b.ids.length) return false;
+    return a.ids.every((id, i) => id === b.ids[i]);
+  }
+  return a.id === (b as typeof a).id;
+}
+
+function sanitizeRestoredSelection(
+  snap: CompartmentHistorySnapshot
+): CompartmentSelectionSnapshot {
+  const sel = snap.selection ?? null;
+  if (!sel) return null;
+  const body =
+    snap.paperBodies.find((b) => b.id === snap.activePaperBodyId) ??
+    snap.paperBodies[0];
+  if (!body) return null;
+  if (sel.kind === 'face') {
+    const validIds = sel.ids.filter((id) => Boolean(body.mesh.faces[id]));
+    return validIds.length > 0 ? { kind: 'face', ids: validIds } : null;
+  }
+  if (sel.kind === 'edge') {
+    const validIds = sel.ids.filter((id) => Boolean(body.mesh.edges[id]));
+    return validIds.length > 0 ? { kind: 'edge', ids: validIds } : null;
+  }
+  if (sel.kind === 'circle') {
+    return body.mesh.cutouts.some((c) => c.id === sel.id) ? { ...sel } : null;
+  }
+  if (sel.kind === 'rect') {
+    return (body.mesh.rectCutouts ?? []).some((r) => r.id === sel.id) ? { ...sel } : null;
+  }
+  if (sel.kind === 'mesh') {
+    return snap.importedMeshes.some((m) => m.id === sel.id) ? { ...sel } : null;
+  }
+  return null;
+}
 
 const INITIAL_LAYERS = new Set<LayerName>([
   'CUT',
@@ -122,6 +175,12 @@ export default function App() {
   const [drawerHistories, setDrawerHistories] = useState<
     Record<number, { past: CompartmentHistorySnapshot[]; future: CompartmentHistorySnapshot[] }>
   >({});
+  const drawerHistoriesRef = useRef(drawerHistories);
+  drawerHistoriesRef.current = drawerHistories;
+  const [compartmentSelection, setCompartmentSelection] =
+    useState<CompartmentSelectionSnapshot>(null);
+  const compartmentSelectionRef = useRef<CompartmentSelectionSnapshot>(null);
+  compartmentSelectionRef.current = compartmentSelection;
 
   // File I/O UI state
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -361,7 +420,10 @@ export default function App() {
     (doc: ProjectDocument, targetView?: WorkspaceView) => {
       skipSyncRef.current = true;
       disposeImportedObjects();
+      drawerHistoriesRef.current = {};
       setDrawerHistories({});
+      compartmentSelectionRef.current = null;
+      setCompartmentSelection(null);
       setActiveProjectId(doc.id);
       setParams(doc.params);
       setScope(doc.scope);
@@ -411,7 +473,10 @@ export default function App() {
         } else {
           skipSyncRef.current = true;
           disposeImportedObjects();
+          drawerHistoriesRef.current = {};
           setDrawerHistories({});
+          compartmentSelectionRef.current = null;
+          setCompartmentSelection(null);
           setActiveProjectId(null);
           setActiveView('home');
         }
@@ -460,7 +525,10 @@ export default function App() {
         } else {
           skipSyncRef.current = true;
           disposeImportedObjects();
+          drawerHistoriesRef.current = {};
           setDrawerHistories({});
+          compartmentSelectionRef.current = null;
+          setCompartmentSelection(null);
           setActiveProjectId(null);
           setActiveView('home');
         }
@@ -549,12 +617,14 @@ export default function App() {
     activePaperBodyId,
     foamState,
     importedMeshes,
+    selection: compartmentSelection,
   });
   currentSnapshotRef.current = {
     paperBodies,
     activePaperBodyId,
     foamState,
     importedMeshes,
+    selection: compartmentSelection,
   };
 
   const activeHistory = drawerHistories[clampedDrawerIndex] ?? { past: [], future: [] };
@@ -567,77 +637,138 @@ export default function App() {
         activePaperBodyId: src.activePaperBodyId,
         foamState: cloneFoamState(src.foamState),
         importedMeshes: cloneImportedMetasList(src.importedMeshes),
+        selection: cloneCompartmentSelection(
+          baseSnapshot !== undefined ? src.selection : compartmentSelectionRef.current
+        ),
       };
       const idx = clampedDrawerIndex;
-      setDrawerHistories((prev) => {
-        const entry = prev[idx] ?? { past: [], future: [] };
-        return {
-          ...prev,
-          [idx]: { past: [...entry.past.slice(-29), snap], future: [] },
-        };
-      });
+      const entry = drawerHistoriesRef.current[idx] ?? { past: [], future: [] };
+      const nextMap = {
+        ...drawerHistoriesRef.current,
+        [idx]: { past: [...entry.past.slice(-79), snap], future: [] },
+      };
+      drawerHistoriesRef.current = nextMap;
+      setDrawerHistories(nextMap);
     },
     [clampedDrawerIndex]
   );
 
+  const handleChangeCompartmentSelection = useCallback(
+    (next: CompartmentSelectionSnapshot, recordHistory = false) => {
+      const prev = compartmentSelectionRef.current;
+      const clonedNext = cloneCompartmentSelection(next);
+      if (areCompartmentSelectionsEqual(prev, clonedNext)) return;
+      if (
+        recordHistory &&
+        (prev?.kind === 'edge' ||
+          prev?.kind === 'face' ||
+          clonedNext?.kind === 'edge' ||
+          clonedNext?.kind === 'face')
+      ) {
+        pushCompartmentHistory();
+      }
+      compartmentSelectionRef.current = clonedNext;
+      currentSnapshotRef.current = {
+        ...currentSnapshotRef.current,
+        selection: clonedNext,
+      };
+      setCompartmentSelection(clonedNext);
+    },
+    [pushCompartmentHistory]
+  );
+
   const handleUndoCompartment = useCallback(() => {
     const idx = clampedDrawerIndex;
-    setDrawerHistories((prev) => {
-      const entry = prev[idx] ?? { past: [], future: [] };
-      if (entry.past.length === 0) return prev;
-      const target = entry.past[entry.past.length - 1];
-      const cur = currentSnapshotRef.current;
-      const redoSnap: CompartmentHistorySnapshot = {
-        paperBodies: cur.paperBodies.map(clonePaperBody),
-        activePaperBodyId: cur.activePaperBodyId,
-        foamState: cloneFoamState(cur.foamState),
-        importedMeshes: cloneImportedMetasList(cur.importedMeshes),
-      };
-      updateActiveSlot((slot) => ({
-        ...slot,
-        paperBodies: target.paperBodies.map(clonePaperBody),
-        activePaperBodyId: target.activePaperBodyId,
-        foamState: cloneFoamState(target.foamState),
-        importedMeshes: cloneImportedMetasList(target.importedMeshes),
-      }));
-      return {
-        ...prev,
-        [idx]: {
-          past: entry.past.slice(0, -1),
-          future: [...entry.future.slice(-29), redoSnap],
-        },
-      };
-    });
+    const entry = drawerHistoriesRef.current[idx] ?? { past: [], future: [] };
+    if (entry.past.length === 0) return;
+    const target = entry.past[entry.past.length - 1];
+    const cur = currentSnapshotRef.current;
+    const redoSnap: CompartmentHistorySnapshot = {
+      paperBodies: cur.paperBodies.map(clonePaperBody),
+      activePaperBodyId: cur.activePaperBodyId,
+      foamState: cloneFoamState(cur.foamState),
+      importedMeshes: cloneImportedMetasList(cur.importedMeshes),
+      selection: cloneCompartmentSelection(compartmentSelectionRef.current),
+    };
+    const nextBodies = target.paperBodies.map(clonePaperBody);
+    const nextFoam = cloneFoamState(target.foamState);
+    const nextMeshes = cloneImportedMetasList(target.importedMeshes);
+    const restoredSel = sanitizeRestoredSelection(target);
+
+    currentSnapshotRef.current = {
+      paperBodies: nextBodies,
+      activePaperBodyId: target.activePaperBodyId,
+      foamState: nextFoam,
+      importedMeshes: nextMeshes,
+      selection: restoredSel,
+    };
+    compartmentSelectionRef.current = restoredSel;
+
+    const nextMap = {
+      ...drawerHistoriesRef.current,
+      [idx]: {
+        past: entry.past.slice(0, -1),
+        future: [...entry.future.slice(-79), redoSnap],
+      },
+    };
+    drawerHistoriesRef.current = nextMap;
+
+    updateActiveSlot((slot) => ({
+      ...slot,
+      paperBodies: nextBodies,
+      activePaperBodyId: target.activePaperBodyId,
+      foamState: nextFoam,
+      importedMeshes: nextMeshes,
+    }));
+    setCompartmentSelection(restoredSel);
+    setDrawerHistories(nextMap);
   }, [clampedDrawerIndex, updateActiveSlot]);
 
   const handleRedoCompartment = useCallback(() => {
     const idx = clampedDrawerIndex;
-    setDrawerHistories((prev) => {
-      const entry = prev[idx] ?? { past: [], future: [] };
-      if (entry.future.length === 0) return prev;
-      const target = entry.future[entry.future.length - 1];
-      const cur = currentSnapshotRef.current;
-      const undoSnap: CompartmentHistorySnapshot = {
-        paperBodies: cur.paperBodies.map(clonePaperBody),
-        activePaperBodyId: cur.activePaperBodyId,
-        foamState: cloneFoamState(cur.foamState),
-        importedMeshes: cloneImportedMetasList(cur.importedMeshes),
-      };
-      updateActiveSlot((slot) => ({
-        ...slot,
-        paperBodies: target.paperBodies.map(clonePaperBody),
-        activePaperBodyId: target.activePaperBodyId,
-        foamState: cloneFoamState(target.foamState),
-        importedMeshes: cloneImportedMetasList(target.importedMeshes),
-      }));
-      return {
-        ...prev,
-        [idx]: {
-          past: [...entry.past.slice(-29), undoSnap],
-          future: entry.future.slice(0, -1),
-        },
-      };
-    });
+    const entry = drawerHistoriesRef.current[idx] ?? { past: [], future: [] };
+    if (entry.future.length === 0) return;
+    const target = entry.future[entry.future.length - 1];
+    const cur = currentSnapshotRef.current;
+    const undoSnap: CompartmentHistorySnapshot = {
+      paperBodies: cur.paperBodies.map(clonePaperBody),
+      activePaperBodyId: cur.activePaperBodyId,
+      foamState: cloneFoamState(cur.foamState),
+      importedMeshes: cloneImportedMetasList(cur.importedMeshes),
+      selection: cloneCompartmentSelection(compartmentSelectionRef.current),
+    };
+    const nextBodies = target.paperBodies.map(clonePaperBody);
+    const nextFoam = cloneFoamState(target.foamState);
+    const nextMeshes = cloneImportedMetasList(target.importedMeshes);
+    const restoredSel = sanitizeRestoredSelection(target);
+
+    currentSnapshotRef.current = {
+      paperBodies: nextBodies,
+      activePaperBodyId: target.activePaperBodyId,
+      foamState: nextFoam,
+      importedMeshes: nextMeshes,
+      selection: restoredSel,
+    };
+    compartmentSelectionRef.current = restoredSel;
+
+    const nextMap = {
+      ...drawerHistoriesRef.current,
+      [idx]: {
+        past: [...entry.past.slice(-79), undoSnap],
+        future: entry.future.slice(0, -1),
+      },
+    };
+    drawerHistoriesRef.current = nextMap;
+
+    updateActiveSlot((slot) => ({
+      ...slot,
+      paperBodies: nextBodies,
+      activePaperBodyId: target.activePaperBodyId,
+      foamState: nextFoam,
+      importedMeshes: nextMeshes,
+    }));
+    setCompartmentSelection(restoredSel);
+    setDrawerHistories(nextMap);
   }, [clampedDrawerIndex, updateActiveSlot]);
 
   const handleCopyDrawerToAll = useCallback(
@@ -673,8 +804,25 @@ export default function App() {
     return COMPARTMENT_BODY_PALETTE[existing.length % COMPARTMENT_BODY_PALETTE.length].hex;
   }, []);
 
+  const handleSelectPaperBody = useCallback(
+    (id: string) => {
+      setActivePaperBodyId(id);
+      compartmentSelectionRef.current = null;
+      setCompartmentSelection(null);
+    },
+    [setActivePaperBodyId]
+  );
+
+  const handleSelectDrawerIndex = useCallback((idx: number) => {
+    setActiveDrawerIndex(idx);
+    compartmentSelectionRef.current = null;
+    setCompartmentSelection(null);
+  }, []);
+
   const handleAddPaperBody = useCallback(() => {
     pushCompartmentHistory();
+    compartmentSelectionRef.current = null;
+    setCompartmentSelection(null);
     setPaperBodies((prev) => {
       const nextColor = pickNextColorHex(prev);
       const nextIdx = prev.length;
@@ -691,6 +839,8 @@ export default function App() {
   const handleDuplicatePaperBody = useCallback(
     (sourceId: string) => {
       pushCompartmentHistory();
+      compartmentSelectionRef.current = null;
+      setCompartmentSelection(null);
       setPaperBodies((prev) => {
         const idx = prev.findIndex((b) => b.id === sourceId);
         if (idx < 0) return prev;
@@ -730,6 +880,8 @@ export default function App() {
     (id: string) => {
       if (paperBodies.length <= 1) return;
       pushCompartmentHistory();
+      compartmentSelectionRef.current = null;
+      setCompartmentSelection(null);
       setPaperBodies((prev) => {
         if (prev.length <= 1) return prev;
         const filtered = prev.filter((b) => b.id !== id);
@@ -1013,13 +1165,13 @@ export default function App() {
             drawerCount={params.style === 'drawer' ? drawerCount : 1}
             activeDrawerIndex={clampedDrawerIndex}
             drawerModes={drawerModes}
-            onSelectDrawerIndex={setActiveDrawerIndex}
+            onSelectDrawerIndex={handleSelectDrawerIndex}
             onCopyDrawerToAll={handleCopyDrawerToAll}
             mode={compartmentMode}
             onChangeMode={setCompartmentMode}
             paperBodies={paperBodies}
             activePaperBodyId={activePaperBody.id}
-            onSelectPaperBody={setActivePaperBodyId}
+            onSelectPaperBody={handleSelectPaperBody}
             onAddPaperBody={handleAddPaperBody}
             onDuplicatePaperBody={handleDuplicatePaperBody}
             onUpdatePaperBodyMeta={handleUpdatePaperBodyMeta}
@@ -1031,6 +1183,8 @@ export default function App() {
             importedMeshes={importedMeshes}
             onChangeImportedMeshes={setImportedMeshes}
             importedMeshObjectsRef={importedMeshObjectsRef}
+            selection={compartmentSelection}
+            onChangeSelection={handleChangeCompartmentSelection}
             canUndo={activeHistory.past.length > 0}
             canRedo={activeHistory.future.length > 0}
             onPushHistory={pushCompartmentHistory}

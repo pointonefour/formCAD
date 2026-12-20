@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { FXAAShader } from 'three/examples/jsm/shaders/FXAAShader.js';
@@ -27,8 +28,15 @@ export interface AaPipelineInfo {
   activeLabel: string;
 }
 
+export interface AaPipelineAoOptions {
+  enabled: boolean;
+  radius: number;
+  intensity?: number;
+}
+
 export interface AaPipelineController {
   setMode: (mode: AaMode) => AaPipelineInfo;
+  setAoRadius: (radius: number) => void;
   resize: (width: number, height: number) => void;
   render: (camera: THREE.Camera) => void;
   getInfo: () => AaPipelineInfo;
@@ -42,7 +50,8 @@ export function createAaPipeline(
   initialWidth: number,
   initialHeight: number,
   isSoftwareGl: boolean,
-  initialMode: AaMode = 'msaa-8x'
+  initialMode: AaMode = 'msaa-8x',
+  aoOptions?: AaPipelineAoOptions
 ): AaPipelineController {
   const isWebGL2 = renderer.capabilities.isWebGL2;
   const maxSamples = isWebGL2 ? Number(renderer.capabilities.maxSamples ?? 0) : 0;
@@ -52,8 +61,13 @@ export function createAaPipeline(
   let mode: AaMode = initialMode;
   let effectiveSamples = 0;
 
+  const aoEnabled = Boolean(aoOptions?.enabled) && !isSoftwareGl;
+  let aoRadius = Math.max(6, aoOptions?.radius ?? 22);
+  const aoIntensity = Math.max(0, Math.min(1.5, aoOptions?.intensity ?? 0.56));
+
   let composer: EffectComposer | null = null;
   let renderPass: RenderPass | null = null;
+  let gtaoPass: GTAOPass | null = null;
   let outputPass: OutputPass | null = null;
   let fxaaPass: ShaderPass | null = null;
   let activeCam: THREE.Camera = initialCamera;
@@ -66,6 +80,12 @@ export function createAaPipeline(
     if (outputPass) {
       outputPass.dispose();
       outputPass = null;
+    }
+    if (gtaoPass) {
+      gtaoPass.dispose();
+      gtaoPass.gtaoMaterial.dispose();
+      gtaoPass.blendMaterial.dispose();
+      gtaoPass = null;
     }
     if (renderPass) {
       renderPass.dispose();
@@ -84,6 +104,28 @@ export function createAaPipeline(
     if (res?.value && typeof res.value.set === 'function') {
       res.value.set(1 / Math.max(1, cssW * dpr), 1 / Math.max(1, cssH * dpr));
     }
+  };
+
+  const attachAoPass = (rtW: number, rtH: number) => {
+    if (!aoEnabled || !composer) return;
+    gtaoPass = new GTAOPass(scene, activeCam, rtW, rtH);
+    gtaoPass.updateGtaoMaterial({
+      radius: aoRadius,
+      distanceExponent: 1.35,
+      thickness: 1.0,
+      distanceFallOff: 1.0,
+      scale: 1.05,
+      samples: 12,
+    });
+    gtaoPass.updatePdMaterial({
+      lumaPhi: 10,
+      depthPhi: 2,
+      normalPhi: 3,
+      radius: 6,
+    });
+    gtaoPass.output = GTAOPass.OUTPUT.Default;
+    gtaoPass.blendIntensity = aoIntensity;
+    composer.addPass(gtaoPass);
   };
 
   const rebuild = () => {
@@ -113,11 +155,11 @@ export function createAaPipeline(
       composer.setSize(cssW, cssH);
 
       renderPass = new RenderPass(scene, activeCam);
+      composer.addPass(renderPass);
+      attachAoPass(rtW, rtH);
       outputPass = new OutputPass();
       fxaaPass = new ShaderPass(FXAAShader);
       syncFxaaResolution();
-
-      composer.addPass(renderPass);
       composer.addPass(outputPass);
       composer.addPass(fxaaPass);
       return;
@@ -135,11 +177,11 @@ export function createAaPipeline(
       composer.setSize(cssW, cssH);
 
       renderPass = new RenderPass(scene, activeCam);
+      composer.addPass(renderPass);
+      attachAoPass(rtW, rtH);
       outputPass = new OutputPass();
       fxaaPass = new ShaderPass(FXAAShader);
       syncFxaaResolution();
-
-      composer.addPass(renderPass);
       composer.addPass(outputPass);
       composer.addPass(fxaaPass);
       return;
@@ -155,8 +197,9 @@ export function createAaPipeline(
     composer.setSize(cssW, cssH);
 
     renderPass = new RenderPass(scene, activeCam);
-    outputPass = new OutputPass();
     composer.addPass(renderPass);
+    attachAoPass(rtW, rtH);
+    outputPass = new OutputPass();
     composer.addPass(outputPass);
   };
 
@@ -185,6 +228,12 @@ export function createAaPipeline(
       }
       return getInfo();
     },
+    setAoRadius(radius: number) {
+      aoRadius = Math.max(6, radius);
+      if (gtaoPass) {
+        gtaoPass.updateGtaoMaterial({ radius: aoRadius });
+      }
+    },
     resize(width: number, height: number) {
       cssW = Math.max(1, Math.round(width));
       cssH = Math.max(1, Math.round(height));
@@ -198,6 +247,14 @@ export function createAaPipeline(
       activeCam = camera;
       if (composer && renderPass) {
         renderPass.camera = camera;
+        if (gtaoPass) {
+          gtaoPass.camera = camera;
+          const isPersp = (camera as THREE.PerspectiveCamera).isPerspectiveCamera ? 1 : 0;
+          if (gtaoPass.gtaoMaterial.defines.PERSPECTIVE_CAMERA !== isPersp) {
+            gtaoPass.gtaoMaterial.defines.PERSPECTIVE_CAMERA = isPersp;
+            gtaoPass.gtaoMaterial.needsUpdate = true;
+          }
+        }
         composer.render();
       } else {
         renderer.render(scene, camera);

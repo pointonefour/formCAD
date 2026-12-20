@@ -976,24 +976,44 @@ export function renderWrapTextureToCanvas(
 
   // Subtle physical paper finish texture
   if (design.paperFinish === 'kraft') {
-    ctx.fillStyle = 'rgba(92, 60, 28, 0.06)';
-    for (let i = 0; i < 900; i++) {
-      const rx = ((i * 7919) % 1000) / 1000 * pxW;
-      const ry = ((i * 104729) % 1000) / 1000 * pxH;
-      ctx.fillRect(rx, ry, 2, 1);
+    const fleckCount = Math.min(2600, Math.round((layout.sheetWidth * layout.sheetHeight) / 35));
+    for (let i = 0; i < fleckCount; i++) {
+      const rx = (((i * 7919 + 104729) % 99991) / 99991) * pxW;
+      const ry = (((i * 15485863 + 224737) % 99989) / 99989) * pxH;
+      const dark = i % 3 !== 0;
+      const alpha = dark ? 0.028 : 0.022;
+      ctx.fillStyle = dark ? `rgba(74, 48, 22, ${alpha})` : `rgba(218, 194, 158, ${alpha})`;
+      const lenPx = Math.max(1, pxPerMm * (0.25 + (i % 5) * 0.14));
+      const thickPx = Math.max(0.75, pxPerMm * 0.14);
+      if (i % 4 === 0) {
+        ctx.fillRect(rx, ry, thickPx, lenPx);
+      } else {
+        ctx.fillRect(rx, ry, lenPx, thickPx);
+      }
     }
   } else if (design.paperFinish === 'linen') {
-    ctx.strokeStyle = 'rgba(148, 163, 184, 0.08)';
-    ctx.lineWidth = 1;
-    const step = Math.max(4, Math.round(pxPerMm * 1.4));
+    const pitch = Math.max(3, pxPerMm * 0.52);
+    const dashLen = pitch * 0.72;
+    ctx.lineWidth = Math.max(0.75, pitch * 0.28);
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.032)';
     ctx.beginPath();
-    for (let x = 0; x < pxW; x += step) {
-      ctx.moveTo(x, 0);
-      ctx.lineTo(x, pxH);
+    for (let row = 0, y = 0; y < pxH; y += pitch, row++) {
+      const shift = (row % 2) * pitch;
+      for (let x = shift; x < pxW; x += pitch * 2) {
+        ctx.moveTo(x, y);
+        ctx.lineTo(x + dashLen, y);
+      }
     }
-    for (let y = 0; y < pxH; y += step) {
-      ctx.moveTo(0, y);
-      ctx.lineTo(pxW, y);
+    ctx.stroke();
+
+    ctx.strokeStyle = 'rgba(15, 23, 42, 0.026)';
+    ctx.beginPath();
+    for (let col = 0, x = 0; x < pxW; x += pitch, col++) {
+      const shift = (col % 2) * pitch;
+      for (let y = shift; y < pxH; y += pitch * 2) {
+        ctx.moveTo(x, y);
+        ctx.lineTo(x, y + dashLen);
+      }
     }
     ctx.stroke();
   }

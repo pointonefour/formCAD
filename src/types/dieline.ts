@@ -420,11 +420,20 @@ export interface DrawerCompartmentConfig {
   importedMeshes: ImportedMeshMeta[];
 }
 
+export type CompartmentSelectionSnapshot =
+  | { kind: 'face'; ids: string[] }
+  | { kind: 'edge'; ids: string[] }
+  | { kind: 'circle'; id: string }
+  | { kind: 'rect'; id: string }
+  | { kind: 'mesh'; id: string }
+  | null;
+
 export interface CompartmentHistorySnapshot {
   paperBodies: PaperCompartmentBody[];
   activePaperBodyId: string;
   foamState: FoamDesignState;
   importedMeshes: ImportedMeshMeta[];
+  selection?: CompartmentSelectionSnapshot;
 }
 
 

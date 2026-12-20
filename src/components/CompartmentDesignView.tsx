@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
-import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { OBJLoader } from 'three/examples/jsm/loaders/OBJLoader.js';
 import { STLLoader } from 'three/examples/jsm/loaders/STLLoader.js';
@@ -45,11 +44,13 @@ import {
   StudioSceneControls,
   StudioSceneSettings,
 } from './StudioSceneControls';
+import { createStudioSoftboxEnvironment } from '../engine/paperMaterials';
 import {
   BoxParams,
   CompartmentHistorySnapshot,
   CompartmentMeshState,
   CompartmentMode,
+  CompartmentSelectionSnapshot,
   CompartmentTool,
   CompartmentUnfoldResult,
   CreaseMethod,
@@ -163,6 +164,8 @@ interface CompartmentDesignViewProps {
   importedMeshes: ImportedMeshMeta[];
   onChangeImportedMeshes: (next: ImportedMeshMeta[]) => void;
   importedMeshObjectsRef: React.MutableRefObject<Map<string, THREE.Group>>;
+  selection: CompartmentSelectionSnapshot;
+  onChangeSelection: (next: CompartmentSelectionSnapshot, recordHistory?: boolean) => void;
   canUndo: boolean;
   canRedo: boolean;
   onPushHistory: (baseSnapshot?: CompartmentHistorySnapshot) => void;
@@ -175,13 +178,7 @@ interface CompartmentDesignViewProps {
   onExportCompartment: () => void;
 }
 
-type Selection =
-  | { kind: 'face'; ids: string[] }
-  | { kind: 'edge'; ids: string[] }
-  | { kind: 'circle'; id: string }
-  | { kind: 'rect'; id: string }
-  | { kind: 'mesh'; id: string }
-  | null;
+type Selection = CompartmentSelectionSnapshot;
 
 interface ContextMenuState {
   x: number;
@@ -264,6 +261,8 @@ export function CompartmentDesignView({
   importedMeshes,
   onChangeImportedMeshes,
   importedMeshObjectsRef,
+  selection,
+  onChangeSelection,
   canUndo,
   canRedo,
   onPushHistory,
@@ -279,7 +278,14 @@ export function CompartmentDesignView({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const [tool, setTool] = useState<CompartmentTool>('select');
-  const [selection, setSelection] = useState<Selection>(null);
+  const selectionRef = useRef<Selection>(selection);
+  selectionRef.current = selection;
+  const onChangeSelectionRef = useRef(onChangeSelection);
+  onChangeSelectionRef.current = onChangeSelection;
+  const setSelection = useCallback((next: Selection, recordHistory = false) => {
+    selectionRef.current = next;
+    onChangeSelectionRef.current(next, recordHistory);
+  }, []);
   const [snapMm, setSnapMm] = useState<number>(1);
   const [snapTargets, setSnapTargets] = useState<SnapTargetsState>({
     grid: true,
@@ -396,7 +402,6 @@ export function CompartmentDesignView({
   const isConfirmed = Boolean(paperMesh.isConfirmed);
 
   useEffect(() => {
-    setSelection(null);
     setContextMenu(null);
   }, [activePaperBodyId]);
 
@@ -444,7 +449,6 @@ export function CompartmentDesignView({
   // Live mutable refs for Three.js pointer event handlers without recreating WebGL scene
   const toolRef = useRef(tool);
   const modeRef = useRef(mode);
-  const selectionRef = useRef(selection);
   const paperMeshRef = useRef(paperMesh);
   const foamStateRef = useRef(foamState);
   const snapMmRef = useRef(snapMm);
@@ -726,7 +730,7 @@ export function CompartmentDesignView({
       if (e.key === 'Escape') {
         setContextMenu((prev) => {
           if (prev) return null;
-          setSelection(null);
+          setSelection(null, true);
           return null;
         });
       }
@@ -781,7 +785,7 @@ export function CompartmentDesignView({
 
     renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 1.5));
     renderer.setSize(width, height);
-    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMapping = THREE.AgXToneMapping;
     renderer.toneMappingExposure = initStudio.exposure;
     renderer.shadowMap.enabled = !isSoftwareGl;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -817,11 +821,9 @@ export function CompartmentDesignView({
     renderer.domElement.addEventListener('webglcontextrestored', handleContextRestored);
 
     const pmrem = new THREE.PMREMGenerator(renderer);
-    const roomEnv = new RoomEnvironment();
-    const envTarget = pmrem.fromScene(roomEnv, 0.04);
+    const envTarget = createStudioSoftboxEnvironment(pmrem);
     scene.environment = envTarget.texture;
     scene.environmentIntensity = initStudio.envIntensity;
-    roomEnv.dispose();
     pmrem.dispose();
 
     // Shared Studio lighting rig synced with Assembly 3D scene settings
@@ -1106,6 +1108,11 @@ export function CompartmentDesignView({
         rotationDeg: [...m.rotationDeg] as [number, number, number],
         rawSizeMm: [...m.rawSizeMm] as [number, number, number],
       })),
+      selection: selectionRef.current
+        ? selectionRef.current.kind === 'face' || selectionRef.current.kind === 'edge'
+          ? { kind: selectionRef.current.kind, ids: [...selectionRef.current.ids] }
+          : { ...selectionRef.current }
+        : null,
     });
 
     let pendingPaperState: CompartmentMeshState | null = null;
@@ -3009,14 +3016,14 @@ export function CompartmentDesignView({
         if (isEdgePreferred(edgeHits, faceHits)) {
           const id = edgeHits[0].object.userData.id as string;
           const ids = curSel?.kind === 'edge' && curSel.ids.includes(id) ? curSel.ids : [id];
-          setSelection({ kind: 'edge', ids });
+          setSelection({ kind: 'edge', ids }, true);
           setContextMenu({ x: menuX, y: menuY, kind: 'edge', ids });
           return;
         }
         if (faceHits.length > 0) {
           const id = faceHits[0].object.userData.id as string;
           const ids = curSel?.kind === 'face' && curSel.ids.includes(id) ? curSel.ids : [id];
-          setSelection({ kind: 'face', ids });
+          setSelection({ kind: 'face', ids }, true);
           setContextMenu({ x: menuX, y: menuY, kind: 'face', ids });
           return;
         }
@@ -3048,10 +3055,13 @@ export function CompartmentDesignView({
           toolRef.current !== 'symmetrize'
         ) {
           const hitKind = cutoutHits[0].object.userData.kind;
-          setSelection({
-            kind: hitKind === 'rect-cutout' ? 'rect' : 'circle',
-            id: cutoutHits[0].object.userData.id as string,
-          });
+          setSelection(
+            {
+              kind: hitKind === 'rect-cutout' ? 'rect' : 'circle',
+              id: cutoutHits[0].object.userData.id as string,
+            },
+            true
+          );
           return;
         }
       }
@@ -3092,13 +3102,13 @@ export function CompartmentDesignView({
           obj = obj.parent;
         }
         if (obj?.userData.importedMeshId) {
-          setSelection({ kind: 'mesh', id: obj.userData.importedMeshId });
+          setSelection({ kind: 'mesh', id: obj.userData.importedMeshId }, true);
           return;
         }
       }
 
       if (modeRef.current !== 'paper') {
-        if (importedHits.length === 0) setSelection(null);
+        if (importedHits.length === 0) setSelection(null, true);
         return;
       }
 
@@ -3255,13 +3265,13 @@ export function CompartmentDesignView({
         if (edgeHitsAll.length > 0) {
           const eid = edgeHitsAll[0].object.userData.id as string;
           if (additive) {
-            setSelection(toggleMultiIdSelection(selectionRef.current, 'edge', eid, true));
+            setSelection(toggleMultiIdSelection(selectionRef.current, 'edge', eid, true), true);
           } else {
             commitPaperMeshRef.current(toggleCutEdge(paperMeshRef.current, eid));
             setSelection({ kind: 'edge', ids: [eid] });
           }
         } else if (!additive) {
-          setSelection(null);
+          setSelection(null, true);
         }
         return;
       }
@@ -3269,9 +3279,9 @@ export function CompartmentDesignView({
       if (curTool === 'extrude-edge') {
         if (edgeHitsAll.length > 0) {
           const eid = edgeHitsAll[0].object.userData.id as string;
-          setSelection(toggleMultiIdSelection(selectionRef.current, 'edge', eid, additive));
+          setSelection(toggleMultiIdSelection(selectionRef.current, 'edge', eid, additive), true);
         } else if (!additive) {
-          setSelection(null);
+          setSelection(null, true);
         }
         return;
       }
@@ -3279,9 +3289,9 @@ export function CompartmentDesignView({
       if (curTool === 'extrude-face') {
         if (faceHitsAll.length > 0) {
           const fid = faceHitsAll[0].object.userData.id as string;
-          setSelection(toggleMultiIdSelection(selectionRef.current, 'face', fid, additive));
+          setSelection(toggleMultiIdSelection(selectionRef.current, 'face', fid, additive), true);
         } else if (!additive) {
-          setSelection(null);
+          setSelection(null, true);
         }
         return;
       }
@@ -3289,10 +3299,10 @@ export function CompartmentDesignView({
       // 'select' or 'move' -> prioritize edges slightly over faces if clicked close to an edge
       if (isEdgePreferred(edgeHitsAll, faceHitsAll)) {
         const eid = edgeHitsAll[0].object.userData.id as string;
-        setSelection(toggleMultiIdSelection(selectionRef.current, 'edge', eid, additive));
+        setSelection(toggleMultiIdSelection(selectionRef.current, 'edge', eid, additive), true);
       } else if (faceHitsAll.length > 0) {
         const fid = faceHitsAll[0].object.userData.id as string;
-        setSelection(toggleMultiIdSelection(selectionRef.current, 'face', fid, additive));
+        setSelection(toggleMultiIdSelection(selectionRef.current, 'face', fid, additive), true);
       } else if (curTool === 'select' && !additive) {
         const otherHits = raycaster.intersectObjects(
           paperGroup.children.filter((c) => c.userData.kind === 'other-body'),
@@ -3302,9 +3312,9 @@ export function CompartmentDesignView({
         if (hitBodyId) {
           onSelectPaperBodyRef.current(hitBodyId);
         }
-        setSelection(null);
+        setSelection(null, !hitBodyId);
       } else if (!additive) {
-        setSelection(null);
+        setSelection(null, true);
       }
     };
 
@@ -5916,7 +5926,7 @@ export function CompartmentDesignView({
                       <button
                         type="button"
                         onClick={() =>
-                          setSelection({ kind: 'face', ids: Object.keys(paperMesh.faces) })
+                          setSelection({ kind: 'face', ids: Object.keys(paperMesh.faces) }, true)
                         }
                         className="px-1.5 py-1 rounded-md border border-[#478433]/38 bg-[#ecf4e7]/85 hover:bg-[#c9dfc0] text-[#2d4a32] font-medium cursor-pointer"
                       >
@@ -5924,7 +5934,7 @@ export function CompartmentDesignView({
                       </button>
                       <button
                         type="button"
-                        onClick={() => setSelection(null)}
+                        onClick={() => setSelection(null, true)}
                         disabled={!selection}
                         className="px-1.5 py-1 rounded-md border border-[#478433]/38 bg-[#ecf4e7]/85 hover:bg-[#c9dfc0] text-[#2d4a32] font-medium disabled:opacity-40 cursor-pointer"
                       >
@@ -6187,7 +6197,7 @@ export function CompartmentDesignView({
               <button
                 type="button"
                 onClick={() => {
-                  setSelection({ kind: contextMenu.kind, ids: contextMenu.ids });
+                  setSelection({ kind: contextMenu.kind, ids: contextMenu.ids }, true);
                   setTool('move');
                   setContextMenu(null);
                 }}
@@ -6203,7 +6213,7 @@ export function CompartmentDesignView({
               <button
                 type="button"
                 onClick={() => {
-                  setSelection({ kind: contextMenu.kind, ids: contextMenu.ids });
+                  setSelection({ kind: contextMenu.kind, ids: contextMenu.ids }, true);
                   setTool('scale');
                   setContextMenu(null);
                 }}
@@ -6349,7 +6359,7 @@ export function CompartmentDesignView({
                 <button
                   type="button"
                   onClick={() => {
-                    setSelection(null);
+                    setSelection(null, true);
                     setContextMenu(null);
                   }}
                   className="w-full px-3 py-1.5 text-left hover:bg-[#c9dfc0] text-[#39573f] flex items-center gap-2 cursor-pointer"
@@ -6595,7 +6605,7 @@ export function CompartmentDesignView({
                       <button
                         type="button"
                         onClick={() =>
-                          setSelection({ kind: 'edge', ids: unfoldResult.uncutLoopEdgeIds })
+                          setSelection({ kind: 'edge', ids: unfoldResult.uncutLoopEdgeIds }, true)
                         }
                         className="px-2.5 py-1.5 text-[11px] font-semibold bg-[#e6f0e1] border border-[#b89543]/60 text-[#6c4f13] hover:bg-[#efe1b8] rounded-lg cursor-pointer"
                       >
@@ -7828,7 +7838,7 @@ export function CompartmentDesignView({
                     return (
                       <div
                         key={c.id}
-                        onClick={() => !isConfirmed && setSelection({ kind: 'circle', id: c.id })}
+                        onClick={() => !isConfirmed && setSelection({ kind: 'circle', id: c.id }, true)}
                         className={`p-2 border rounded space-y-1.5 text-[11px] cursor-pointer ${
                           active ? 'bg-indigo-50 border-indigo-400' : 'bg-[#e6f0e1] border-[#478433]/38'
                         }`}
@@ -8144,7 +8154,7 @@ export function CompartmentDesignView({
                     return (
                       <div
                         key={rc.id}
-                        onClick={() => !isConfirmed && setSelection({ kind: 'rect', id: rc.id })}
+                        onClick={() => !isConfirmed && setSelection({ kind: 'rect', id: rc.id }, true)}
                         className={`p-2 border rounded space-y-1.5 text-[11px] cursor-pointer ${
                           active ? 'bg-indigo-50 border-indigo-400' : 'bg-[#e6f0e1] border-[#478433]/38'
                         }`}
@@ -9322,7 +9332,7 @@ export function CompartmentDesignView({
                     <div className="flex items-center justify-between gap-2">
                       <button
                         type="button"
-                        onClick={() => setSelection({ kind: 'mesh', id: m.id })}
+                        onClick={() => setSelection({ kind: 'mesh', id: m.id }, true)}
                         className={`font-semibold truncate text-left cursor-pointer ${
                           selection?.kind === 'mesh' && selection.id === m.id
                             ? 'text-indigo-700 underline'

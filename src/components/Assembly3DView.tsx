@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import {
   Play,
   Pause,
@@ -48,7 +47,9 @@ import {
   buildBox3DScene,
   Mat4,
   SlabSpec,
+  transformNormal,
   transformPoint,
+  UvQuad,
   Vec3,
 } from '../engine/box3dGeometry';
 import {
@@ -64,7 +65,11 @@ import {
   getWrapTemplateLayout,
   renderWrapTextureToCanvas,
 } from '../engine/wrapUvEngine';
-import { createPaperPbrTextures, PaperPbrTextureSet } from '../engine/paperMaterials';
+import {
+  createPaperPbrTextures,
+  createStudioSoftboxEnvironment,
+  PaperPbrTextureSet,
+} from '../engine/paperMaterials';
 import {
   AA_MODE_OPTIONS,
   AaMode,
@@ -126,6 +131,114 @@ const SLAB_EDGE_PAIRS: Array<[number, number]> = [
   [4, 5], [5, 6], [6, 7], [7, 4],
   [0, 4], [1, 5], [2, 6], [3, 7],
 ];
+
+const LOCAL_FACE_NORMALS: ReadonlyArray<Vec3> = [
+  { x: 0, y: -1, z: 0 }, // 0: Bottom (-Y)
+  { x: 0, y: 1, z: 0 },  // 1: Top (+Y)
+  { x: 0, y: 0, z: -1 }, // 2: Back (-Z)
+  { x: 0, y: 0, z: 1 },  // 3: Front (+Z)
+  { x: -1, y: 0, z: 0 }, // 4: Left (-X)
+  { x: 1, y: 0, z: 0 },  // 5: Right (+X)
+];
+
+function bilerpUv(corners: UvQuad, s: number, t: number): [number, number] {
+  const w00 = (1 - s) * (1 - t);
+  const w10 = s * (1 - t);
+  const w11 = s * t;
+  const w01 = (1 - s) * t;
+  return [
+    corners[0][0] * w00 + corners[1][0] * w10 + corners[2][0] * w11 + corners[3][0] * w01,
+    corners[0][1] * w00 + corners[1][1] * w10 + corners[2][1] * w11 + corners[3][1] * w01,
+  ];
+}
+
+interface BevelEdgeTopology {
+  cornerA: number;
+  cornerB: number;
+  faceA: 0 | 1 | 2 | 3 | 4 | 5;
+  slotA0: number;
+  slotA1: number;
+  faceB: 0 | 1 | 2 | 3 | 4 | 5;
+  slotB0: number;
+  slotB1: number;
+  outwardLocal: Vec3;
+}
+
+interface BevelCornerTopology {
+  corner: number;
+  faces: Array<{ faceIdx: 0 | 1 | 2 | 3 | 4 | 5; slot: number }>;
+  outwardLocal: Vec3;
+}
+
+const { BEVEL_EDGES, BEVEL_CORNERS } = (() => {
+  const edges: BevelEdgeTopology[] = [];
+  const edgeMap = new Map<
+    string,
+    Array<{ faceIdx: 0 | 1 | 2 | 3 | 4 | 5; slot0: number; slot1: number }>
+  >();
+
+  for (const f of FACE_ORDER) {
+    for (let s = 0; s < 4; s++) {
+      const sNext = (s + 1) % 4;
+      const ca = f.idx[s];
+      const cb = f.idx[sNext];
+      const minC = Math.min(ca, cb);
+      const maxC = Math.max(ca, cb);
+      const key = `${minC}:${maxC}`;
+      let list = edgeMap.get(key);
+      if (!list) {
+        list = [];
+        edgeMap.set(key, list);
+      }
+      list.push({
+        faceIdx: f.faceIdx,
+        slot0: ca === minC ? s : sNext,
+        slot1: ca === minC ? sNext : s,
+      });
+    }
+  }
+
+  edgeMap.forEach((list, key) => {
+    if (list.length !== 2) return;
+    const [caStr, cbStr] = key.split(':');
+    const a = list[0];
+    const b = list[1];
+    const nA = LOCAL_FACE_NORMALS[a.faceIdx];
+    const nB = LOCAL_FACE_NORMALS[b.faceIdx];
+    edges.push({
+      cornerA: Number(caStr),
+      cornerB: Number(cbStr),
+      faceA: a.faceIdx,
+      slotA0: a.slot0,
+      slotA1: a.slot1,
+      faceB: b.faceIdx,
+      slotB0: b.slot0,
+      slotB1: b.slot1,
+      outwardLocal: { x: nA.x + nB.x, y: nA.y + nB.y, z: nA.z + nB.z },
+    });
+  });
+
+  const corners: BevelCornerTopology[] = [];
+  for (let c = 0; c < 8; c++) {
+    const faces: Array<{ faceIdx: 0 | 1 | 2 | 3 | 4 | 5; slot: number }> = [];
+    let ox = 0;
+    let oy = 0;
+    let oz = 0;
+    for (const f of FACE_ORDER) {
+      const slot = f.idx.indexOf(c);
+      if (slot >= 0) {
+        faces.push({ faceIdx: f.faceIdx, slot });
+        const n = LOCAL_FACE_NORMALS[f.faceIdx];
+        ox += n.x;
+        oy += n.y;
+        oz += n.z;
+      }
+    }
+    corners.push({ corner: c, faces, outwardLocal: { x: ox, y: oy, z: oz } });
+  }
+
+  return { BEVEL_EDGES: edges, BEVEL_CORNERS: corners };
+})();
 
 function mat4ToThree(m: Mat4, out: THREE.Matrix4): THREE.Matrix4 {
   return out.set(
@@ -340,7 +453,7 @@ export function Assembly3DView({
     renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
     renderer.setSize(initW, initH);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
-    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMapping = THREE.AgXToneMapping;
     renderer.toneMappingExposure = initStudio.exposure;
     renderer.shadowMap.enabled = !isSoftwareGl;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -356,9 +469,7 @@ export function Assembly3DView({
       : null;
 
     const pmremGen = new THREE.PMREMGenerator(renderer);
-    const roomEnv = new RoomEnvironment();
-    const envRt = pmremGen.fromScene(roomEnv, 0.04);
-    roomEnv.dispose();
+    const envRt = createStudioSoftboxEnvironment(pmremGen);
     scene.environment = envRt.texture;
     scene.environmentIntensity = initStudio.envIntensity;
 
@@ -390,7 +501,12 @@ export function Assembly3DView({
       initW,
       initH,
       isSoftwareGl,
-      aaModeRef.current
+      aaModeRef.current,
+      {
+        enabled: true,
+        radius: Math.max(10, Math.min(44, sceneScaleRef * 0.14)),
+        intensity: 0.54,
+      }
     );
     setAaInfo(aaPipeline.getInfo());
 
@@ -423,8 +539,8 @@ export function Assembly3DView({
     keyLight.castShadow = !isSoftwareGl;
     keyLight.shadow.mapSize.set(2048, 2048);
     keyLight.shadow.radius = initStudio.shadowRadius;
-    keyLight.shadow.bias = -0.00025;
-    keyLight.shadow.normalBias = 0.06;
+    keyLight.shadow.bias = -0.00012;
+    keyLight.shadow.normalBias = 0.035;
     const sc = sceneScaleRef * 1.25;
     keyLight.shadow.camera.left = -sc;
     keyLight.shadow.camera.right = sc;
@@ -488,13 +604,13 @@ export function Assembly3DView({
       vertexColors: true,
       roughness: 1.0,
       roughnessMap: paperPbr.boardRoughness,
-      bumpMap: paperPbr.boardBump,
-      bumpScale: 0.022,
+      normalMap: paperPbr.boardNormal,
+      normalScale: new THREE.Vector2(0.45, 0.45),
       metalness: 0.0,
       ior: 1.46,
-      specularIntensity: 0.16,
-      sheen: 0.1,
-      sheenRoughness: 0.88,
+      specularIntensity: 0.12,
+      sheen: 0.025,
+      sheenRoughness: 0.92,
       sheenColor: new THREE.Color('#f4efe8'),
       envMapIntensity: initStudio.envIntensity,
     });
@@ -502,13 +618,13 @@ export function Assembly3DView({
       color: 0xfaf7ef,
       roughness: 1.0,
       roughnessMap: paperPbr.paperRoughness,
-      bumpMap: paperPbr.paperBump,
-      bumpScale: 0.012,
+      normalMap: paperPbr.paperNormal,
+      normalScale: new THREE.Vector2(0.32, 0.32),
       metalness: 0.0,
       ior: 1.45,
-      specularIntensity: 0.18,
-      sheen: 0.12,
-      sheenRoughness: 0.84,
+      specularIntensity: 0.14,
+      sheen: 0.03,
+      sheenRoughness: 0.9,
       sheenColor: new THREE.Color('#f7f2e8'),
       envMapIntensity: initStudio.envIntensity,
       side: THREE.DoubleSide,
@@ -897,8 +1013,8 @@ export function Assembly3DView({
       lightDist * Math.cos(el) * Math.cos(az)
     );
     ctx.keyLight.shadow.radius = studio.shadowRadius;
-    ctx.keyLight.shadow.bias = -0.00025;
-    ctx.keyLight.shadow.normalBias = 0.06;
+    ctx.keyLight.shadow.bias = -0.00012;
+    ctx.keyLight.shadow.normalBias = 0.035;
 
     ctx.fillLight.intensity = studio.fillIntensity;
     ctx.fillLight.position.set(
@@ -939,6 +1055,7 @@ export function Assembly3DView({
       ctx.keyLight.shadow.camera.updateProjectionMatrix();
       ctx.controls.minDistance = Math.max(30, sceneScaleRef * 0.22);
       ctx.controls.maxDistance = Math.max(2000, sceneScaleRef * 6.5);
+      ctx.aaPipeline.setAoRadius(Math.max(10, Math.min(44, sceneScaleRef * 0.14)));
     }
 
     ctx.requestRender();
@@ -1054,22 +1171,25 @@ export function Assembly3DView({
         }
 
         const isSatin = design.paperFinish === 'satin';
-        const envMul = isSatin ? studio.envIntensity * 1.15 : studio.envIntensity;
+        const isKraft = design.paperFinish === 'kraft';
+        const isLinen = design.paperFinish === 'linen';
+        const normAmt = isSatin ? 0.14 : isKraft ? 0.42 : isLinen ? 0.36 : 0.28;
+        const envMul = isSatin ? studio.envIntensity * 1.1 : studio.envIntensity;
         let mat = wrapMaterialsRef.current.get(t.id);
         if (!mat) {
           mat = new THREE.MeshPhysicalMaterial({
             map: tex,
             roughness: 1.0,
             roughnessMap: isSatin ? ctx.paperPbr.satinRoughness : ctx.paperPbr.paperRoughness,
-            bumpMap: isSatin ? ctx.paperPbr.satinBump : ctx.paperPbr.paperBump,
-            bumpScale: isSatin ? 0.006 : 0.012,
+            normalMap: isSatin ? ctx.paperPbr.satinNormal : ctx.paperPbr.paperNormal,
+            normalScale: new THREE.Vector2(normAmt, normAmt),
             metalness: 0.0,
             ior: isSatin ? 1.5 : 1.45,
-            specularIntensity: isSatin ? 0.42 : 0.16,
-            clearcoat: isSatin ? 0.12 : 0.0,
-            clearcoatRoughness: 0.42,
-            sheen: isSatin ? 0.0 : 0.1,
-            sheenRoughness: 0.85,
+            specularIntensity: isSatin ? 0.32 : 0.12,
+            clearcoat: isSatin ? 0.08 : 0.0,
+            clearcoatRoughness: 0.44,
+            sheen: isSatin ? 0.0 : 0.025,
+            sheenRoughness: 0.92,
             sheenColor: new THREE.Color('#f7f2e8'),
             envMapIntensity: envMul,
           });
@@ -1077,12 +1197,13 @@ export function Assembly3DView({
         } else {
           mat.roughness = 1.0;
           mat.roughnessMap = isSatin ? ctx.paperPbr.satinRoughness : ctx.paperPbr.paperRoughness;
-          mat.bumpMap = isSatin ? ctx.paperPbr.satinBump : ctx.paperPbr.paperBump;
-          mat.bumpScale = isSatin ? 0.006 : 0.012;
+          mat.normalMap = isSatin ? ctx.paperPbr.satinNormal : ctx.paperPbr.paperNormal;
+          mat.normalScale.set(normAmt, normAmt);
           mat.ior = isSatin ? 1.5 : 1.45;
-          mat.specularIntensity = isSatin ? 0.42 : 0.16;
-          mat.clearcoat = isSatin ? 0.12 : 0.0;
-          mat.sheen = isSatin ? 0.0 : 0.1;
+          mat.specularIntensity = isSatin ? 0.32 : 0.12;
+          mat.clearcoat = isSatin ? 0.08 : 0.0;
+          mat.clearcoatRoughness = 0.44;
+          mat.sheen = isSatin ? 0.0 : 0.025;
           mat.envMapIntensity = envMul;
           mat.map = tex;
           mat.needsUpdate = true;
@@ -1147,13 +1268,13 @@ export function Assembly3DView({
     ctx.flapLineMat.opacity = flapEdgeOpacity;
     ctx.compEdgeMat.opacity = compEdgeOpacity;
 
-    // 1. Build merged Box Slabs & Fine Edge Outlines
+    // 1. Build merged Box Slabs (with subtle micro-bevels) & Fine Edge Outlines
     const untexturedPos: number[] = [];
     const untexturedNorm: number[] = [];
     const untexturedCol: number[] = [];
     const texturedBuckets = new Map<
       WrapTargetId,
-      { pos: number[]; norm: number[]; uv: number[] }
+      { pos: number[]; norm: number[]; uv: number[]; uv1: number[] }
     >();
     const boardLinePos: number[] = [];
     const flapLinePos: number[] = [];
@@ -1168,18 +1289,18 @@ export function Assembly3DView({
     let minWorldY = 0;
 
     const untexturedUv: number[] = [];
-    const boardUvScale = 64; // 64mm per tile for authentic cardboard fiber scale
+    const boardUvScale = 32; // 32mm per tile for crisp 512px cellulose & board grain
 
-    const pushBoxUv = (p: Vec3, nx: number, ny: number, nz: number) => {
+    const pushTriplanarUv = (target: number[], p: Vec3, nx: number, ny: number, nz: number) => {
       const ax = Math.abs(nx);
       const ay = Math.abs(ny);
       const az = Math.abs(nz);
       if (ay >= ax && ay >= az) {
-        untexturedUv.push(p.x / boardUvScale, p.z / boardUvScale);
+        target.push(p.x / boardUvScale, p.z / boardUvScale);
       } else if (ax >= az) {
-        untexturedUv.push(p.z / boardUvScale, p.y / boardUvScale);
+        target.push(p.z / boardUvScale, p.y / boardUvScale);
       } else {
-        untexturedUv.push(p.x / boardUvScale, p.y / boardUvScale);
+        target.push(p.x / boardUvScale, p.y / boardUvScale);
       }
     };
 
@@ -1197,13 +1318,13 @@ export function Assembly3DView({
       untexturedPos.push(a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z);
       untexturedNorm.push(nx, ny, nz, nx, ny, nz, nx, ny, nz);
       untexturedCol.push(r, g, bl, r, g, bl, r, g, bl);
-      pushBoxUv(a, nx, ny, nz);
-      pushBoxUv(b, nx, ny, nz);
-      pushBoxUv(c, nx, ny, nz);
+      pushTriplanarUv(untexturedUv, a, nx, ny, nz);
+      pushTriplanarUv(untexturedUv, b, nx, ny, nz);
+      pushTriplanarUv(untexturedUv, c, nx, ny, nz);
     };
 
     const pushTexturedTri = (
-      bucket: { pos: number[]; norm: number[]; uv: number[] },
+      bucket: { pos: number[]; norm: number[]; uv: number[]; uv1: number[] },
       a: Vec3,
       b: Vec3,
       c: Vec3,
@@ -1217,6 +1338,61 @@ export function Assembly3DView({
       bucket.pos.push(a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z);
       bucket.norm.push(nx, ny, nz, nx, ny, nz, nx, ny, nz);
       bucket.uv.push(uva[0], uva[1], uvb[0], uvb[1], uvc[0], uvc[1]);
+      pushTriplanarUv(bucket.uv1, a, nx, ny, nz);
+      pushTriplanarUv(bucket.uv1, b, nx, ny, nz);
+      pushTriplanarUv(bucket.uv1, c, nx, ny, nz);
+    };
+
+    const getBucket = (target: WrapTargetId) => {
+      let bucket = texturedBuckets.get(target);
+      if (!bucket) {
+        bucket = { pos: [], norm: [], uv: [], uv1: [] };
+        texturedBuckets.set(target, bucket);
+      }
+      return bucket;
+    };
+
+    const emitOrientedTri = (
+      a: Vec3,
+      b: Vec3,
+      c: Vec3,
+      outwardHint: Vec3,
+      uvTarget: WrapTargetId | null,
+      uva: [number, number] | null,
+      uvb: [number, number] | null,
+      uvc: [number, number] | null,
+      cr: number,
+      cg: number,
+      cb: number
+    ) => {
+      pA.set(a.x, a.y, a.z);
+      pB.set(b.x, b.y, b.z);
+      pC.set(c.x, c.y, c.z);
+      e1.subVectors(pB, pA);
+      e2.subVectors(pC, pA);
+      nVec.crossVectors(e1, e2);
+      const len = nVec.length();
+      if (len < 1e-6) return;
+      nVec.divideScalar(len);
+
+      let v1 = b;
+      let v2 = c;
+      let uv1 = uvb;
+      let uv2 = uvc;
+      const dot = nVec.x * outwardHint.x + nVec.y * outwardHint.y + nVec.z * outwardHint.z;
+      if (dot < 0) {
+        nVec.negate();
+        v1 = c;
+        v2 = b;
+        uv1 = uvc;
+        uv2 = uvb;
+      }
+
+      if (uvTarget && uva && uv1 && uv2 && wrapMaterialsRef.current.has(uvTarget)) {
+        pushTexturedTri(getBucket(uvTarget), a, v1, v2, nVec.x, nVec.y, nVec.z, uva, uv1, uv2);
+      } else {
+        pushUntexturedTri(a, v1, v2, nVec.x, nVec.y, nVec.z, cr, cg, cb);
+      }
     };
 
     const pushSlabOutline = (slab: SlabSpec, corners: Vec3[]) => {
@@ -1254,41 +1430,188 @@ export function Assembly3DView({
       if (wireframe) continue;
 
       tmpCol.set(slab.color);
+      const sx = Math.abs(slab.x1 - slab.x0);
+      const sy = Math.abs(slab.y1 - slab.y0);
+      const sz = Math.abs(slab.z1 - slab.z0);
+      const minDim = Math.min(sx, sy, sz);
+
+      if (minDim < 0.65) {
+        // Ultra-thin sheets/liners use exact 6-quad slabs to avoid sub-pixel bevels
+        for (const f of FACE_ORDER) {
+          const w0 = worldCorners[f.idx[0]];
+          const w1 = worldCorners[f.idx[1]];
+          const w2 = worldCorners[f.idx[2]];
+          const w3 = worldCorners[f.idx[3]];
+
+          pA.set(w0.x, w0.y, w0.z);
+          pB.set(w1.x, w1.y, w1.z);
+          pC.set(w2.x, w2.y, w2.z);
+          e1.subVectors(pB, pA);
+          e2.subVectors(pC, pA);
+          nVec.crossVectors(e1, e2);
+          const len = nVec.length();
+          if (len < 1e-6) continue;
+          nVec.divideScalar(len);
+
+          const uvSpec = showWrapArtwork ? slab.uvFaces?.[f.faceIdx] : undefined;
+          if (uvSpec && wrapMaterialsRef.current.has(uvSpec.target)) {
+            const bucket = getBucket(uvSpec.target);
+            const [uv0, uv1, uv2, uv3] = uvSpec.corners;
+            pushTexturedTri(bucket, w0, w1, w2, nVec.x, nVec.y, nVec.z, uv0, uv1, uv2);
+            pushTexturedTri(bucket, w0, w2, w3, nVec.x, nVec.y, nVec.z, uv0, uv2, uv3);
+          } else {
+            const edgeMul = f.isEdge ? 0.985 : 1.0;
+            const cr = tmpCol.r * edgeMul;
+            const cg = tmpCol.g * edgeMul;
+            const cb = tmpCol.b * edgeMul;
+            pushUntexturedTri(w0, w1, w2, nVec.x, nVec.y, nVec.z, cr, cg, cb);
+            pushUntexturedTri(w0, w2, w3, nVec.x, nVec.y, nVec.z, cr, cg, cb);
+          }
+        }
+        continue;
+      }
+
+      // Micro-beveled slab (~0.22 mm chamfer catches real studio edge highlights)
+      const bevel = Math.min(0.22, minDim * 0.14);
+      const bx = slab.x1 >= slab.x0 ? bevel : -bevel;
+      const by = slab.y1 >= slab.y0 ? bevel : -bevel;
+      const bz = slab.z1 >= slab.z0 ? bevel : -bevel;
+
+      const faceInsetPts: Vec3[][] = new Array(6);
+      const faceInsetUvs: Array<Array<[number, number]> | null> = new Array(6).fill(null);
+      const faceOuterUvs: Array<Array<[number, number]> | null> = new Array(6).fill(null);
 
       for (const f of FACE_ORDER) {
-        const w0 = worldCorners[f.idx[0]];
-        const w1 = worldCorners[f.idx[1]];
-        const w2 = worldCorners[f.idx[2]];
-        const w3 = worldCorners[f.idx[3]];
+        const pts: Vec3[] = [];
+        for (let s = 0; s < 4; s++) {
+          const lc = localCorners[f.idx[s]];
+          let lx = lc.x;
+          let ly = lc.y;
+          let lz = lc.z;
+          if (f.faceIdx !== 4 && f.faceIdx !== 5) {
+            lx = lc.x === slab.x0 ? slab.x0 + bx : slab.x1 - bx;
+          }
+          if (f.faceIdx !== 0 && f.faceIdx !== 1) {
+            ly = lc.y === slab.y0 ? slab.y0 + by : slab.y1 - by;
+          }
+          if (f.faceIdx !== 2 && f.faceIdx !== 3) {
+            lz = lc.z === slab.z0 ? slab.z0 + bz : slab.z1 - bz;
+          }
+          pts.push(transformPoint(slab.m, { x: lx, y: ly, z: lz }));
+        }
+        faceInsetPts[f.faceIdx] = pts;
 
-        pA.set(w0.x, w0.y, w0.z);
-        pB.set(w1.x, w1.y, w1.z);
-        pC.set(w2.x, w2.y, w2.z);
+        const uvSpec = showWrapArtwork ? slab.uvFaces?.[f.faceIdx] : undefined;
+        if (uvSpec && wrapMaterialsRef.current.has(uvSpec.target)) {
+          const c0 = localCorners[f.idx[0]];
+          const c1 = localCorners[f.idx[1]];
+          const c3 = localCorners[f.idx[3]];
+          const lenU = Math.max(0.5, Math.hypot(c1.x - c0.x, c1.y - c0.y, c1.z - c0.z));
+          const lenV = Math.max(0.5, Math.hypot(c3.x - c0.x, c3.y - c0.y, c3.z - c0.z));
+          const du = Math.min(0.45, bevel / lenU);
+          const dv = Math.min(0.45, bevel / lenV);
+          faceInsetUvs[f.faceIdx] = [
+            bilerpUv(uvSpec.corners, du, dv),
+            bilerpUv(uvSpec.corners, 1 - du, dv),
+            bilerpUv(uvSpec.corners, 1 - du, 1 - dv),
+            bilerpUv(uvSpec.corners, du, 1 - dv),
+          ];
+          faceOuterUvs[f.faceIdx] = uvSpec.corners;
+        }
+
+        // Main flat face quad
+        const [q0, q1, q2, q3] = pts;
+        pA.set(q0.x, q0.y, q0.z);
+        pB.set(q1.x, q1.y, q1.z);
+        pC.set(q2.x, q2.y, q2.z);
         e1.subVectors(pB, pA);
         e2.subVectors(pC, pA);
         nVec.crossVectors(e1, e2);
         const len = nVec.length();
-        if (len < 1e-6) continue;
-        nVec.divideScalar(len);
-
-        const uvSpec = showWrapArtwork ? slab.uvFaces?.[f.faceIdx] : undefined;
-        if (uvSpec && wrapMaterialsRef.current.has(uvSpec.target)) {
-          let bucket = texturedBuckets.get(uvSpec.target);
-          if (!bucket) {
-            bucket = { pos: [], norm: [], uv: [] };
-            texturedBuckets.set(uvSpec.target, bucket);
+        if (len >= 1e-6) {
+          nVec.divideScalar(len);
+          const inUvs = faceInsetUvs[f.faceIdx];
+          if (uvSpec && inUvs) {
+            const bucket = getBucket(uvSpec.target);
+            pushTexturedTri(bucket, q0, q1, q2, nVec.x, nVec.y, nVec.z, inUvs[0], inUvs[1], inUvs[2]);
+            pushTexturedTri(bucket, q0, q2, q3, nVec.x, nVec.y, nVec.z, inUvs[0], inUvs[2], inUvs[3]);
+          } else {
+            const edgeMul = f.isEdge ? 0.985 : 1.0;
+            const cr = tmpCol.r * edgeMul;
+            const cg = tmpCol.g * edgeMul;
+            const cb = tmpCol.b * edgeMul;
+            pushUntexturedTri(q0, q1, q2, nVec.x, nVec.y, nVec.z, cr, cg, cb);
+            pushUntexturedTri(q0, q2, q3, nVec.x, nVec.y, nVec.z, cr, cg, cb);
           }
-          const [uv0, uv1, uv2, uv3] = uvSpec.corners;
-          pushTexturedTri(bucket, w0, w1, w2, nVec.x, nVec.y, nVec.z, uv0, uv1, uv2);
-          pushTexturedTri(bucket, w0, w2, w3, nVec.x, nVec.y, nVec.z, uv0, uv2, uv3);
-        } else {
-          const edgeMul = f.isEdge ? 0.92 : 1.0;
-          const cr = tmpCol.r * edgeMul;
-          const cg = tmpCol.g * edgeMul;
-          const cb = tmpCol.b * edgeMul;
-          pushUntexturedTri(w0, w1, w2, nVec.x, nVec.y, nVec.z, cr, cg, cb);
-          pushUntexturedTri(w0, w2, w3, nVec.x, nVec.y, nVec.z, cr, cg, cb);
         }
+      }
+
+      // 12 chamfer bevel strips
+      const bevColMul = 0.992;
+      const bCr = tmpCol.r * bevColMul;
+      const bCg = tmpCol.g * bevColMul;
+      const bCb = tmpCol.b * bevColMul;
+
+      for (const edge of BEVEL_EDGES) {
+        const pA0 = faceInsetPts[edge.faceA][edge.slotA0];
+        const pA1 = faceInsetPts[edge.faceA][edge.slotA1];
+        const pB1 = faceInsetPts[edge.faceB][edge.slotB1];
+        const pB0 = faceInsetPts[edge.faceB][edge.slotB0];
+        const hint = transformNormal(slab.m, edge.outwardLocal);
+
+        const uvA = showWrapArtwork ? slab.uvFaces?.[edge.faceA] : undefined;
+        const uvB = showWrapArtwork ? slab.uvFaces?.[edge.faceB] : undefined;
+        const preferB =
+          Boolean(uvB && wrapMaterialsRef.current.has(uvB.target)) &&
+          (!uvA || !wrapMaterialsRef.current.has(uvA.target) || (edge.faceB < 2 && edge.faceA >= 2));
+
+        let chosenTarget: WrapTargetId | null = null;
+        let ua0: [number, number] | null = null;
+        let ua1: [number, number] | null = null;
+        let ub1: [number, number] | null = null;
+        let ub0: [number, number] | null = null;
+
+        if (preferB && uvB && faceInsetUvs[edge.faceB] && faceOuterUvs[edge.faceB]) {
+          chosenTarget = uvB.target;
+          ub0 = faceInsetUvs[edge.faceB]![edge.slotB0];
+          ub1 = faceInsetUvs[edge.faceB]![edge.slotB1];
+          ua0 = faceOuterUvs[edge.faceB]![edge.slotB0];
+          ua1 = faceOuterUvs[edge.faceB]![edge.slotB1];
+        } else if (uvA && wrapMaterialsRef.current.has(uvA.target) && faceInsetUvs[edge.faceA] && faceOuterUvs[edge.faceA]) {
+          chosenTarget = uvA.target;
+          ua0 = faceInsetUvs[edge.faceA]![edge.slotA0];
+          ua1 = faceInsetUvs[edge.faceA]![edge.slotA1];
+          ub0 = faceOuterUvs[edge.faceA]![edge.slotA0];
+          ub1 = faceOuterUvs[edge.faceA]![edge.slotA1];
+        }
+
+        emitOrientedTri(pA0, pA1, pB1, hint, chosenTarget, ua0, ua1, ub1, bCr, bCg, bCb);
+        emitOrientedTri(pA0, pB1, pB0, hint, chosenTarget, ua0, ub1, ub0, bCr, bCg, bCb);
+      }
+
+      // 8 corner bevel triangles
+      for (const corner of BEVEL_CORNERS) {
+        const f0 = corner.faces[0];
+        const f1 = corner.faces[1];
+        const f2 = corner.faces[2];
+        const p0 = faceInsetPts[f0.faceIdx][f0.slot];
+        const p1 = faceInsetPts[f1.faceIdx][f1.slot];
+        const p2 = faceInsetPts[f2.faceIdx][f2.slot];
+        const hint = transformNormal(slab.m, corner.outwardLocal);
+
+        let chosenTarget: WrapTargetId | null = null;
+        let cornerUv: [number, number] | null = null;
+        if (showWrapArtwork) {
+          for (const cf of corner.faces) {
+            const spec = slab.uvFaces?.[cf.faceIdx];
+            if (spec && wrapMaterialsRef.current.has(spec.target) && faceOuterUvs[cf.faceIdx]) {
+              chosenTarget = spec.target;
+              cornerUv = faceOuterUvs[cf.faceIdx]![cf.slot];
+              if (cf.faceIdx < 2) break;
+            }
+          }
+        }
+        emitOrientedTri(p0, p1, p2, hint, chosenTarget, cornerUv, cornerUv, cornerUv, bCr, bCg, bCb);
       }
     }
 
@@ -1313,6 +1636,7 @@ export function Assembly3DView({
         geo.setAttribute('position', new THREE.Float32BufferAttribute(bucket.pos, 3));
         geo.setAttribute('normal', new THREE.Float32BufferAttribute(bucket.norm, 3));
         geo.setAttribute('uv', new THREE.Float32BufferAttribute(bucket.uv, 2));
+        geo.setAttribute('uv1', new THREE.Float32BufferAttribute(bucket.uv1, 2));
         const mesh = new THREE.Mesh(geo, mat);
         mesh.castShadow = true;
         mesh.receiveShadow = true;
@@ -1433,13 +1757,13 @@ export function Assembly3DView({
               color: body.colorHex,
               roughness: 1.0,
               roughnessMap: ctx.paperPbr.paperRoughness,
-              bumpMap: ctx.paperPbr.paperBump,
-              bumpScale: 0.01,
+              normalMap: ctx.paperPbr.paperNormal,
+              normalScale: new THREE.Vector2(0.32, 0.32),
               metalness: 0.0,
               ior: 1.45,
-              specularIntensity: 0.18,
-              sheen: 0.12,
-              sheenRoughness: 0.84,
+              specularIntensity: 0.14,
+              sheen: 0.03,
+              sheenRoughness: 0.9,
               sheenColor: new THREE.Color('#f7f2e8'),
               envMapIntensity: studioRef.current.envIntensity,
               side: paperT >= 0.35 ? THREE.FrontSide : THREE.DoubleSide,
@@ -1503,15 +1827,29 @@ export function Assembly3DView({
                     basis.origin.z + basis.uAxis.z * lx + basis.vAxis.z * ly + basis.normal.z * lz
                   );
                 }
-                const uvAttr = sheetGeo.getAttribute('uv');
-                if (uvAttr) {
-                  for (let i = 0; i < uvAttr.count; i++) {
-                    uvAttr.setXY(i, uvAttr.getX(i) / 64, uvAttr.getY(i) / 64);
-                  }
-                  uvAttr.needsUpdate = true;
-                }
                 posAttr.needsUpdate = true;
                 sheetGeo.computeVertexNormals();
+                const normAttr = sheetGeo.getAttribute('normal');
+                const uv1Arr = new Float32Array(posAttr.count * 2);
+                for (let i = 0; i < posAttr.count; i++) {
+                  const px = posAttr.getX(i);
+                  const py = posAttr.getY(i);
+                  const pz = posAttr.getZ(i);
+                  const nx = normAttr ? Math.abs(normAttr.getX(i)) : 0;
+                  const ny = normAttr ? Math.abs(normAttr.getY(i)) : 1;
+                  const nz = normAttr ? Math.abs(normAttr.getZ(i)) : 0;
+                  if (ny >= nx && ny >= nz) {
+                    uv1Arr[i * 2] = px / 32;
+                    uv1Arr[i * 2 + 1] = pz / 32;
+                  } else if (nx >= nz) {
+                    uv1Arr[i * 2] = pz / 32;
+                    uv1Arr[i * 2 + 1] = py / 32;
+                  } else {
+                    uv1Arr[i * 2] = px / 32;
+                    uv1Arr[i * 2 + 1] = py / 32;
+                  }
+                }
+                sheetGeo.setAttribute('uv1', new THREE.BufferAttribute(uv1Arr, 2));
                 const fMesh = new THREE.Mesh(sheetGeo, bodyMat);
                 fMesh.castShadow = true;
                 fMesh.receiveShadow = true;
