@@ -42,7 +42,10 @@ export interface Vec3 {
 const EPS = 1e-4;
 
 export function getCavityInteriorBounds(params: BoxParams) {
-  const boardT = params.style === 'rte' ? Math.min(params.boardThickness, 1.2) : params.boardThickness;
+  const boardT =
+    params.style === 'rte' || params.style === 'bag'
+      ? Math.min(params.boardThickness, 1.2)
+      : params.boardThickness;
   const clearance = Math.max(0.5, Math.min(2.5, params.fitClearance || 0.8));
   const innerL = Math.max(20, params.length - clearance * 2);
   const innerW = Math.max(20, params.width - clearance * 2);

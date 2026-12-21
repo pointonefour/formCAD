@@ -22,6 +22,7 @@ interface DielineViewportProps {
 const LAYER_META: Array<{ id: LayerName; label: string; colorClass: string; strokeLight: string; strokeDark: string; primary?: boolean }> = [
   { id: 'CUT', label: 'Cut', colorClass: 'bg-red-600', strokeLight: '#DC2626', strokeDark: '#F87171', primary: true },
   { id: 'CREASE', label: 'Crease', colorClass: 'bg-blue-600', strokeLight: '#2563EB', strokeDark: '#60A5FA', primary: true },
+  { id: 'FOLD', label: 'Fold', colorClass: 'bg-violet-600', strokeLight: '#7C3AED', strokeDark: '#A78BFA', primary: true },
   { id: 'V_GROOVE', label: 'V-Groove', colorClass: 'bg-cyan-600', strokeLight: '#0891B2', strokeDark: '#22D3EE', primary: true },
   { id: 'WRAP_CUT', label: 'Wrap', colorClass: 'bg-amber-600', strokeLight: '#D97706', strokeDark: '#FBBF24', primary: true },
   { id: 'ADVERT_ZONE', label: 'Advert Zone', colorClass: 'bg-emerald-600', strokeLight: '#16A34A', strokeDark: '#4ADE80' },
@@ -187,6 +188,7 @@ export function DielineViewport({
 
   const dashFor = (layer: LayerName) => {
     if (layer === 'CREASE') return `${baseStroke * 5} ${baseStroke * 3}`;
+    if (layer === 'FOLD') return `${baseStroke * 2.4} ${baseStroke * 1.9}`;
     if (layer === 'V_GROOVE') return `${baseStroke * 6} ${baseStroke * 2} ${baseStroke * 1.5} ${baseStroke * 2}`;
     if (layer === 'ADVERT_ZONE') return `${baseStroke * 4} ${baseStroke * 2.5}`;
     if (layer === 'BLEED') return `${baseStroke * 1.5} ${baseStroke * 2.5}`;

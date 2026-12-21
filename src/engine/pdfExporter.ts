@@ -15,6 +15,7 @@ const PDF_LAYER_STYLE: Record<
 > = {
   CUT: { rgb: [0.863, 0.149, 0.149], strokeWidthMm: 0.35, label: 'CUT (Through Cut)' },
   CREASE: { rgb: [0.145, 0.388, 0.922], strokeWidthMm: 0.25, dashMm: [4, 2.5], label: 'CREASE (Fold Score)' },
+  FOLD: { rgb: [0.486, 0.227, 0.929], strokeWidthMm: 0.24, dashMm: [2.2, 1.8], label: 'FOLD (Paper Fold Axis)' },
   V_GROOVE: { rgb: [0.031, 0.569, 0.698], strokeWidthMm: 0.22, dashMm: [5, 1.8, 1.2, 1.8], label: 'V_GROOVE (Milled Kerf)' },
   WRAP_CUT: { rgb: [0.851, 0.467, 0.024], strokeWidthMm: 0.30, label: 'WRAP_CUT (Overwrap Sheet)' },
   ADVERT_ZONE: { rgb: [0.086, 0.639, 0.290], strokeWidthMm: 0.25, dashMm: [3, 2], label: 'ADVERT_ZONE (Artwork Safe)' },
@@ -29,6 +30,7 @@ const LAYER_ORDER: LayerName[] = [
   'WRAP_CUT',
   'ADVERT_ZONE',
   'V_GROOVE',
+  'FOLD',
   'CREASE',
   'CUT',
   'DIMENSIONS',
@@ -196,6 +198,7 @@ export function exportToPdf(
     WRAP_CUT: [],
     ADVERT_ZONE: [],
     V_GROOVE: [],
+    FOLD: [],
     CREASE: [],
     CUT: [],
     DIMENSIONS: [],

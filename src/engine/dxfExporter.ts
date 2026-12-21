@@ -15,6 +15,7 @@ export interface ExportOptions {
 const DXF_LAYER_CONFIG: Record<LayerName, { color: number; ltype: string }> = {
   CUT: { color: 1, ltype: 'CONTINUOUS' },
   CREASE: { color: 5, ltype: 'DASHED' },
+  FOLD: { color: 200, ltype: 'DASHED' },
   V_GROOVE: { color: 4, ltype: 'DASHDOT' },
   WRAP_CUT: { color: 30, ltype: 'CONTINUOUS' },
   ADVERT_ZONE: { color: 3, ltype: 'DASHED' },

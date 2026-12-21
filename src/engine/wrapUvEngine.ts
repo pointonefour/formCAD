@@ -6,7 +6,8 @@ import {
   WrapSurfaceDesign,
   WrapTargetId,
 } from '../types/dieline';
-import { computeDrawerMetrics, computeRteMetrics } from './presets';
+import { getAdjustedImageCanvas, hasActiveImageAdjustments } from './imageAdjustments';
+import { computeBagMetrics, computeDrawerMetrics, computeRteMetrics } from './presets';
 
 export interface WrapUvPanel {
   id: string;
@@ -79,6 +80,11 @@ export function createDefaultWrapDesigns(): WrapDesignMap {
       paperFinish: 'matte',
       elements: [],
     },
+    bag: {
+      paperColor: '#F3EFE6',
+      paperFinish: 'matte',
+      elements: [],
+    },
   };
 }
 
@@ -87,6 +93,9 @@ export function getAvailableWrapTargets(
 ): Array<{ id: WrapTargetId; label: string; partCode: string }> {
   if (style === 'rte') {
     return [{ id: 'carton', label: 'Carton Print Sheet', partCode: 'CARTON-01' }];
+  }
+  if (style === 'bag') {
+    return [{ id: 'bag', label: 'Paper Bag Sheet', partCode: 'BAG-01' }];
   }
   if (style === 'telescoping') {
     return [
@@ -497,6 +506,143 @@ export function getWrapTemplateLayout(
     };
   }
 
+  if (params.style === 'bag') {
+    const m = computeBagMetrics(params);
+    const wingDx = Math.min(m.botFlapH, m.pFront * 0.48);
+    const xLeftCrease = m.glueLap > 0 ? m.x0 : m.x1;
+    const outline: Array<[number, number]> =
+      m.glueLap > 0
+        ? [
+            [m.x0, m.yTopEdge + m.glueTaper],
+            [m.x1, m.yTopEdge],
+            [m.x5, m.yTopEdge],
+            [m.x5, m.yBotEdge],
+            [m.x1, m.yBotEdge],
+            [m.x0, m.yBotEdge - m.glueTaper],
+          ]
+        : [
+            [m.x1, m.yTopEdge],
+            [m.x5, m.yTopEdge],
+            [m.x5, m.yBotEdge],
+            [m.x1, m.yBotEdge],
+          ];
+
+    return {
+      targetId: 'bag',
+      title: 'Gusseted Paper Bag Sheet',
+      partCode: 'BAG-01',
+      sheetWidth: m.totalW,
+      sheetHeight: m.totalH,
+      bleed: params.bleed,
+      turnIn: m.cuffH,
+      wrapOutline: outline,
+      foldLines: [
+        ...(m.glueLap > 0
+          ? [[m.x1, m.yTopEdge, m.x1, m.yBotEdge] as [number, number, number, number]]
+          : []),
+        [m.x2, m.yTopEdge, m.x2, m.yBotEdge],
+        [m.x3, m.yTopEdge, m.x3, m.yBotEdge],
+        [m.x4, m.yTopEdge, m.x4, m.yBotEdge],
+        [m.xMidR, m.yTopEdge, m.xMidR, m.yBotEdge],
+        [m.xMidL, m.yTopEdge, m.xMidL, m.yBotEdge],
+        [xLeftCrease, m.yTopCrease, m.x5, m.yTopCrease],
+        [xLeftCrease, m.yGussetFlat, m.x5, m.yGussetFlat],
+        [xLeftCrease, m.yBotCrease, m.x5, m.yBotCrease],
+        [m.xMidR, m.yGussetFlat, m.x2, m.yBotCrease],
+        [m.xMidR, m.yGussetFlat, m.x3, m.yBotCrease],
+        [m.x2, m.yBotCrease, m.x2 - wingDx, m.yBotEdge],
+        [m.x3, m.yBotCrease, m.x3 + wingDx, m.yBotEdge],
+        [m.xMidL, m.yGussetFlat, m.x4, m.yBotCrease],
+        [m.xMidL, m.yGussetFlat, m.x5, m.yBotCrease],
+        [m.x4, m.yBotCrease, m.x4 - wingDx, m.yBotEdge],
+        [m.x1, m.yBotCrease, m.x1 + wingDx, m.yBotEdge],
+      ],
+      panels: [
+        {
+          id: 'front',
+          label: 'Front Face',
+          role: 'front',
+          x: m.x1,
+          y: m.yTopCrease,
+          w: m.pFront,
+          h: m.bodyH,
+          advertInset: 6,
+          uprightRotation: 0,
+        },
+        {
+          id: 'right',
+          label: 'Right Gusset',
+          role: 'right',
+          x: m.x2,
+          y: m.yTopCrease,
+          w: m.pGusset,
+          h: m.bodyH,
+          advertInset: 4,
+          uprightRotation: 0,
+        },
+        {
+          id: 'back',
+          label: 'Back Face',
+          role: 'back',
+          x: m.x3,
+          y: m.yTopCrease,
+          w: m.pFront,
+          h: m.bodyH,
+          advertInset: 6,
+          uprightRotation: 0,
+        },
+        {
+          id: 'left',
+          label: 'Left Gusset',
+          role: 'left',
+          x: m.x4,
+          y: m.yTopCrease,
+          w: m.pGusset,
+          h: m.bodyH,
+          advertInset: 4,
+          uprightRotation: 0,
+        },
+        {
+          id: 'cuff',
+          label: 'Top Cuff',
+          role: 'top',
+          x: m.x1,
+          y: m.yTopEdge,
+          w: m.pFront,
+          h: m.cuffH,
+          advertInset: 3,
+          uprightRotation: 180,
+        },
+        {
+          id: 'bottom',
+          label: 'Bottom Flap',
+          role: 'bottom',
+          x: m.x1,
+          y: m.yBotCrease,
+          w: m.pFront,
+          h: m.botFlapH,
+          advertInset: 3,
+          uprightRotation: 0,
+        },
+        ...(m.glueLap > 0
+          ? [
+              {
+                id: 'glue',
+                label: 'Side Glue Flap',
+                role: 'flap' as const,
+                x: m.x0,
+                y: m.yTopCrease,
+                w: m.glueLap,
+                h: m.bodyH,
+                advertInset: 2,
+                uprightRotation: 0,
+              },
+            ]
+          : []),
+      ],
+    };
+  }
+
   if (params.style === 'telescoping') {
     if (targetId === 'lid') {
       const lidInnerOffset = T + wT + clear;
@@ -799,14 +945,19 @@ export function buildSampleWrapDesign(
   layout: WrapTemplateLayout
 ): WrapSurfaceDesign {
   const heroPanel =
-    (params.style === 'rte'
+    (params.style === 'rte' || params.style === 'bag'
       ? layout.panels.find((p) => p.role === 'front')
       : layout.panels.find((p) => p.role === 'top')) ??
     layout.panels.find((p) => p.role === 'front') ??
     layout.panels[0];
 
   const frontPanel = layout.panels.find(
-    (p) => (params.style === 'rte' ? p.role === 'top' : p.role === 'front') && p.id !== heroPanel?.id
+    (p) =>
+      (params.style === 'rte'
+        ? p.role === 'top'
+        : params.style === 'bag'
+          ? p.role === 'back'
+          : p.role === 'front') && p.id !== heroPanel?.id
   );
   const spinePanel = layout.panels.find((p) => p.role === 'spine');
 
@@ -1055,7 +1206,10 @@ export function renderWrapTextureToCanvas(
       if (img && img.complete && img.naturalWidth > 0) {
         ctx.imageSmoothingEnabled = true;
         ctx.imageSmoothingQuality = 'high';
-        ctx.drawImage(img, -el.width / 2, -el.height / 2, el.width, el.height);
+        const source = hasActiveImageAdjustments(el.imageAdjustments)
+          ? getAdjustedImageCanvas(img, el.imageAdjustments) ?? img
+          : img;
+        ctx.drawImage(source, -el.width / 2, -el.height / 2, el.width, el.height);
       }
     } else if (el.kind === 'text' && el.text) {
       // Render in true canvas pixel space so browsers perform full high-res glyph rasterization
@@ -1066,6 +1220,147 @@ export function renderWrapTextureToCanvas(
       const weight = el.fontWeight ?? '600';
       const family = el.fontFamily ?? 'Plus Jakarta Sans, sans-serif';
       ctx.fillStyle = el.color;
+      ctx.font = `${weight} ${fontSizePx.toFixed(2)}px ${family}`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+
+      const spacingPx = (el.letterSpacing ?? 0) * pxPerMm;
+      if (Math.abs(spacingPx) > 0.25) {
+        const chars = Array.from(el.text);
+        const widths = chars.map((c) => ctx.measureText(c).width);
+        const totalW =
+          widths.reduce((a, b) => a + b, 0) + spacingPx * Math.max(0, chars.length - 1);
+        let cursor = -totalW / 2;
+        for (let i = 0; i < chars.length; i++) {
+          ctx.fillText(chars[i], cursor + widths[i] / 2, 0);
+          cursor += widths[i] + spacingPx;
+        }
+      } else {
+        ctx.fillText(el.text, 0, 0);
+      }
+    }
+
+    ctx.restore();
+  }
+
+  ctx.restore();
+}
+
+const imageSilhouetteMaskCache = new WeakMap<HTMLImageElement, HTMLCanvasElement>();
+
+function getAlphaSilhouetteCanvas(img: HTMLImageElement): HTMLCanvasElement | null {
+  if (!img.complete || img.naturalWidth <= 0) return null;
+  const cached = imageSilhouetteMaskCache.get(img);
+  if (cached) return cached;
+
+  const maxSpan = 1024;
+  const scale = Math.min(1, maxSpan / Math.max(img.naturalWidth, img.naturalHeight));
+  const w = Math.max(1, Math.round(img.naturalWidth * scale));
+  const h = Math.max(1, Math.round(img.naturalHeight * scale));
+  const mask = document.createElement('canvas');
+  mask.width = w;
+  mask.height = h;
+  const mctx = mask.getContext('2d');
+  if (!mctx) return null;
+
+  mctx.drawImage(img, 0, 0, w, h);
+  mctx.globalCompositeOperation = 'source-in';
+  mctx.fillStyle = '#ffffff';
+  mctx.fillRect(0, 0, w, h);
+  mctx.globalCompositeOperation = 'source-over';
+  imageSilhouetteMaskCache.set(img, mask);
+  return mask;
+}
+
+/**
+ * Renders a grayscale coverage mask of printed ink elements (images, logos, SVGs, text, bands)
+ * on UV channel 0 so 3D PBR shaders give printed areas a plasticy low-roughness clearcoat
+ * and subtle raised relief while leaving bare paper natural and fibrous.
+ */
+export function renderWrapPrintMaskToCanvas(
+  canvas: HTMLCanvasElement,
+  layout: WrapTemplateLayout,
+  design: WrapSurfaceDesign,
+  imageMap: Map<string, HTMLImageElement>,
+  maxResolution = 1024
+): void {
+  const aspect = layout.sheetWidth / Math.max(1, layout.sheetHeight);
+  let pxW: number;
+  let pxH: number;
+  if (aspect >= 1) {
+    pxW = maxResolution;
+    pxH = Math.max(64, Math.round(maxResolution / aspect));
+  } else {
+    pxH = maxResolution;
+    pxW = Math.max(64, Math.round(maxResolution * aspect));
+  }
+
+  if (canvas.width !== pxW || canvas.height !== pxH) {
+    canvas.width = pxW;
+    canvas.height = pxH;
+  }
+
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+
+  ctx.save();
+  ctx.fillStyle = '#000000';
+  ctx.fillRect(0, 0, pxW, pxH);
+
+  if (design.elements.length === 0) {
+    ctx.restore();
+    return;
+  }
+
+  const pxPerMm = pxW / layout.sheetWidth;
+  ctx.translate(pxW / 2, pxH / 2);
+  ctx.scale(pxPerMm, pxPerMm);
+
+  for (const el of design.elements) {
+    ctx.save();
+    ctx.globalAlpha = Math.max(0, Math.min(1, el.opacity ?? 1));
+    ctx.translate(el.x, el.y);
+    ctx.rotate(((el.rotation || 0) * Math.PI) / 180);
+
+    if (el.kind === 'rect') {
+      ctx.fillStyle = '#ffffff';
+      const r = el.borderRadius ?? 0;
+      if (r > 0) {
+        const hw = el.width / 2;
+        const hh = el.height / 2;
+        const rr = Math.min(r, hw, hh);
+        ctx.beginPath();
+        ctx.moveTo(-hw + rr, -hh);
+        ctx.lineTo(hw - rr, -hh);
+        ctx.quadraticCurveTo(hw, -hh, hw, -hh + rr);
+        ctx.lineTo(hw, hh - rr);
+        ctx.quadraticCurveTo(hw, hh, hw - rr, hh);
+        ctx.lineTo(-hw + rr, hh);
+        ctx.quadraticCurveTo(-hw, hh, -hw, hh - rr);
+        ctx.lineTo(-hw, -hh + rr);
+        ctx.quadraticCurveTo(-hw, -hh, -hw + rr, -hh);
+        ctx.closePath();
+        ctx.fill();
+      } else {
+        ctx.fillRect(-el.width / 2, -el.height / 2, el.width, el.height);
+      }
+    } else if (el.kind === 'image' && el.imageDataUrl) {
+      const img = imageMap.get(el.imageDataUrl);
+      if (img && img.complete && img.naturalWidth > 0) {
+        const silhouette = getAlphaSilhouetteCanvas(img);
+        if (silhouette) {
+          ctx.imageSmoothingEnabled = true;
+          ctx.imageSmoothingQuality = 'high';
+          ctx.drawImage(silhouette, -el.width / 2, -el.height / 2, el.width, el.height);
+        }
+      }
+    } else if (el.kind === 'text' && el.text) {
+      ctx.scale(1 / pxPerMm, 1 / pxPerMm);
+      const fontSizeMm = Math.max(1.5, el.fontSize ?? 10);
+      const fontSizePx = Math.max(4, fontSizeMm * pxPerMm);
+      const weight = el.fontWeight ?? '600';
+      const family = el.fontFamily ?? 'Plus Jakarta Sans, sans-serif';
+      ctx.fillStyle = '#ffffff';
       ctx.font = `${weight} ${fontSizePx.toFixed(2)}px ${family}`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';

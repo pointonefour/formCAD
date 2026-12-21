@@ -36,6 +36,7 @@ interface ExportModalProps {
 const ALL_LAYERS: Array<{ id: LayerName; label: string; desc: string }> = [
   { id: 'CUT', label: 'CUT (Red)', desc: 'Through-cut board perimeter & magnet/notch cutouts' },
   { id: 'CREASE', label: 'CREASE (Blue)', desc: 'Thickness-compensated fold & score axes' },
+  { id: 'FOLD', label: 'FOLD (Violet)', desc: 'Paper-craft gusset, tuck & flat-pack folding lines' },
   { id: 'V_GROOVE', label: 'V_GROOVE (Cyan)', desc: 'Milled V-groove kerf boundary lines' },
   { id: 'WRAP_CUT', label: 'WRAP_CUT (Amber)', desc: 'Overwrap paper contour & mitered turn-ins' },
   { id: 'ADVERT_ZONE', label: 'ADVERT_ZONE (Green)', desc: 'Printable artwork & advert safe margin on wrap sheet' },
@@ -73,6 +74,7 @@ export function ExportModal({
       new Set<LayerName>([
         'CUT',
         'CREASE',
+        'FOLD',
         'V_GROOVE',
         'WRAP_CUT',
         'ADVERT_ZONE',
@@ -195,6 +197,7 @@ export function ExportModal({
       const cutOnly = new Set<LayerName>();
       if (selectedLayers.has('CUT')) cutOnly.add('CUT');
       if (selectedLayers.has('CREASE')) cutOnly.add('CREASE');
+      if (selectedLayers.has('FOLD')) cutOnly.add('FOLD');
       if (selectedLayers.has('V_GROOVE')) cutOnly.add('V_GROOVE');
       if (selectedLayers.has('WRAP_CUT')) cutOnly.add('WRAP_CUT');
       return cutOnly;
@@ -746,7 +749,7 @@ export function ExportModal({
                   title="CAD Layers"
                   priority="low"
                   variant="card"
-                  summary={`${effectiveLayers.size}/8 active`}
+                  summary={`${effectiveLayers.size}/${ALL_LAYERS.length} active`}
                 >
                   <div className="space-y-1.5">
                     {ALL_LAYERS.map((layer) => {

@@ -150,6 +150,55 @@ export function exportToGlb(
         primByMat.set(matIdx, prim);
       }
 
+      if (slab.poly3D) {
+        const poly = slab.poly3D;
+        const nPts = poly.bot.length;
+        const wBot = poly.bot.map((c) => {
+          const w = transformPoint(slab.m, c);
+          return { x: w.x * unitScale, y: w.y * unitScale, z: w.z * unitScale };
+        });
+        const wTop = poly.top.map((c) => {
+          const w = transformPoint(slab.m, c);
+          return { x: w.x * unitScale, y: w.y * unitScale, z: w.z * unitScale };
+        });
+        const pushPolyTri = (a: Vec3, b: Vec3, c: Vec3) => {
+          const e1x = b.x - a.x;
+          const e1y = b.y - a.y;
+          const e1z = b.z - a.z;
+          const e2x = c.x - a.x;
+          const e2y = c.y - a.y;
+          const e2z = c.z - a.z;
+          const nx = e1y * e2z - e1z * e2y;
+          const ny = e1z * e2x - e1x * e2z;
+          const nz = e1x * e2y - e1y * e2x;
+          const nLen = Math.hypot(nx, ny, nz) || 1;
+          const baseVertex = prim!.positions.length / 3;
+          for (const p of [a, b, c]) {
+            prim!.positions.push(p.x, p.y, p.z);
+            prim!.normals.push(nx / nLen, ny / nLen, nz / nLen);
+            if (p.x < prim!.min[0]) prim!.min[0] = p.x;
+            if (p.y < prim!.min[1]) prim!.min[1] = p.y;
+            if (p.z < prim!.min[2]) prim!.min[2] = p.z;
+            if (p.x > prim!.max[0]) prim!.max[0] = p.x;
+            if (p.y > prim!.max[1]) prim!.max[1] = p.y;
+            if (p.z > prim!.max[2]) prim!.max[2] = p.z;
+          }
+          prim!.indices.push(baseVertex, baseVertex + 1, baseVertex + 2);
+          totalTriangles += 1;
+          totalVertices += 3;
+        };
+        for (let i = 1; i < nPts - 1; i++) {
+          pushPolyTri(wTop[0], wTop[i], wTop[i + 1]);
+          pushPolyTri(wBot[0], wBot[i + 1], wBot[i]);
+        }
+        for (let i = 0; i < nPts; i++) {
+          const j = (i + 1) % nPts;
+          pushPolyTri(wBot[i], wBot[j], wTop[j]);
+          pushPolyTri(wBot[i], wTop[j], wTop[i]);
+        }
+        continue;
+      }
+
       const corners = getSlabCorners(slab).map((c) => {
         const w = transformPoint(slab.m, c);
         return {
@@ -421,6 +470,51 @@ export function exportToObj(
     const objSlabs = objectMap.get(objName)!;
 
     for (const slab of objSlabs) {
+      if (slab.poly3D) {
+        const poly = slab.poly3D;
+        const nPts = poly.bot.length;
+        const wBot = poly.bot.map((c) => {
+          const w = transformPoint(slab.m, c);
+          return { x: w.x * unitScale, y: w.y * unitScale, z: w.z * unitScale };
+        });
+        const wTop = poly.top.map((c) => {
+          const w = transformPoint(slab.m, c);
+          return { x: w.x * unitScale, y: w.y * unitScale, z: w.z * unitScale };
+        });
+        const pushObjTri = (a: Vec3, b: Vec3, c: Vec3) => {
+          const e1x = b.x - a.x;
+          const e1y = b.y - a.y;
+          const e1z = b.z - a.z;
+          const e2x = c.x - a.x;
+          const e2y = c.y - a.y;
+          const e2z = c.z - a.z;
+          const nx = e1y * e2z - e1z * e2y;
+          const ny = e1z * e2x - e1x * e2z;
+          const nz = e1x * e2y - e1y * e2x;
+          const nLen = Math.hypot(nx, ny, nz) || 1;
+          const vStart = globalV;
+          for (const p of [a, b, c]) {
+            lines.push(`v ${p.x.toFixed(decimals)} ${p.y.toFixed(decimals)} ${p.z.toFixed(decimals)}`);
+            globalV++;
+            totalVertices++;
+          }
+          lines.push(`vn ${(nx / nLen).toFixed(5)} ${(ny / nLen).toFixed(5)} ${(nz / nLen).toFixed(5)}`);
+          const nIdx = globalN++;
+          lines.push(`f ${vStart}//${nIdx} ${vStart + 1}//${nIdx} ${vStart + 2}//${nIdx}`);
+          totalTriangles += 1;
+        };
+        for (let i = 1; i < nPts - 1; i++) {
+          pushObjTri(wTop[0], wTop[i], wTop[i + 1]);
+          pushObjTri(wBot[0], wBot[i + 1], wBot[i]);
+        }
+        for (let i = 0; i < nPts; i++) {
+          const j = (i + 1) % nPts;
+          pushObjTri(wBot[i], wBot[j], wTop[j]);
+          pushObjTri(wBot[i], wTop[j], wTop[i]);
+        }
+        continue;
+      }
+
       const corners = getSlabCorners(slab).map((c) => {
         const w = transformPoint(slab.m, c);
         return {

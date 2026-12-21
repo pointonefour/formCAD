@@ -115,6 +115,7 @@ function sanitizeRestoredSelection(
 const INITIAL_LAYERS = new Set<LayerName>([
   'CUT',
   'CREASE',
+  'FOLD',
   'V_GROOVE',
   'WRAP_CUT',
   'ADVERT_ZONE',
@@ -216,34 +217,47 @@ export default function App() {
   const clampedDrawerIndex =
     params.style === 'drawer' ? Math.max(0, Math.min(drawerCount - 1, activeDrawerIndex)) : 0;
 
-  // Persist workspace list + active tab selection to localStorage
-  useEffect(() => {
-    saveStoredWorkspace({ projects, activeProjectId });
-  }, [projects, activeProjectId]);
+  // Keep latest active editor snapshot in a ref so we can flush cleanly on tab switches / pagehide
+  const latestDocSnapshotRef = useRef({
+    activeProjectId,
+    activeView,
+    params,
+    scope,
+    wrapDesigns,
+    wrapTarget,
+    drawerSlots,
+    clampedDrawerIndex,
+    simProgress,
+  });
+  latestDocSnapshotRef.current = {
+    activeProjectId,
+    activeView,
+    params,
+    scope,
+    wrapDesigns,
+    wrapTarget,
+    drawerSlots,
+    clampedDrawerIndex,
+    simProgress,
+  };
 
-  // Sync active editor changes back into the active ProjectDocument in projects[]
-  useEffect(() => {
-    if (!activeProjectId) return;
-    if (skipSyncRef.current) {
-      skipSyncRef.current = false;
-      return;
-    }
-
-    setProjects((prev) => {
-      const idx = prev.findIndex((p) => p.id === activeProjectId);
+  const mergeActiveSnapshot = useCallback(
+    (prev: ProjectDocument[], snap = latestDocSnapshotRef.current): ProjectDocument[] => {
+      if (!snap.activeProjectId) return prev;
+      const idx = prev.findIndex((p) => p.id === snap.activeProjectId);
       if (idx < 0) return prev;
       const cur = prev[idx];
       const nextLastView: ProjectWorkspaceView =
-        activeView === 'home' ? cur.lastActiveView : activeView;
+        snap.activeView === 'home' ? cur.lastActiveView : snap.activeView;
 
       const docDataChanged =
-        cur.params !== params ||
-        cur.scope !== scope ||
-        cur.wrapDesigns !== wrapDesigns ||
-        cur.wrapTarget !== wrapTarget ||
-        cur.drawerSlots !== drawerSlots ||
-        cur.activeDrawerIndex !== clampedDrawerIndex ||
-        cur.simProgress !== simProgress;
+        cur.params !== snap.params ||
+        cur.scope !== snap.scope ||
+        cur.wrapDesigns !== snap.wrapDesigns ||
+        cur.wrapTarget !== snap.wrapTarget ||
+        cur.drawerSlots !== snap.drawerSlots ||
+        cur.activeDrawerIndex !== snap.clampedDrawerIndex ||
+        cur.simProgress !== snap.simProgress;
 
       if (!docDataChanged && cur.lastActiveView === nextLastView) {
         return prev;
@@ -252,19 +266,71 @@ export default function App() {
       const next = [...prev];
       next[idx] = {
         ...cur,
-        params,
-        scope,
-        wrapDesigns,
-        wrapTarget,
-        drawerSlots,
-        activeDrawerIndex: clampedDrawerIndex,
-        simProgress,
+        params: snap.params,
+        scope: snap.scope,
+        wrapDesigns: snap.wrapDesigns,
+        wrapTarget: snap.wrapTarget,
+        drawerSlots: snap.drawerSlots,
+        activeDrawerIndex: snap.clampedDrawerIndex,
+        simProgress: snap.simProgress,
         lastActiveView: nextLastView,
         updatedAt: docDataChanged ? new Date().toISOString() : cur.updatedAt,
         isDirty: docDataChanged ? true : cur.isDirty,
       };
       return next;
-    });
+    },
+    []
+  );
+
+  // Persist workspace list + active tab selection to localStorage (debounced to avoid 60fps serialization churn)
+  const latestWorkspaceRef = useRef({ projects, activeProjectId });
+  latestWorkspaceRef.current = { projects, activeProjectId };
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      saveStoredWorkspace({ projects, activeProjectId });
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [projects, activeProjectId]);
+
+  useEffect(() => {
+    const flushWorkspace = () => {
+      const ws = latestWorkspaceRef.current;
+      saveStoredWorkspace({
+        projects: mergeActiveSnapshot(ws.projects, latestDocSnapshotRef.current),
+        activeProjectId: ws.activeProjectId,
+      });
+    };
+    window.addEventListener('pagehide', flushWorkspace);
+    return () => {
+      window.removeEventListener('pagehide', flushWorkspace);
+      flushWorkspace();
+    };
+  }, [mergeActiveSnapshot]);
+
+  // Debounced sync of active editor changes back into projects[] so 60fps animations
+  // and continuous slider drags never trigger synchronous setState inside passive effects
+  const pendingSyncTimerRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (!activeProjectId) return;
+    if (skipSyncRef.current) {
+      skipSyncRef.current = false;
+      return;
+    }
+
+    if (pendingSyncTimerRef.current) {
+      window.clearTimeout(pendingSyncTimerRef.current);
+    }
+    pendingSyncTimerRef.current = window.setTimeout(() => {
+      pendingSyncTimerRef.current = null;
+      setProjects((prev) => mergeActiveSnapshot(prev));
+    }, 120);
+
+    return () => {
+      if (pendingSyncTimerRef.current) {
+        window.clearTimeout(pendingSyncTimerRef.current);
+        pendingSyncTimerRef.current = null;
+      }
+    };
   }, [
     activeProjectId,
     activeView,
@@ -275,22 +341,16 @@ export default function App() {
     drawerSlots,
     clampedDrawerIndex,
     simProgress,
+    mergeActiveSnapshot,
   ]);
 
-  // Keep drawerSlots populated when user increases drawers per sleeve
-  useEffect(() => {
-    if (params.style !== 'drawer') return;
-    setDrawerSlots((prev) => {
-      if (prev.length >= drawerCount) return prev;
-      const next = [...prev];
-      while (next.length < drawerCount) {
-        next.push(createDefaultDrawerSlot(params));
-      }
-      return next;
-    });
-    setActiveDrawerIndex((idx) => Math.max(0, Math.min(drawerCount - 1, idx)));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [params.style, drawerCount]);
+  const flushActiveProjectSync = useCallback(() => {
+    if (pendingSyncTimerRef.current) {
+      window.clearTimeout(pendingSyncTimerRef.current);
+      pendingSyncTimerRef.current = null;
+    }
+    setProjects((prev) => mergeActiveSnapshot(prev));
+  }, [mergeActiveSnapshot]);
 
   const activeSlot = useMemo<DrawerCompartmentConfig>(
     () => drawerSlots[clampedDrawerIndex] ?? drawerSlots[0],
@@ -454,9 +514,10 @@ export default function App() {
         return;
       }
 
+      flushActiveProjectSync();
       hydrateProject({ ...target, isOpen: true });
     },
-    [projects, activeProjectId, hydrateProject]
+    [projects, activeProjectId, flushActiveProjectSync, hydrateProject]
   );
 
   const handleCloseProject = useCallback(
@@ -823,43 +884,49 @@ export default function App() {
     pushCompartmentHistory();
     compartmentSelectionRef.current = null;
     setCompartmentSelection(null);
-    setPaperBodies((prev) => {
-      const nextColor = pickNextColorHex(prev);
-      const nextIdx = prev.length;
+    updateActiveSlot((slot) => {
+      const nextColor = pickNextColorHex(slot.paperBodies);
+      const nextIdx = slot.paperBodies.length;
       const newBody = createPaperCompartmentBody(params, nextIdx, {
         id: `body-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
         name: `Body ${nextIdx + 1}`,
         colorHex: nextColor,
       });
-      setActivePaperBodyId(newBody.id);
-      return [...prev, newBody];
+      return {
+        ...slot,
+        paperBodies: [...slot.paperBodies, newBody],
+        activePaperBodyId: newBody.id,
+      };
     });
-  }, [params, pickNextColorHex, pushCompartmentHistory, setPaperBodies, setActivePaperBodyId]);
+  }, [params, pickNextColorHex, pushCompartmentHistory, updateActiveSlot]);
 
   const handleDuplicatePaperBody = useCallback(
     (sourceId: string) => {
       pushCompartmentHistory();
       compartmentSelectionRef.current = null;
       setCompartmentSelection(null);
-      setPaperBodies((prev) => {
-        const idx = prev.findIndex((b) => b.id === sourceId);
-        if (idx < 0) return prev;
-        const src = prev[idx];
+      updateActiveSlot((slot) => {
+        const idx = slot.paperBodies.findIndex((b) => b.id === sourceId);
+        if (idx < 0) return slot;
+        const src = slot.paperBodies[idx];
         const copy = clonePaperBody(src);
         const dup: PaperCompartmentBody = {
           ...copy,
           id: `body-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
           name: `${src.name} Copy`,
-          colorHex: pickNextColorHex(prev),
+          colorHex: pickNextColorHex(slot.paperBodies),
           visible: true,
         };
-        setActivePaperBodyId(dup.id);
-        const out = [...prev];
+        const out = [...slot.paperBodies];
         out.splice(idx + 1, 0, dup);
-        return out;
+        return {
+          ...slot,
+          paperBodies: out,
+          activePaperBodyId: dup.id,
+        };
       });
     },
-    [pickNextColorHex, pushCompartmentHistory, setPaperBodies, setActivePaperBodyId]
+    [pickNextColorHex, pushCompartmentHistory, updateActiveSlot]
   );
 
   const handleUpdatePaperBodyMeta = useCallback(
@@ -882,23 +949,44 @@ export default function App() {
       pushCompartmentHistory();
       compartmentSelectionRef.current = null;
       setCompartmentSelection(null);
-      setPaperBodies((prev) => {
-        if (prev.length <= 1) return prev;
-        const filtered = prev.filter((b) => b.id !== id);
-        if (activePaperBody.id === id && filtered[0]) {
-          setActivePaperBodyId(filtered[0].id);
-        }
-        return filtered;
+      updateActiveSlot((slot) => {
+        if (slot.paperBodies.length <= 1) return slot;
+        const filtered = slot.paperBodies.filter((b) => b.id !== id);
+        const nextActiveId =
+          slot.activePaperBodyId === id && filtered[0]
+            ? filtered[0].id
+            : slot.activePaperBodyId;
+        return {
+          ...slot,
+          paperBodies: filtered,
+          activePaperBodyId: nextActiveId,
+        };
       });
     },
-    [paperBodies.length, activePaperBody.id, pushCompartmentHistory, setPaperBodies, setActivePaperBodyId]
+    [paperBodies.length, pushCompartmentHistory, updateActiveSlot]
   );
 
-  // Auto-resize untouched base compartment planes across all drawer slots when cavity dims change
-  useEffect(() => {
+  // Update params and synchronously keep drawerSlots & untouched base planes aligned (in event handler, not useEffect)
+  const handleChangeParams = useCallback((nextParams: BoxParams) => {
+    const prevParams = latestDocSnapshotRef.current.params;
+    setParams(nextParams);
+
+    const dimsChanged =
+      prevParams.length !== nextParams.length ||
+      prevParams.width !== nextParams.width ||
+      prevParams.height !== nextParams.height ||
+      prevParams.fitClearance !== nextParams.fitClearance;
+    const nextDrawerCount = getDrawerCount(nextParams);
+    const needDrawerExpand =
+      nextParams.style === 'drawer' &&
+      (nextParams.style !== prevParams.style || nextDrawerCount !== getDrawerCount(prevParams));
+
+    if (!dimsChanged && !needDrawerExpand) return;
+
     setDrawerSlots((prev) => {
       let mutated = false;
       const next = prev.map((slot) => {
+        if (!dimsChanged) return slot;
         const isUntouchedSingle =
           slot.paperBodies.length === 1 &&
           Object.keys(slot.paperBodies[0].mesh.faces).length === 1 &&
@@ -906,13 +994,13 @@ export default function App() {
           (slot.paperBodies[0].mesh.rectCutouts?.length ?? 0) === 0 &&
           (slot.paperBodies[0].mesh.meshCutouts?.length ?? 0) === 0 &&
           !slot.paperBodies[0].mesh.isConfirmed;
-        const nextFoamHeight = Math.min(slot.foamState.foamHeight, Math.max(6, params.height - 1));
+        const nextFoamHeight = Math.min(slot.foamState.foamHeight, Math.max(6, nextParams.height - 1));
         if (!isUntouchedSingle && nextFoamHeight === slot.foamState.foamHeight) {
           return slot;
         }
         mutated = true;
         const nextBodies = isUntouchedSingle
-          ? [{ ...slot.paperBodies[0], mesh: createInitialCompartmentMesh(params) }]
+          ? [{ ...slot.paperBodies[0], mesh: createInitialCompartmentMesh(nextParams) }]
           : slot.paperBodies;
         return {
           ...slot,
@@ -923,9 +1011,19 @@ export default function App() {
               : { ...slot.foamState, foamHeight: nextFoamHeight },
         };
       });
+      if (nextParams.style === 'drawer' && next.length < nextDrawerCount) {
+        mutated = true;
+        while (next.length < nextDrawerCount) {
+          next.push(createDefaultDrawerSlot(nextParams));
+        }
+      }
       return mutated ? next : prev;
     });
-  }, [params.length, params.width, params.height, params.fitClearance]);
+
+    if (nextParams.style === 'drawer') {
+      setActiveDrawerIndex((idx) => Math.max(0, Math.min(nextDrawerCount - 1, idx)));
+    }
+  }, []);
 
   const [customPresets, setCustomPresets] = useState<SavedPreset[]>(() => {
     try {
@@ -1124,7 +1222,7 @@ export default function App() {
           <ParameterSidebar
             params={params}
             scope={scope}
-            onChangeParams={setParams}
+            onChangeParams={handleChangeParams}
             onChangeScope={setScope}
             fileName={activeProject?.fileName}
             isDirty={activeProject?.isDirty ?? false}

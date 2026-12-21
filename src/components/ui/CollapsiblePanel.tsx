@@ -48,7 +48,7 @@ export function usePanelState(panelId: string, defaultOpen: boolean) {
 
   const setOpen = (nextOpen: boolean) => {
     setState((prev) => {
-      if (prev.pinned && !nextOpen) return prev;
+      if ((prev.pinned && !nextOpen) || prev.open === nextOpen) return prev;
       writePanelPref(panelId, { pinned: prev.pinned, open: nextOpen });
       return { ...prev, open: nextOpen };
     });

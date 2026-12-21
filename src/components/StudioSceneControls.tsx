@@ -20,6 +20,10 @@ export interface StudioSceneSettings {
   shadowRadius: number;
   exposure: number;
   wrapResolution: WrapTextureRes;
+  paperSheen: number;
+  printGloss: number;
+  printRoughness: number;
+  printRelief: number;
 }
 
 export const STUDIO_SETTINGS_STORAGE_KEY = 'foldcraft.assembly3d.studioSettings.v2';
@@ -44,6 +48,10 @@ export const STUDIO_PRESETS: Record<StudioPresetId, { label: string; settings: S
       shadowRadius: 1.8,
       exposure: 1.0,
       wrapResolution: 4096,
+      paperSheen: 0.42,
+      printGloss: 0.92,
+      printRoughness: 0.11,
+      printRelief: 0.45,
     },
   },
   'blender-grey': {
@@ -65,6 +73,10 @@ export const STUDIO_PRESETS: Record<StudioPresetId, { label: string; settings: S
       shadowRadius: 2.0,
       exposure: 1.0,
       wrapResolution: 4096,
+      paperSheen: 0.4,
+      printGloss: 0.92,
+      printRoughness: 0.11,
+      printRelief: 0.45,
     },
   },
   'studio-light': {
@@ -86,6 +98,10 @@ export const STUDIO_PRESETS: Record<StudioPresetId, { label: string; settings: S
       shadowRadius: 2.6,
       exposure: 0.98,
       wrapResolution: 4096,
+      paperSheen: 0.38,
+      printGloss: 0.9,
+      printRoughness: 0.12,
+      printRelief: 0.42,
     },
   },
   'soft-sage': {
@@ -107,6 +123,10 @@ export const STUDIO_PRESETS: Record<StudioPresetId, { label: string; settings: S
       shadowRadius: 2.6,
       exposure: 1.0,
       wrapResolution: 4096,
+      paperSheen: 0.42,
+      printGloss: 0.92,
+      printRoughness: 0.11,
+      printRelief: 0.45,
     },
   },
 };
@@ -242,23 +262,92 @@ export function StudioSceneControls({
       </div>
 
       {showWrapQuality && (
-        <div className="flex items-center justify-between gap-2">
-          <span className="text-[#48664d]">Wrap Quality</span>
-          <div className="flex items-center gap-0.5 p-0.5 bg-[#ecf4e7] rounded border border-[#478433]/30">
-            {([2048, 4096] as const).map((res) => (
-              <button
-                key={res}
-                type="button"
-                onClick={() => onUpdateStudio({ wrapResolution: res })}
-                className={`px-2 py-0.5 text-[10px] font-mono rounded cursor-pointer ${
-                  studio.wrapResolution === res
-                    ? 'bg-[#b2ea95] text-[#162a18] font-semibold'
-                    : 'text-[#2d4a32] hover:text-[#162a18]'
-                }`}
-              >
-                {res === 4096 ? '4K' : '2K'}
-              </button>
-            ))}
+        <div className="space-y-2 pt-2 border-t border-[#478433]/20">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[#48664d]">Wrap Quality</span>
+            <div className="flex items-center gap-0.5 p-0.5 bg-[#ecf4e7] rounded border border-[#478433]/30">
+              {([2048, 4096] as const).map((res) => (
+                <button
+                  key={res}
+                  type="button"
+                  onClick={() => onUpdateStudio({ wrapResolution: res })}
+                  className={`px-2 py-0.5 text-[10px] font-mono rounded cursor-pointer ${
+                    studio.wrapResolution === res
+                      ? 'bg-[#b2ea95] text-[#162a18] font-semibold'
+                      : 'text-[#2d4a32] hover:text-[#162a18]'
+                  }`}
+                >
+                  {res === 4096 ? '4K' : '2K'}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="text-[10px] font-semibold uppercase tracking-[0.05em] text-[#2d4a32] pt-1">
+            Paper &amp; Print Finish
+          </div>
+
+          <div className="grid grid-cols-2 gap-2">
+            <div className="space-y-0.5">
+              <div className="flex justify-between text-[#48664d]">
+                <span>Paper Sheen</span>
+                <span className="font-mono tabular-nums">{studio.paperSheen.toFixed(2)}</span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={1}
+                step={0.02}
+                value={studio.paperSheen}
+                onChange={(e) => onUpdateStudio({ paperSheen: Number(e.target.value) })}
+                className="w-full accent-[#2b614e] cursor-pointer"
+              />
+            </div>
+            <div className="space-y-0.5">
+              <div className="flex justify-between text-[#48664d]">
+                <span>Print Gloss</span>
+                <span className="font-mono tabular-nums">{studio.printGloss.toFixed(2)}</span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={1}
+                step={0.02}
+                value={studio.printGloss}
+                onChange={(e) => onUpdateStudio({ printGloss: Number(e.target.value) })}
+                className="w-full accent-[#2b614e] cursor-pointer"
+              />
+            </div>
+            <div className="space-y-0.5">
+              <div className="flex justify-between text-[#48664d]">
+                <span>Print Rough</span>
+                <span className="font-mono tabular-nums">{studio.printRoughness.toFixed(2)}</span>
+              </div>
+              <input
+                type="range"
+                min={0.04}
+                max={0.65}
+                step={0.01}
+                value={studio.printRoughness}
+                onChange={(e) => onUpdateStudio({ printRoughness: Number(e.target.value) })}
+                className="w-full accent-[#2b614e] cursor-pointer"
+              />
+            </div>
+            <div className="space-y-0.5">
+              <div className="flex justify-between text-[#48664d]">
+                <span>Ink Relief</span>
+                <span className="font-mono tabular-nums">{studio.printRelief.toFixed(2)}</span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={1}
+                step={0.02}
+                value={studio.printRelief}
+                onChange={(e) => onUpdateStudio({ printRelief: Number(e.target.value) })}
+                className="w-full accent-[#2b614e] cursor-pointer"
+              />
+            </div>
           </div>
         </div>
       )}

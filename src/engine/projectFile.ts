@@ -333,6 +333,7 @@ export function parseProjectJson(
     'magnetic',
     'drawer',
     'rte',
+    'bag',
   ];
   const mergedParams: BoxParams = {
     ...DEFAULT_BOX_PARAMS,
@@ -494,6 +495,8 @@ export function getBoxStyleDisplayLabel(style: BoxParams['style']): string {
       return 'Drawer Sleeve';
     case 'rte':
       return 'Reverse Tuck';
+    case 'bag':
+      return 'Paper Bag';
     default:
       return style;
   }

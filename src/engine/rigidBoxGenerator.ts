@@ -11,7 +11,7 @@ import {
   WrapPlacement,
   WrapTargetId,
 } from '../types/dieline';
-import { computeDrawerMetrics, computeRteMetrics, formatDim } from './presets';
+import { computeBagMetrics, computeDrawerMetrics, computeRteMetrics, formatDim } from './presets';
 
 function addLine(
   entities: CadEntity[],
@@ -1801,6 +1801,172 @@ function buildReverseTuckCarton(
   };
 }
 
+/**
+ * Generates a Gusseted Luxury Paper Shopping Bag dieline with variable thickness compensation,
+ * top turnover cuff, mirrored handle string holes, side glue flap, 45° gusset V-creases,
+ * flat-pack crease, and block-bottom overlap flaps.
+ */
+function buildPaperBagDieline(
+  originX: number,
+  originY: number,
+  params: BoxParams
+): {
+  entities: CadEntity[];
+  summary: ComponentSummary;
+  bounds: { minX: number; minY: number; maxX: number; maxY: number };
+  wrapPlacement: WrapPlacement;
+} {
+  const entities: CadEntity[] = [];
+  const m = computeBagMetrics(params);
+  const unit = params.unit;
+  const cx = originX + m.totalW / 2;
+  const cy = originY - m.yTopEdge;
+  const X = (v: number) => cx + v;
+  const Y = (v: number) => cy + v;
+
+  // 1. Outer CUT perimeter (with tapered side glue flap when enabled)
+  const outlinePts: Array<[number, number]> =
+    m.glueLap > 0
+      ? [
+          [X(m.x0), Y(m.yTopEdge + m.glueTaper)],
+          [X(m.x1), Y(m.yTopEdge)],
+          [X(m.x5), Y(m.yTopEdge)],
+          [X(m.x5), Y(m.yBotEdge)],
+          [X(m.x1), Y(m.yBotEdge)],
+          [X(m.x0), Y(m.yBotEdge - m.glueTaper)],
+        ]
+      : [
+          [X(m.x1), Y(m.yTopEdge)],
+          [X(m.x5), Y(m.yTopEdge)],
+          [X(m.x5), Y(m.yBotEdge)],
+          [X(m.x1), Y(m.yBotEdge)],
+        ];
+
+  if (m.glueLap > 0) {
+    addFilletedPolyline(entities, 'CUT', outlinePts, [1.5, 0, 0, 0, 0, 1.5], true);
+  } else {
+    addPolyline(entities, 'CUT', outlinePts, true);
+  }
+
+  // 2. 8 Handle String Holes (2 pairs mirrored across top turnover crease on Front & Back)
+  const frontCx = (m.x1 + m.x2) / 2;
+  const backCx = (m.x3 + m.x4) / 2;
+  const halfSpan = m.holeSpan / 2;
+  const holeCenters: Array<[number, number]> = [
+    [frontCx - halfSpan, m.yTopCrease - m.holeDrop],
+    [frontCx + halfSpan, m.yTopCrease - m.holeDrop],
+    [frontCx - halfSpan, m.yTopCrease + m.holeDrop],
+    [frontCx + halfSpan, m.yTopCrease + m.holeDrop],
+    [backCx - halfSpan, m.yTopCrease - m.holeDrop],
+    [backCx + halfSpan, m.yTopCrease - m.holeDrop],
+    [backCx - halfSpan, m.yTopCrease + m.holeDrop],
+    [backCx + halfSpan, m.yTopCrease + m.holeDrop],
+  ];
+  for (const [hx, hy] of holeCenters) {
+    entities.push({
+      kind: 'circle',
+      layer: 'CUT',
+      cx: X(hx),
+      cy: Y(hy),
+      r: m.holeR,
+    });
+  }
+
+  // 3. Structural CREASE lines (Blue) — main vertical panel hinges, top turnover cuff & bottom floor score
+  if (m.glueLap > 0) {
+    addLine(entities, 'CREASE', X(m.x1), Y(m.yTopEdge), X(m.x1), Y(m.yBotEdge));
+  }
+  addLine(entities, 'CREASE', X(m.x2), Y(m.yTopEdge), X(m.x2), Y(m.yBotEdge));
+  addLine(entities, 'CREASE', X(m.x3), Y(m.yTopEdge), X(m.x3), Y(m.yBotEdge));
+  addLine(entities, 'CREASE', X(m.x4), Y(m.yTopEdge), X(m.x4), Y(m.yBotEdge));
+
+  const xLeftCrease = m.glueLap > 0 ? X(m.x0) : X(m.x1);
+  addLine(entities, 'CREASE', xLeftCrease, Y(m.yTopCrease), X(m.x5), Y(m.yTopCrease));
+  addLine(entities, 'CREASE', xLeftCrease, Y(m.yBotCrease), X(m.x5), Y(m.yBotCrease));
+
+  // 3b. Paper-Craft FOLD lines (Violet) — accordion gusset centerlines, flat-pack fold, 45° V-folds & corner wing folds
+  addLine(entities, 'FOLD', X(m.xMidR), Y(m.yTopEdge), X(m.xMidR), Y(m.yBotEdge));
+  addLine(entities, 'FOLD', X(m.xMidL), Y(m.yTopEdge), X(m.xMidL), Y(m.yBotEdge));
+  addLine(entities, 'FOLD', xLeftCrease, Y(m.yGussetFlat), X(m.x5), Y(m.yGussetFlat));
+
+  // 45° Bottom Gusset V-folds + Bottom Corner Wing Folds + Bottom Glue-Overlap Alignment Lines
+  const wingDx = Math.min(m.botFlapH, m.pFront * 0.48);
+  // Right Gusset 45° V
+  addLine(entities, 'FOLD', X(m.xMidR), Y(m.yGussetFlat), X(m.x2), Y(m.yBotCrease));
+  addLine(entities, 'FOLD', X(m.xMidR), Y(m.yGussetFlat), X(m.x3), Y(m.yBotCrease));
+  addLine(entities, 'FOLD', X(m.x2), Y(m.yBotCrease), X(m.x2 - wingDx), Y(m.yBotEdge));
+  addLine(entities, 'FOLD', X(m.x3), Y(m.yBotCrease), X(m.x3 + wingDx), Y(m.yBotEdge));
+
+  // Left Gusset 45° V + Front-left bottom wing fold
+  addLine(entities, 'FOLD', X(m.xMidL), Y(m.yGussetFlat), X(m.x4), Y(m.yBotCrease));
+  addLine(entities, 'FOLD', X(m.xMidL), Y(m.yGussetFlat), X(m.x5), Y(m.yBotCrease));
+  addLine(entities, 'FOLD', X(m.x4), Y(m.yBotCrease), X(m.x4 - wingDx), Y(m.yBotEdge));
+  addLine(entities, 'FOLD', X(m.x1), Y(m.yBotCrease), X(m.x1 + wingDx), Y(m.yBotEdge));
+
+  // Bottom overlap glue-seat reference fold line (halfGusset below bottom crease on Front & Back flaps)
+  const yBotHalfLap = Y(m.yBotCrease + m.halfGusset);
+  addLine(entities, 'FOLD', X(m.x1), yBotHalfLap, X(m.x2), yBotHalfLap);
+  addLine(entities, 'FOLD', X(m.x3), yBotHalfLap, X(m.x4), yBotHalfLap);
+
+  // 4. Optional Bleed Box
+  if (params.bleed > 0) {
+    const b = params.bleed;
+    addRect(entities, 'BLEED', X(m.x0) - b, Y(m.yTopEdge) - b, m.totalW + 2 * b, m.totalH + 2 * b);
+  }
+
+  // 5. Engineering Labels & Dimensions (outside geometry where clean)
+  addText(
+    entities,
+    'DIMENSIONS',
+    cx,
+    Y(m.yTopEdge) - 22,
+    `BAG-01 · GUSSETED PAPER BAG · INNER ${formatDim(m.innerL, unit, 1)} × ${formatDim(m.innerW, unit, 1)} × ${formatDim(m.innerH, unit, 1)} ${unit} · T=${formatDim(m.T, unit, 2)}${unit}`,
+    3.8,
+    'center'
+  );
+
+  addDim(entities, X(m.x0), Y(m.yBotEdge), X(m.x5), Y(m.yBotEdge), 16, `BLANK W: ${formatDim(m.totalW, unit, 1)} ${unit}`);
+  addDim(entities, X(m.x5), Y(m.yTopEdge), X(m.x5), Y(m.yBotEdge), 16, `BLANK H: ${formatDim(m.totalH, unit, 1)} ${unit}`);
+  addDim(entities, X(m.x1), Y(m.yTopEdge), X(m.x2), Y(m.yTopEdge), -12, `FRONT: ${formatDim(m.pFront, unit, 1)} ${unit}`);
+  addDim(entities, X(m.x2), Y(m.yTopEdge), X(m.x3), Y(m.yTopEdge), -12, `GUSSET: ${formatDim(m.pGusset, unit, 1)} ${unit}`);
+  addDim(entities, X(m.x3), Y(m.yTopCrease), X(m.x3), Y(m.yBotCrease), 6, `BODY H: ${formatDim(m.bodyH, unit, 1)} ${unit}`);
+
+  const { cutLengthMm, creaseLengthMm } = measureLengths(entities);
+
+  return {
+    entities,
+    bounds: {
+      minX: X(m.x0) - params.bleed,
+      minY: Y(m.yTopEdge) - params.bleed,
+      maxX: X(m.x5) + params.bleed,
+      maxY: Y(m.yBotEdge) + params.bleed,
+    },
+    wrapPlacement: {
+      targetId: 'bag',
+      centerX: cx,
+      centerY: cy,
+      width: m.totalW,
+      height: m.totalH,
+      outline: outlinePts,
+    },
+    summary: {
+      id: 'BAG-01',
+      code: 'BAG-01',
+      name: 'Gusseted Paper Bag Blank',
+      innerDimensions: { l: m.innerL, w: m.innerW, h: m.innerH },
+      outerDimensions: { l: m.innerL + 2 * m.T, w: m.innerW + 2 * m.T, h: m.innerH + m.T },
+      flatBlankWidth: m.totalW,
+      flatBlankHeight: m.totalH,
+      creaseOffset: m.T,
+      vGrooveKerf: 0,
+      cutLengthMm,
+      creaseLengthMm,
+      areaSqM: (m.totalW * m.totalH) / 1_000_000,
+      notes: `Sheet T=${formatDim(m.T, unit, 2)}${unit} · ${formatDim(m.cuffH, unit, 1)}${unit} turnover cuff · 8× Ø${formatDim(m.holeR * 2, unit, 1)}${unit} handle holes · ${formatDim(m.botOverlap, unit, 1)}${unit} bottom overlap`,
+    },
+  };
+}
+
 function measureLengths(entities: CadEntity[]): { cutLengthMm: number; creaseLengthMm: number } {
   let cutLengthMm = 0;
   let creaseLengthMm = 0;
@@ -1808,7 +1974,7 @@ function measureLengths(entities: CadEntity[]): { cutLengthMm: number; creaseLen
     if (e.kind === 'line') {
       const len = Math.hypot(e.x2 - e.x1, e.y2 - e.y1);
       if (e.layer === 'CUT' || e.layer === 'WRAP_CUT') cutLengthMm += len;
-      if (e.layer === 'CREASE' || e.layer === 'V_GROOVE') creaseLengthMm += len;
+      if (e.layer === 'CREASE' || e.layer === 'FOLD' || e.layer === 'V_GROOVE') creaseLengthMm += len;
     } else if (e.kind === 'arc') {
       const sweep = Math.abs(e.endAngle - e.startAngle);
       const len = e.r * sweep;
@@ -1966,7 +2132,7 @@ function buildTitleBlock(
     'TITLE_BLOCK',
     lx0,
     ly0 + 5.5,
-    'CUT (RED) · CREASE (BLUE) · V_GROOVE (CYAN) · WRAP_CUT (AMBER) · ADVERT_ZONE (GREEN) · BLEED (MAGENTA)',
+    'CUT (RED) · CREASE (BLUE) · FOLD (VIOLET) · V_GROOVE (CYAN) · WRAP_CUT (AMBER) · ADVERT_ZONE (GREEN) · BLEED (MAGENTA)',
     2.4,
     'left'
   );
@@ -2244,13 +2410,18 @@ export function generateRigidBoxDieline(params: BoxParams, scope: PartScope = 'a
     entities.push(...carton.entities);
     components.push(carton.summary);
     wrapPlacements.push(carton.wrapPlacement);
+  } else if (params.style === 'bag') {
+    const bag = buildPaperBagDieline(cursorX, 0, params);
+    entities.push(...bag.entities);
+    components.push(bag.summary);
+    wrapPlacements.push(bag.wrapPlacement);
   }
 
   const geomBounds = computeEntityBounds(entities);
   const { entities: titleEntities, sheetBounds } = buildTitleBlock(geomBounds, params, components);
   entities.push(...titleEntities);
 
-  const isCarton = params.style === 'rte';
+  const isSheetStock = params.style === 'rte' || params.style === 'bag';
 
   return {
     entities,
@@ -2259,14 +2430,14 @@ export function generateRigidBoxDieline(params: BoxParams, scope: PartScope = 'a
     components,
     wrapPlacements,
     compensationSummary: {
-      method: isCarton ? 'double-crease' : params.creaseMethod,
+      method: isSheetStock ? 'double-crease' : params.creaseMethod,
       boardThickness: T,
-      vGrooveDepth: isCarton ? 0 : vGrooveDepth,
-      vGrooveKerf: isCarton ? 0 : vGrooveKerf,
+      vGrooveDepth: isSheetStock ? 0 : vGrooveDepth,
+      vGrooveKerf: isSheetStock ? 0 : vGrooveKerf,
       bendAllowance,
       doubleCreaseGap: T,
-      hingeGutter: isCarton ? 0 : 2 * T + 0.6,
-      lidInnerOffset: isCarton ? 0 : lidInnerOffset,
+      hingeGutter: isSheetStock ? 0 : 2 * T + 0.6,
+      lidInnerOffset: isSheetStock ? 0 : lidInnerOffset,
     },
   };
 }

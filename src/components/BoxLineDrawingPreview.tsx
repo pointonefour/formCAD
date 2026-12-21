@@ -55,7 +55,7 @@ export function BoxLineDrawingPreview({ params }: BoxLineDrawingPreviewProps) {
   // Default at 100% closed? Start at 84% so lid/drawer/flap geometry reads unmistakably on first glance
   const [simProgress, setSimProgress] = useState<number>(84);
 
-  const { faces, viewBox, maxOpenLabel } = useMemo(() => {
+  const { faces, handlePolylines, viewBox, maxOpenLabel } = useMemo(() => {
     const scene = buildBox3DScene(params, simProgress, false);
 
     const renderedFaces: ProjectedFace[] = [];
@@ -65,6 +65,51 @@ export function BoxLineDrawingPreview({ params }: BoxLineDrawingPreviewProps) {
     let maxV = -Infinity;
 
     for (const slab of scene.slabs) {
+      if (slab.poly3D) {
+        const isFlap = slab.partGroup === 'flap';
+        const wBot = slab.poly3D.bot.map((pt) => transformPoint(slab.m, pt));
+        const wTop = slab.poly3D.top.map((pt) => transformPoint(slab.m, pt));
+        const pBot = wBot.map(projectOrtho);
+        const pTop = wTop.map(projectOrtho);
+        for (const p of [...pBot, ...pTop]) {
+          if (p.u < minU) minU = p.u;
+          if (p.u > maxU) maxU = p.u;
+          if (p.v < minV) minV = p.v;
+          if (p.v > maxV) maxV = p.v;
+        }
+        const pushPolyFace = (wPts: Vec3[], pPts: Array<{ u: number; v: number; depth: number }>) => {
+          if (wPts.length < 3) return;
+          const e1x = wPts[1].x - wPts[0].x;
+          const e1y = wPts[1].y - wPts[0].y;
+          const e1z = wPts[1].z - wPts[0].z;
+          const e2x = wPts[2].x - wPts[0].x;
+          const e2y = wPts[2].y - wPts[0].y;
+          const e2z = wPts[2].z - wPts[0].z;
+          const nx = e1y * e2z - e1z * e2y;
+          const ny = e1z * e2x - e1x * e2z;
+          const nz = e1x * e2y - e1y * e2x;
+          const nLen = Math.hypot(nx, ny, nz);
+          if (nLen < 1e-5) return;
+          const ndotv = (nx * CAM_DIR.x + ny * CAM_DIR.y + nz * CAM_DIR.z) / nLen;
+          if (ndotv <= -0.015) return;
+          const avgDepth = pPts.reduce((acc, p) => acc + p.depth, 0) / pPts.length;
+          renderedFaces.push({
+            points: pPts.map((p) => `${p.u.toFixed(2)},${p.v.toFixed(2)}`).join(' '),
+            depth: avgDepth,
+            isSubtle: isFlap,
+            strokeWidth: isFlap ? 0.65 : 0.95,
+          });
+        };
+        pushPolyFace(wTop, pTop);
+        pushPolyFace([...wBot].reverse(), [...pBot].reverse());
+        const nPts = wBot.length;
+        for (let i = 0; i < nPts; i++) {
+          const j = (i + 1) % nPts;
+          pushPolyFace([wBot[i], wBot[j], wTop[j], wTop[i]], [pBot[i], pBot[j], pTop[j], pTop[i]]);
+        }
+        continue;
+      }
+
       const localCorners: Vec3[] = [
         { x: slab.x0, y: slab.y0, z: slab.z0 },
         { x: slab.x1, y: slab.y0, z: slab.z0 },
@@ -121,11 +166,30 @@ export function BoxLineDrawingPreview({ params }: BoxLineDrawingPreviewProps) {
       }
     }
 
+    const handlePolylines: Array<{ points: string; depth: number }> = [];
+    if (scene.cordHandles && scene.cordHandles.length > 0) {
+      for (const ch of scene.cordHandles) {
+        const projPts = ch.points.map((pt) => {
+          const p = projectOrtho(pt);
+          if (p.u < minU) minU = p.u;
+          if (p.u > maxU) maxU = p.u;
+          if (p.v < minV) minV = p.v;
+          if (p.v > maxV) maxV = p.v;
+          return p;
+        });
+        const avgDepth = projPts.reduce((acc, p) => acc + p.depth, 0) / Math.max(1, projPts.length);
+        handlePolylines.push({
+          points: projPts.map((p) => `${p.u.toFixed(2)},${p.v.toFixed(2)}`).join(' '),
+          depth: avgDepth,
+        });
+      }
+    }
+
     // Painter's sort: back-to-front along orthographic view ray
     renderedFaces.sort((a, b) => a.depth - b.depth);
 
     if (!Number.isFinite(minU)) {
-      return { faces: [], viewBox: '-100 -60 200 120', maxOpenLabel: 'Closed' };
+      return { faces: [], handlePolylines: [], viewBox: '-100 -60 200 120', maxOpenLabel: 'Closed' };
     }
 
     const spanU = Math.max(10, maxU - minU);
@@ -142,6 +206,7 @@ export function BoxLineDrawingPreview({ params }: BoxLineDrawingPreviewProps) {
 
     return {
       faces: renderedFaces,
+      handlePolylines,
       viewBox: `${(minU - padU).toFixed(2)} ${(minV - padV).toFixed(2)} ${(spanU + padU * 2).toFixed(2)} ${(spanV + padV * 2).toFixed(2)}`,
       maxOpenLabel: label,
     };
@@ -171,6 +236,18 @@ export function BoxLineDrawingPreview({ params }: BoxLineDrawingPreviewProps) {
               strokeWidth={f.strokeWidth}
               strokeLinejoin="round"
               strokeDasharray={f.isSubtle ? '3 2' : undefined}
+              vectorEffect="non-scaling-stroke"
+            />
+          ))}
+          {handlePolylines.map((hp, i) => (
+            <polyline
+              key={`h-${i}`}
+              points={hp.points}
+              fill="none"
+              stroke="#162a18"
+              strokeWidth={1.35}
+              strokeLinecap="round"
+              strokeLinejoin="round"
               vectorEffect="non-scaling-stroke"
             />
           ))}

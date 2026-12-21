@@ -1,4 +1,4 @@
-export type BoxStyle = 'telescoping' | 'shoulder' | 'magnetic' | 'drawer' | 'rte';
+export type BoxStyle = 'telescoping' | 'shoulder' | 'magnetic' | 'drawer' | 'rte' | 'bag';
 
 export type CreaseMethod = 'v-groove' | 'double-crease';
 
@@ -9,6 +9,7 @@ export type PartScope = 'all' | 'primary' | 'secondary' | 'tertiary';
 export type LayerName =
   | 'CUT'
   | 'CREASE'
+  | 'FOLD'
   | 'V_GROOVE'
   | 'WRAP_CUT'
   | 'ADVERT_ZONE'
@@ -31,6 +32,12 @@ export interface BoxParams {
   rteBottomSeal?: 'tuck' | 'glued';
   drawerCount?: number;
   drawerLayout?: 'vertical' | 'horizontal';
+  // Paper bag parameters (mm)
+  bagHandleDrop?: number;
+  bagHandleSpacing?: number;
+  bagHandleHoleRadius?: number;
+  bagBottomOverlap?: number;
+  bagHandleColor?: string;
   // Material & thickness compensation (mm)
   boardThickness: number;
   creaseMethod: CreaseMethod;
@@ -177,9 +184,19 @@ export interface SavedPreset {
   createdAt: string;
 }
 
-export type WrapTargetId = 'lid' | 'base' | 'neck' | 'case' | 'sleeve' | 'carton';
+export type WrapTargetId = 'lid' | 'base' | 'neck' | 'case' | 'sleeve' | 'carton' | 'bag';
 
 export type WrapElementKind = 'text' | 'image' | 'rect';
+
+export interface WrapImageAdjustments {
+  brightness: number; // -100 to +100 (0 = neutral)
+  contrast: number; // -100 to +100 (0 = neutral)
+  highlights: number; // -100 to +100 (0 = neutral)
+  shadows: number; // -100 to +100 (0 = neutral)
+  saturation: number; // -100 to +100 (0 = neutral)
+  warmth: number; // -100 to +100 (0 = neutral)
+  hueRotate: number; // -180 to +180 degrees (0 = neutral)
+}
 
 export interface WrapElement {
   id: string;
@@ -203,6 +220,10 @@ export interface WrapElement {
   letterSpacing?: number; // mm
   imageDataUrl?: string;
   imageAspect?: number;
+  isSvg?: boolean;
+  svgOriginalUrl?: string;
+  svgTint?: string;
+  imageAdjustments?: WrapImageAdjustments;
   borderRadius?: number; // mm
   label?: string;
 }

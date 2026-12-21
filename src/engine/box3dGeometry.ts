@@ -1,5 +1,5 @@
 import { BoxParams, WrapTargetId } from '../types/dieline';
-import { computeDrawerMetrics, computeRteMetrics } from './presets';
+import { computeBagMetrics, computeDrawerMetrics, computeRteMetrics } from './presets';
 
 export interface Vec3 {
   x: number;
@@ -77,6 +77,18 @@ export interface FaceUvSpec {
   corners: UvQuad;
 }
 
+export interface Poly3DSpec {
+  /** Ordered inner/back ring vertices in slab.m local space */
+  bot: Vec3[];
+  /** Ordered outer/printed ring vertices in slab.m local space (matched index-for-index with bot) */
+  top: Vec3[];
+  /** Optional Wrap UV coordinates [u, v] per vertex on the outer/printed face */
+  uvTop?: Array<[number, number]>;
+  wrapTarget?: WrapTargetId;
+  /** Edge indices (i -> (i+1)%n) on which non-wireframe silhouette outlines should be suppressed */
+  hiddenOutlineEdges?: number[];
+}
+
 export interface SlabSpec {
   x0: number;
   x1: number;
@@ -91,6 +103,17 @@ export interface SlabSpec {
   objectName: string;
   /** Optional per-face UV mapping (keyed by face index 0..5) into a WrapTargetId canvas */
   uvFaces?: Partial<Record<0 | 1 | 2 | 3 | 4 | 5, FaceUvSpec>>;
+  /** Optional circular punch holes in local slab XZ coordinates (through Y thickness) */
+  holes?: Array<{ x: number; z: number; r: number }>;
+  /** Optional exact 3D polygon/triangle prism (in slab.m space) for seamless origami fold-flatten facets */
+  poly3D?: Poly3DSpec;
+}
+
+export interface CordHandleSpec {
+  points: Vec3[];
+  radius: number;
+  color: string;
+  grommets?: Array<{ pos: Vec3; normal: Vec3; radius: number }>;
 }
 
 export interface HingeLineSpec {
@@ -98,6 +121,8 @@ export interface HingeLineSpec {
   b: Vec3;
   m: Mat4;
   color: string;
+  kind?: 'crease' | 'fold';
+  alwaysVisible?: boolean;
 }
 
 export function clamp01(v: number): number {
@@ -623,6 +648,7 @@ export function buildBox3DScene(
   cavityRootTransform: Mat4;
   drawerCavityTransforms?: Mat4[];
   compartmentSeatProgress: number;
+  cordHandles?: CordHandleSpec[];
 } {
   const T = params.boardThickness;
   const wT = params.wrapThickness;
@@ -1013,6 +1039,1198 @@ export function buildBox3DScene(
       flapFoldRad: topDustRad,
       cavityRootTransform: matTranslate(compPos.x, compPos.y, compPos.z),
       compartmentSeatProgress: compPos.pDown,
+    };
+  }
+
+  if (params.style === 'bag') {
+    const m = computeBagMetrics(params);
+
+    // Phase 1 (0..28%): Fold tube panels, side glue seam & top turnover cuff
+    const pRight = easeInOut(simProgress / 16);
+    const pBack = easeInOut((simProgress - 6) / 14);
+    const pLeft = easeInOut((simProgress - 11) / 14);
+    const pGlue = easeInOut((simProgress - 14) / 12);
+    const pCuff = easeInOut((simProgress - 14) / 14);
+
+    // Phase 2 (26..44%): Thread cord handles & close gusset + bottom overlap flaps
+    const pThread = easeInOut((simProgress - 26) / 12);
+    const pBotSide = easeInOut((simProgress - 26) / 8);
+    const pBotBack = easeInOut((simProgress - 31) / 8);
+    const pBotFront = easeInOut((simProgress - 36) / 8);
+
+    // Phase 3 (44..64%): Accordion-pinch gussets inward & fold bottom flat (Flat-Pack state at 62..66%)
+    // Phase 4 (66..84%): Pop bag open upright & seat internal compartment
+    const pFlattenIn = easeInOut((simProgress - 44) / 18);
+    const pFlattenOut = easeInOut((simProgress - 66) / 18);
+    const pFlat = Math.max(0, Math.min(1, pFlattenIn - pFlattenOut));
+
+    const pStand = easeInOut((simProgress - 66) / 16);
+    const pHandleLift = easeInOut((simProgress - 82) / 18);
+
+    const rightRad = pRight * (Math.PI / 2);
+    const backRad = pBack * (Math.PI / 2);
+    const leftRad = pLeft * (Math.PI / 2);
+    const glueRad = pGlue * (Math.PI / 2);
+    const cuffRad = pCuff * Math.PI;
+    const botSideRad = pBotSide * (Math.PI / 2);
+    const botBackRad = pBotBack * (Math.PI / 2);
+    const botFrontRad = pBotFront * (Math.PI / 2);
+    const standRad = pStand * (Math.PI / 2);
+
+    // Accordion gusset fold angle calibrated to keep Front & Back separated cleanly over all 6 internal plies when flattened
+    const minFlatGap = Math.max(6.4 * m.T, 3.2);
+    const maxAlpha = Math.acos(Math.min(0.22, minFlatGap / Math.max(1, m.pGusset)));
+    const alpha = pFlat * maxAlpha;
+
+    const bodyZ0 = -m.bodyH / 2;
+    const bodyZ1 = m.bodyH / 2;
+    const zFlat = Math.max(bodyZ0 + m.holeDrop + m.holeR + 4, bodyZ1 - m.halfGusset);
+    const upperH = zFlat - bodyZ0;
+    const lowerH = bodyZ1 - zFlat;
+    const yFlatCrease = m.yTopCrease + upperH;
+    const wingDx = Math.min(m.botFlapH, m.pFront * 0.48);
+
+    const paperCol = '#F5F2EB';
+    const paperEdge = '#64748B';
+    const cordHandles: CordHandleSpec[] = [];
+
+    // Lift bag center smoothly as it stands upright so bottom rests near Y=0
+    const standLiftY = pStand * (m.bodyH * 0.5 + m.T);
+    const standBackZ = pStand * (m.pGusset * 0.5 * (1 - pFlat * 0.85));
+    const rootTransform = matMul(
+      matTranslate(0, standLiftY, standBackZ),
+      matRotX(standRad)
+    );
+
+    const pushPaperLine = (
+      kind: 'crease' | 'fold',
+      mat: Mat4,
+      ax: number,
+      az: number,
+      bx: number,
+      bz: number,
+      thickness = m.T
+    ) => {
+      const color = kind === 'crease' ? '#2563EB' : '#7C3AED';
+      allHinges.push(
+        {
+          a: { x: ax, y: thickness + 0.16, z: az },
+          b: { x: bx, y: thickness + 0.16, z: bz },
+          m: mat,
+          color,
+          kind,
+          alwaysVisible: true,
+        },
+        {
+          a: { x: ax, y: -0.16, z: az },
+          b: { x: bx, y: -0.16, z: bz },
+          m: mat,
+          color,
+          kind,
+          alwaysVisible: true,
+        }
+      );
+    };
+
+    const pushPaperLine3D = (
+      kind: 'crease' | 'fold',
+      mat: Mat4,
+      a: Vec3,
+      b: Vec3,
+      outNormal: Vec3,
+      thickness = m.T,
+      fromTop = true
+    ) => {
+      const color = kind === 'crease' ? '#2563EB' : '#7C3AED';
+      const offTop = fromTop ? 0.18 : thickness + 0.18;
+      const offBot = fromTop ? -(thickness + 0.18) : -0.18;
+      allHinges.push(
+        {
+          a: { x: a.x + outNormal.x * offTop, y: a.y + outNormal.y * offTop, z: a.z + outNormal.z * offTop },
+          b: { x: b.x + outNormal.x * offTop, y: b.y + outNormal.y * offTop, z: b.z + outNormal.z * offTop },
+          m: mat,
+          color,
+          kind,
+          alwaysVisible: true,
+        },
+        {
+          a: { x: a.x + outNormal.x * offBot, y: a.y + outNormal.y * offBot, z: a.z + outNormal.z * offBot },
+          b: { x: b.x + outNormal.x * offBot, y: b.y + outNormal.y * offBot, z: b.z + outNormal.z * offBot },
+          m: mat,
+          color,
+          kind,
+          alwaysVisible: true,
+        }
+      );
+    };
+
+    const vecSub = (a: Vec3, b: Vec3): Vec3 => ({ x: a.x - b.x, y: a.y - b.y, z: a.z - b.z });
+    const vecCross = (a: Vec3, b: Vec3): Vec3 => ({
+      x: a.y * b.z - a.z * b.y,
+      y: a.z * b.x - a.x * b.z,
+      z: a.x * b.y - a.y * b.x,
+    });
+    const vecNorm = (v: Vec3, fallback: Vec3): Vec3 => {
+      const len = Math.hypot(v.x, v.y, v.z);
+      if (len < 1e-6) return fallback;
+      return { x: v.x / len, y: v.y / len, z: v.z / len };
+    };
+    const makePoly3DSlab = (
+      objectName: string,
+      partGroup: SlabSpec['partGroup'],
+      color: string,
+      edgeColor: string,
+      bot: Vec3[],
+      outNormal: Vec3,
+      thickness: number,
+      uvTop?: Array<[number, number]>,
+      wrapTarget?: WrapTargetId,
+      fromTop = false,
+      hiddenOutlineEdges?: number[]
+    ): SlabSpec => {
+      const topPts = fromTop
+        ? bot
+        : bot.map((p) => ({
+            x: p.x + outNormal.x * thickness,
+            y: p.y + outNormal.y * thickness,
+            z: p.z + outNormal.z * thickness,
+          }));
+      const botPts = fromTop
+        ? bot.map((p) => ({
+            x: p.x - outNormal.x * thickness,
+            y: p.y - outNormal.y * thickness,
+            z: p.z - outNormal.z * thickness,
+          }))
+        : bot;
+      let x0 = Infinity;
+      let y0 = Infinity;
+      let z0 = Infinity;
+      let x1 = -Infinity;
+      let y1 = -Infinity;
+      let z1 = -Infinity;
+      for (const p of [...botPts, ...topPts]) {
+        if (p.x < x0) x0 = p.x;
+        if (p.y < y0) y0 = p.y;
+        if (p.z < z0) z0 = p.z;
+        if (p.x > x1) x1 = p.x;
+        if (p.y > y1) y1 = p.y;
+        if (p.z > z1) z1 = p.z;
+      }
+      return {
+        x0,
+        x1,
+        y0,
+        y1,
+        z0,
+        z1,
+        m: rootTransform,
+        color,
+        edgeColor,
+        partGroup,
+        objectName,
+        poly3D: { bot: botPts, top: topPts, uvTop, wrapTarget, hiddenOutlineEdges },
+      };
+    };
+
+    const toBagUv = (xMm: number, yMm: number): [number, number] => [
+      (xMm + m.totalW / 2) / m.totalW,
+      (yMm + m.totalH / 2) / m.totalH,
+    ];
+    const makeBagUv = (
+      u0: number,
+      u1: number,
+      v0: number,
+      v1: number
+    ): Partial<Record<1, FaceUvSpec>> => ({
+      1: {
+        target: 'bag',
+        corners: [
+          toBagUv(u0, v0),
+          toBagUv(u0, v1),
+          toBagUv(u1, v1),
+          toBagUv(u1, v0),
+        ],
+      },
+    });
+
+    const frontHoleX = m.holeSpan / 2;
+    const frontHoleZ = bodyZ0 + m.holeDrop;
+    const frontHoles = [
+      { x: -frontHoleX, z: frontHoleZ, r: m.holeR },
+      { x: frontHoleX, z: frontHoleZ, r: m.holeR },
+    ];
+    const frontCuffHoles = [
+      { x: -frontHoleX, z: -m.holeDrop, r: m.holeR },
+      { x: frontHoleX, z: -m.holeDrop, r: m.holeR },
+    ];
+
+    const useOrigamiLower = pFlat > 0.0005;
+
+    // 1. Front Upper Panel
+    allSlabs.push({
+      x0: -m.pFront / 2,
+      x1: m.pFront / 2,
+      y0: 0,
+      y1: m.T,
+      z0: bodyZ0,
+      z1: zFlat,
+      m: rootTransform,
+      color: paperCol,
+      edgeColor: paperEdge,
+      partGroup: 'base',
+      objectName: 'BAG_01_Front',
+      uvFaces: makeBagUv(m.x1, m.x2, m.yTopCrease, yFlatCrease),
+      holes: frontHoles,
+    });
+    pushPaperLine('fold', rootTransform, -m.pFront / 2, zFlat, m.pFront / 2, zFlat);
+
+    // Front Top Turnover Cuff (folds 180 deg inward around top rim z = bodyZ0)
+    const frontCuffMat = matMul(
+      rootTransform,
+      matMul(matTranslate(0, 0, bodyZ0), matRotX(-cuffRad))
+    );
+    allSlabs.push({
+      x0: -m.pFront / 2,
+      x1: m.pFront / 2,
+      y0: 0,
+      y1: m.T,
+      z0: -m.cuffH,
+      z1: 0,
+      m: frontCuffMat,
+      color: paperCol,
+      edgeColor: paperEdge,
+      partGroup: 'base',
+      objectName: 'BAG_01_FrontCuff',
+      uvFaces: makeBagUv(m.x1, m.x2, m.yTopEdge, m.yTopCrease),
+      holes: frontCuffHoles,
+    });
+    pushPaperLine('crease', rootTransform, -m.pFront / 2, bodyZ0, m.pFront / 2, bodyZ0);
+
+    // 2. Side Glue Flap (tucks inside Left Gusset seam and stays folded neatly inside during Flat-Pack)
+    if (m.glueLap > 0) {
+      const glueMat = matMul(
+        rootTransform,
+        matMul(
+          matTranslate(-m.pFront / 2 + m.T * pGlue * (1 - pFlat), -1.05 * m.T * pFlat, 0),
+          matRotZ(glueRad + alpha)
+        )
+      );
+      const glueZ1 = Math.min(
+        bodyZ1 - m.glueTaper,
+        zFlat + (bodyZ1 - m.glueTaper - zFlat) * (1 - pFlat)
+      );
+      allSlabs.push({
+        x0: -m.glueLap,
+        x1: 0,
+        y0: 0,
+        y1: m.T,
+        z0: bodyZ0 + m.glueTaper,
+        z1: glueZ1,
+        m: glueMat,
+        color: flapCol,
+        edgeColor: '#B45309',
+        partGroup: 'flap',
+        objectName: 'BAG_01_SideGlueFlap',
+      });
+      pushPaperLine('crease', rootTransform, -m.pFront / 2, bodyZ0, -m.pFront / 2, bodyZ1);
+      pushPaperLine('crease', glueMat, -m.glueLap, bodyZ0 + m.glueTaper, 0, bodyZ0 + m.glueTaper);
+      pushPaperLine('fold', glueMat, -m.glueLap, zFlat, 0, zFlat);
+    }
+
+    // 3. Right Gusset Upper Panels (hinged accordion centerline for Fold & Flatten kinematics)
+    const rightFrontMat = matMul(
+      rootTransform,
+      matMul(matTranslate(m.pFront / 2, 0, 0), matRotZ(-rightRad - alpha))
+    );
+    const rightBackMat = matMul(
+      rightFrontMat,
+      matMul(matTranslate(m.halfGusset, 0, 0), matRotZ(2 * alpha))
+    );
+
+    allSlabs.push({
+      x0: 0,
+      x1: m.halfGusset,
+      y0: 0,
+      y1: m.T,
+      z0: bodyZ0,
+      z1: zFlat,
+      m: rightFrontMat,
+      color: paperCol,
+      edgeColor: paperEdge,
+      partGroup: 'base',
+      objectName: 'BAG_01_RightGussetFront',
+      uvFaces: makeBagUv(m.x2, m.xMidR, m.yTopCrease, yFlatCrease),
+    });
+    allSlabs.push({
+      x0: 0,
+      x1: m.halfGusset,
+      y0: 0,
+      y1: m.T,
+      z0: bodyZ0,
+      z1: zFlat,
+      m: rightBackMat,
+      color: paperCol,
+      edgeColor: paperEdge,
+      partGroup: 'base',
+      objectName: 'BAG_01_RightGussetBack',
+      uvFaces: makeBagUv(m.xMidR, m.x3, m.yTopCrease, yFlatCrease),
+    });
+
+    // Right Gusset Upper Crease & Fold Lines
+    pushPaperLine('crease', rootTransform, m.pFront / 2, bodyZ0, m.pFront / 2, zFlat);
+    pushPaperLine('fold', rightFrontMat, m.halfGusset, bodyZ0, m.halfGusset, zFlat);
+    pushPaperLine('fold', rightFrontMat, 0, zFlat, m.halfGusset, zFlat);
+    pushPaperLine('fold', rightBackMat, 0, zFlat, m.halfGusset, zFlat);
+
+    // Right Gusset Top Turnover Cuff (tucks cleanly behind FrontCuff/BackCuff when pinched flat)
+    const rightCuffFrontMat = matMul(
+      rightFrontMat,
+      matMul(matTranslate(0, 2.05 * m.T * pFlat, bodyZ0), matRotX(-cuffRad))
+    );
+    const rightCuffBackMat = matMul(
+      rightBackMat,
+      matMul(matTranslate(0, 2.05 * m.T * pFlat, bodyZ0), matRotX(-cuffRad))
+    );
+    allSlabs.push({
+      x0: 0,
+      x1: m.halfGusset,
+      y0: 0,
+      y1: m.T,
+      z0: -m.cuffH,
+      z1: 0,
+      m: rightCuffFrontMat,
+      color: paperCol,
+      edgeColor: paperEdge,
+      partGroup: 'base',
+      objectName: 'BAG_01_RightGussetCuffFront',
+      uvFaces: makeBagUv(m.x2, m.xMidR, m.yTopEdge, m.yTopCrease),
+    });
+    allSlabs.push({
+      x0: 0,
+      x1: m.halfGusset,
+      y0: 0,
+      y1: m.T,
+      z0: -m.cuffH,
+      z1: 0,
+      m: rightCuffBackMat,
+      color: paperCol,
+      edgeColor: paperEdge,
+      partGroup: 'base',
+      objectName: 'BAG_01_RightGussetCuffBack',
+      uvFaces: makeBagUv(m.xMidR, m.x3, m.yTopEdge, m.yTopCrease),
+    });
+    pushPaperLine('crease', rightFrontMat, 0, bodyZ0, m.halfGusset, bodyZ0);
+    pushPaperLine('crease', rightBackMat, 0, bodyZ0, m.halfGusset, bodyZ0);
+    pushPaperLine('fold', rightCuffFrontMat, m.halfGusset, -m.cuffH, m.halfGusset, 0);
+
+    // 4. Back Upper Panel
+    const backMat = matMul(
+      rightBackMat,
+      matMul(matTranslate(m.halfGusset, 0, 0), matRotZ(-backRad - alpha))
+    );
+    const backHoles = [
+      { x: m.pFront / 2 - frontHoleX, z: frontHoleZ, r: m.holeR },
+      { x: m.pFront / 2 + frontHoleX, z: frontHoleZ, r: m.holeR },
+    ];
+    const backCuffHoles = [
+      { x: m.pFront / 2 - frontHoleX, z: -m.holeDrop, r: m.holeR },
+      { x: m.pFront / 2 + frontHoleX, z: -m.holeDrop, r: m.holeR },
+    ];
+    allSlabs.push({
+      x0: 0,
+      x1: m.pFront,
+      y0: 0,
+      y1: m.T,
+      z0: bodyZ0,
+      z1: zFlat,
+      m: backMat,
+      color: paperCol,
+      edgeColor: paperEdge,
+      partGroup: 'base',
+      objectName: 'BAG_01_Back',
+      uvFaces: makeBagUv(m.x3, m.x4, m.yTopCrease, yFlatCrease),
+      holes: backHoles,
+    });
+    pushPaperLine('crease', backMat, 0, bodyZ0, 0, zFlat);
+    pushPaperLine('fold', backMat, 0, zFlat, m.pFront, zFlat);
+
+    // Back Top Turnover Cuff
+    const backCuffMat = matMul(
+      backMat,
+      matMul(matTranslate(0, 0, bodyZ0), matRotX(-cuffRad))
+    );
+    allSlabs.push({
+      x0: 0,
+      x1: m.pFront,
+      y0: 0,
+      y1: m.T,
+      z0: -m.cuffH,
+      z1: 0,
+      m: backCuffMat,
+      color: paperCol,
+      edgeColor: paperEdge,
+      partGroup: 'base',
+      objectName: 'BAG_01_BackCuff',
+      uvFaces: makeBagUv(m.x3, m.x4, m.yTopEdge, m.yTopCrease),
+      holes: backCuffHoles,
+    });
+    pushPaperLine('crease', backMat, 0, bodyZ0, m.pFront, bodyZ0);
+
+    // 5. Left Gusset Upper Panels (mirrored accordion kinematics closing seamlessly back to Front left edge)
+    const leftBackMat = matMul(
+      backMat,
+      matMul(matTranslate(m.pFront, 0, 0), matRotZ(-leftRad - alpha))
+    );
+    const leftFrontMat = matMul(
+      leftBackMat,
+      matMul(matTranslate(m.halfGusset, 0, 0), matRotZ(2 * alpha))
+    );
+    allSlabs.push({
+      x0: 0,
+      x1: m.halfGusset,
+      y0: 0,
+      y1: m.T,
+      z0: bodyZ0,
+      z1: zFlat,
+      m: leftBackMat,
+      color: paperCol,
+      edgeColor: paperEdge,
+      partGroup: 'base',
+      objectName: 'BAG_01_LeftGussetBack',
+      uvFaces: makeBagUv(m.x4, m.xMidL, m.yTopCrease, yFlatCrease),
+    });
+    allSlabs.push({
+      x0: 0,
+      x1: m.halfGusset,
+      y0: 0,
+      y1: m.T,
+      z0: bodyZ0,
+      z1: zFlat,
+      m: leftFrontMat,
+      color: paperCol,
+      edgeColor: paperEdge,
+      partGroup: 'base',
+      objectName: 'BAG_01_LeftGussetFront',
+      uvFaces: makeBagUv(m.xMidL, m.x5, m.yTopCrease, yFlatCrease),
+    });
+    pushPaperLine('crease', backMat, m.pFront, bodyZ0, m.pFront, zFlat);
+    pushPaperLine('fold', leftBackMat, m.halfGusset, bodyZ0, m.halfGusset, zFlat);
+    pushPaperLine('fold', leftBackMat, 0, zFlat, m.halfGusset, zFlat);
+    pushPaperLine('fold', leftFrontMat, 0, zFlat, m.halfGusset, zFlat);
+
+    // Left Gusset Top Turnover Cuff (tucks cleanly behind FrontCuff/BackCuff when pinched flat)
+    const leftCuffBackMat = matMul(
+      leftBackMat,
+      matMul(matTranslate(0, 2.05 * m.T * pFlat, bodyZ0), matRotX(-cuffRad))
+    );
+    const leftCuffFrontMat = matMul(
+      leftFrontMat,
+      matMul(matTranslate(0, 2.05 * m.T * pFlat, bodyZ0), matRotX(-cuffRad))
+    );
+    allSlabs.push({
+      x0: 0,
+      x1: m.halfGusset,
+      y0: 0,
+      y1: m.T,
+      z0: -m.cuffH,
+      z1: 0,
+      m: leftCuffBackMat,
+      color: paperCol,
+      edgeColor: paperEdge,
+      partGroup: 'base',
+      objectName: 'BAG_01_LeftGussetCuffBack',
+      uvFaces: makeBagUv(m.x4, m.xMidL, m.yTopEdge, m.yTopCrease),
+    });
+    allSlabs.push({
+      x0: 0,
+      x1: m.halfGusset,
+      y0: 0,
+      y1: m.T,
+      z0: -m.cuffH,
+      z1: 0,
+      m: leftCuffFrontMat,
+      color: paperCol,
+      edgeColor: paperEdge,
+      partGroup: 'base',
+      objectName: 'BAG_01_LeftGussetCuffFront',
+      uvFaces: makeBagUv(m.xMidL, m.x5, m.yTopEdge, m.yTopCrease),
+    });
+    pushPaperLine('crease', leftBackMat, 0, bodyZ0, m.halfGusset, bodyZ0);
+    pushPaperLine('crease', leftFrontMat, 0, bodyZ0, m.halfGusset, bodyZ0);
+    pushPaperLine('fold', leftCuffBackMat, m.halfGusset, -m.cuffH, m.halfGusset, 0);
+
+    // 5b. Lower Walls, 45° Gusset Triangles & Bottom Closure
+    if (!useOrigamiLower) {
+      // Phases 1 & 2 (0..44%) & Open State (84..100%): Panels hinge along vertical panel walls and bottom folds closed cleanly
+      allSlabs.push({
+        x0: -m.pFront / 2,
+        x1: m.pFront / 2,
+        y0: 0,
+        y1: m.T,
+        z0: zFlat,
+        z1: bodyZ1,
+        m: rootTransform,
+        color: paperCol,
+        edgeColor: paperEdge,
+        partGroup: 'base',
+        objectName: 'BAG_01_FrontLower',
+        uvFaces: makeBagUv(m.x1, m.x2, yFlatCrease, m.yBotCrease),
+      });
+      pushPaperLine('crease', rootTransform, -m.pFront / 2, bodyZ1, m.pFront / 2, bodyZ1);
+
+      const frontBotMat = matMul(
+        rootTransform,
+        matMul(matTranslate(0, 0, bodyZ1 + m.T * pBotFront), matRotX(botFrontRad))
+      );
+      allSlabs.push({
+        x0: -m.pFront / 2,
+        x1: m.pFront / 2,
+        y0: 0,
+        y1: m.T,
+        z0: 0,
+        z1: m.botFlapH,
+        m: frontBotMat,
+        color: paperCol,
+        edgeColor: paperEdge,
+        partGroup: 'base',
+        objectName: 'BAG_01_FrontBottom',
+        uvFaces: makeBagUv(m.x1, m.x2, m.yBotCrease, m.yBotEdge),
+      });
+      pushPaperLine('fold', frontBotMat, -m.pFront / 2, 0, -m.pFront / 2 + wingDx, m.botFlapH);
+      pushPaperLine('fold', frontBotMat, m.pFront / 2, 0, m.pFront / 2 - wingDx, m.botFlapH);
+      pushPaperLine('fold', frontBotMat, -m.pFront / 2, m.halfGusset, m.pFront / 2, m.halfGusset);
+
+      allSlabs.push({
+        x0: 0,
+        x1: m.halfGusset,
+        y0: 0,
+        y1: m.T,
+        z0: zFlat,
+        z1: bodyZ1,
+        m: rightFrontMat,
+        color: paperCol,
+        edgeColor: paperEdge,
+        partGroup: 'base',
+        objectName: 'BAG_01_RightGussetLowerFront',
+        uvFaces: makeBagUv(m.x2, m.xMidR, yFlatCrease, m.yBotCrease),
+      });
+      allSlabs.push({
+        x0: 0,
+        x1: m.halfGusset,
+        y0: 0,
+        y1: m.T,
+        z0: zFlat,
+        z1: bodyZ1,
+        m: rightBackMat,
+        color: paperCol,
+        edgeColor: paperEdge,
+        partGroup: 'base',
+        objectName: 'BAG_01_RightGussetLowerBack',
+        uvFaces: makeBagUv(m.xMidR, m.x3, yFlatCrease, m.yBotCrease),
+      });
+      pushPaperLine('crease', rootTransform, m.pFront / 2, zFlat, m.pFront / 2, bodyZ1);
+      pushPaperLine('fold', rightFrontMat, m.halfGusset, zFlat, m.halfGusset, bodyZ1);
+      pushPaperLine('fold', rightFrontMat, m.halfGusset, zFlat, 0, bodyZ1);
+      pushPaperLine('fold', rightBackMat, 0, zFlat, m.halfGusset, bodyZ1);
+      pushPaperLine('crease', rightFrontMat, 0, bodyZ1, m.halfGusset, bodyZ1);
+      pushPaperLine('crease', rightBackMat, 0, bodyZ1, m.halfGusset, bodyZ1);
+
+      const rightBotMat = matMul(
+        rightFrontMat,
+        matMul(matTranslate(0, 0, bodyZ1 - m.T * pBotSide), matRotX(botSideRad))
+      );
+      allSlabs.push({
+        x0: m.T * pBotSide,
+        x1: m.pGusset - m.T * pBotSide,
+        y0: 0,
+        y1: m.T,
+        z0: 0,
+        z1: m.halfGusset,
+        m: rightBotMat,
+        color: flapCol,
+        edgeColor: '#B45309',
+        partGroup: 'flap',
+        objectName: 'BAG_01_RightBottomTuck',
+        uvFaces: makeBagUv(m.x2, m.x3, m.yBotCrease, m.yBotCrease + m.halfGusset),
+      });
+
+      allSlabs.push({
+        x0: 0,
+        x1: m.pFront,
+        y0: 0,
+        y1: m.T,
+        z0: zFlat,
+        z1: bodyZ1,
+        m: backMat,
+        color: paperCol,
+        edgeColor: paperEdge,
+        partGroup: 'base',
+        objectName: 'BAG_01_BackLower',
+        uvFaces: makeBagUv(m.x3, m.x4, yFlatCrease, m.yBotCrease),
+      });
+      pushPaperLine('crease', backMat, 0, zFlat, 0, bodyZ1);
+      pushPaperLine('crease', backMat, 0, bodyZ1, m.pFront, bodyZ1);
+
+      const backBotMat = matMul(
+        backMat,
+        matMul(matTranslate(0, 0, bodyZ1), matRotX(botBackRad))
+      );
+      allSlabs.push({
+        x0: m.T * pBotBack,
+        x1: m.pFront - m.T * pBotBack,
+        y0: 0,
+        y1: m.T,
+        z0: 0,
+        z1: m.botFlapH,
+        m: backBotMat,
+        color: paperCol,
+        edgeColor: paperEdge,
+        partGroup: 'base',
+        objectName: 'BAG_01_BackBottom',
+        uvFaces: makeBagUv(m.x3, m.x4, m.yBotCrease, m.yBotEdge),
+      });
+      pushPaperLine('fold', backBotMat, 0, 0, wingDx, m.botFlapH);
+      pushPaperLine('fold', backBotMat, m.pFront, 0, m.pFront - wingDx, m.botFlapH);
+      pushPaperLine('fold', backBotMat, 0, m.halfGusset, m.pFront, m.halfGusset);
+
+      allSlabs.push({
+        x0: 0,
+        x1: m.halfGusset,
+        y0: 0,
+        y1: m.T,
+        z0: zFlat,
+        z1: bodyZ1,
+        m: leftBackMat,
+        color: paperCol,
+        edgeColor: paperEdge,
+        partGroup: 'base',
+        objectName: 'BAG_01_LeftGussetLowerBack',
+        uvFaces: makeBagUv(m.x4, m.xMidL, yFlatCrease, m.yBotCrease),
+      });
+      allSlabs.push({
+        x0: 0,
+        x1: m.halfGusset,
+        y0: 0,
+        y1: m.T,
+        z0: zFlat,
+        z1: bodyZ1,
+        m: leftFrontMat,
+        color: paperCol,
+        edgeColor: paperEdge,
+        partGroup: 'base',
+        objectName: 'BAG_01_LeftGussetLowerFront',
+        uvFaces: makeBagUv(m.xMidL, m.x5, yFlatCrease, m.yBotCrease),
+      });
+      pushPaperLine('crease', backMat, m.pFront, zFlat, m.pFront, bodyZ1);
+      pushPaperLine('fold', leftBackMat, m.halfGusset, zFlat, m.halfGusset, bodyZ1);
+      pushPaperLine('fold', leftBackMat, m.halfGusset, zFlat, 0, bodyZ1);
+      pushPaperLine('fold', leftFrontMat, 0, zFlat, m.halfGusset, bodyZ1);
+      pushPaperLine('crease', leftBackMat, 0, bodyZ1, m.halfGusset, bodyZ1);
+      pushPaperLine('crease', leftFrontMat, 0, bodyZ1, m.halfGusset, bodyZ1);
+
+      const leftBotMat = matMul(
+        leftBackMat,
+        matMul(matTranslate(0, 0, bodyZ1 - m.T * pBotSide), matRotX(botSideRad))
+      );
+      allSlabs.push({
+        x0: m.T * pBotSide,
+        x1: m.pGusset - m.T * pBotSide,
+        y0: 0,
+        y1: m.T,
+        z0: 0,
+        z1: m.halfGusset,
+        m: leftBotMat,
+        color: flapCol,
+        edgeColor: '#B45309',
+        partGroup: 'flap',
+        objectName: 'BAG_01_LeftBottomTuck',
+        uvFaces: makeBagUv(m.x4, m.x5, m.yBotCrease, m.yBotCrease + m.halfGusset),
+      });
+    } else {
+      // Exact vertex-shared origami kinematics for Fold & Flatten (44..64%) and Pop-Open (66..84%)
+      const h = lowerH;
+      const g = m.halfGusset;
+      const G = m.pGusset;
+      const w = G * Math.cos(alpha);
+      const halfX = m.pFront * 0.5;
+      const sinA = Math.sin(alpha);
+      const cosA = Math.cos(alpha);
+      const lockT = Math.min(1, pFlat * 4);
+      const sideCornerXOff = m.T * cosA * (1 - lockT);
+
+      // Exact two-circle intersection on outer printed surface:
+      // |FR_hinge - U_hinge| = h and |FR_hinge - BR_hinge| = G + 2*T*(1-pFlat)
+      const uHingeY = m.T;
+      const brHingeY = -w - m.T * (1 - pFlat);
+      const dyC = brHingeY - uHingeY;
+      const dzC = h;
+      const dC = Math.max(1e-4, Math.hypot(dyC, dzC));
+      const r1 = h;
+      const r2 = Math.min(G + 2 * m.T * (1 - pFlat), dC + r1 - 1e-4);
+      const aDist = (r1 * r1 - r2 * r2 + dC * dC) / (2 * dC);
+      const hPerp = Math.sqrt(Math.max(0, r1 * r1 - aDist * aDist));
+      const uy = dyC / dC;
+      const uz = dzC / dC;
+      const yFR = uHingeY + aDist * uy + hPerp * uz;
+      const zFR = zFlat + aDist * uz - hPerp * uy;
+
+      // Shared outer-surface (_top) vertices for FrontLower, BackLower, and all 8 45° Gusset triangles
+      const U_FL_top: Vec3 = { x: -halfX, y: m.T, z: zFlat };
+      const U_FR_top: Vec3 = { x: halfX, y: m.T, z: zFlat };
+      const FL_top: Vec3 = { x: -halfX, y: yFR, z: zFR };
+      const FR_top: Vec3 = { x: halfX, y: yFR, z: zFR };
+
+      const U_BL_top: Vec3 = { x: -halfX, y: -w - m.T, z: zFlat };
+      const U_BR_top: Vec3 = { x: halfX, y: -w - m.T, z: zFlat };
+      const BL_top: Vec3 = { x: -halfX, y: -w - m.T, z: bodyZ1 };
+      const BR_top: Vec3 = { x: halfX, y: -w - m.T, z: bodyZ1 };
+
+      // Gusset-aligned shared outer vertices (smoothly locking onto FrontLower & BackLower outer seams)
+      const PR_top: Vec3 = { x: halfX - g * sinA + m.T * cosA, y: -g * cosA, z: zFlat };
+      const PL_top: Vec3 = { x: -halfX + g * sinA - m.T * cosA, y: -g * cosA, z: zFlat };
+      const gU_FR_top: Vec3 = { x: halfX + sideCornerXOff, y: m.T * lockT, z: zFlat };
+      const gFR_top: Vec3 = { x: halfX + sideCornerXOff, y: yFR, z: zFR };
+      const gU_BR_top: Vec3 = { x: halfX + sideCornerXOff, y: -w - m.T * lockT, z: zFlat };
+      const gBR_top: Vec3 = { x: halfX + sideCornerXOff, y: -w - m.T * lockT, z: bodyZ1 };
+      const gMR_top: Vec3 = {
+        x: (gFR_top.x + gBR_top.x) * 0.5,
+        y: (gFR_top.y + gBR_top.y) * 0.5,
+        z: (gFR_top.z + gBR_top.z) * 0.5,
+      };
+
+      const gU_FL_top: Vec3 = { x: -halfX - sideCornerXOff, y: m.T * lockT, z: zFlat };
+      const gFL_top: Vec3 = { x: -halfX - sideCornerXOff, y: yFR, z: zFR };
+      const gU_BL_top: Vec3 = { x: -halfX - sideCornerXOff, y: -w - m.T * lockT, z: zFlat };
+      const gBL_top: Vec3 = { x: -halfX - sideCornerXOff, y: -w - m.T * lockT, z: bodyZ1 };
+      const gML_top: Vec3 = {
+        x: (gFL_top.x + gBL_top.x) * 0.5,
+        y: (gFL_top.y + gBL_top.y) * 0.5,
+        z: (gFL_top.z + gBL_top.z) * 0.5,
+      };
+
+      // 1. FrontLower quad (U_FL_top, FL_top, FR_top, U_FR_top) — extrudes inward -nFrontLower so it never pierces Front
+      const nFrontLower = vecNorm(
+        vecCross(vecSub(FL_top, U_FL_top), vecSub(FR_top, U_FL_top)),
+        { x: 0, y: 1, z: 0 }
+      );
+      allSlabs.push(
+        makePoly3DSlab(
+          'BAG_01_FrontLower',
+          'base',
+          paperCol,
+          paperEdge,
+          [U_FL_top, FL_top, FR_top, U_FR_top],
+          nFrontLower,
+          m.T,
+          [
+            toBagUv(m.x1, yFlatCrease),
+            toBagUv(m.x1, m.yBotCrease),
+            toBagUv(m.x2, m.yBotCrease),
+            toBagUv(m.x2, yFlatCrease),
+          ],
+          'bag',
+          true,
+          [0, 1, 2, 3]
+        )
+      );
+      pushPaperLine3D('crease', rootTransform, FL_top, FR_top, nFrontLower, m.T, true);
+
+      // 2. BackLower quad (U_BR_top, BR_top, BL_top, U_BL_top)
+      const nBackLower: Vec3 = { x: 0, y: -1, z: 0 };
+      allSlabs.push(
+        makePoly3DSlab(
+          'BAG_01_BackLower',
+          'base',
+          paperCol,
+          paperEdge,
+          [U_BR_top, BR_top, BL_top, U_BL_top],
+          nBackLower,
+          m.T,
+          [
+            toBagUv(m.x3, yFlatCrease),
+            toBagUv(m.x3, m.yBotCrease),
+            toBagUv(m.x4, m.yBotCrease),
+            toBagUv(m.x4, yFlatCrease),
+          ],
+          'bag',
+          true,
+          [0, 1, 2, 3]
+        )
+      );
+      pushPaperLine3D('crease', rootTransform, U_BR_top, BR_top, nBackLower, m.T, true);
+      pushPaperLine3D('crease', rootTransform, U_BL_top, BL_top, nBackLower, m.T, true);
+      pushPaperLine3D('crease', rootTransform, BR_top, BL_top, nBackLower, m.T, true);
+
+      // 3. RightGussetLower — 4 watertight shared-outer-vertex triangles across 45° V-folds
+      const nR1 = vecNorm(vecCross(vecSub(gFR_top, gU_FR_top), vecSub(PR_top, gU_FR_top)), { x: 1, y: 0, z: 0 });
+      const nR2 = vecNorm(vecCross(vecSub(gFR_top, PR_top), vecSub(gMR_top, PR_top)), { x: 1, y: 0, z: 0 });
+      const nR3 = vecNorm(vecCross(vecSub(gMR_top, PR_top), vecSub(gBR_top, PR_top)), { x: 1, y: 0, z: 0 });
+      const nR4 = vecNorm(vecCross(vecSub(PR_top, gU_BR_top), vecSub(gBR_top, gU_BR_top)), { x: 1, y: 0, z: 0 });
+
+      allSlabs.push(
+        makePoly3DSlab(
+          'BAG_01_RightGussetLowerFront',
+          'base',
+          paperCol,
+          paperEdge,
+          [gU_FR_top, gFR_top, PR_top],
+          nR1,
+          m.T,
+          [
+            toBagUv(m.x2, yFlatCrease),
+            toBagUv(m.x2, m.yBotCrease),
+            toBagUv(m.xMidR, yFlatCrease),
+          ],
+          'bag',
+          true,
+          [0, 1, 2]
+        ),
+        makePoly3DSlab(
+          'BAG_01_RightGussetLowerFront',
+          'base',
+          paperCol,
+          paperEdge,
+          [PR_top, gFR_top, gMR_top],
+          nR2,
+          m.T,
+          [
+            toBagUv(m.xMidR, yFlatCrease),
+            toBagUv(m.x2, m.yBotCrease),
+            toBagUv(m.xMidR, m.yBotCrease),
+          ],
+          'bag',
+          true,
+          [0, 1, 2]
+        ),
+        makePoly3DSlab(
+          'BAG_01_RightGussetLowerBack',
+          'base',
+          paperCol,
+          paperEdge,
+          [PR_top, gMR_top, gBR_top],
+          nR3,
+          m.T,
+          [
+            toBagUv(m.xMidR, yFlatCrease),
+            toBagUv(m.xMidR, m.yBotCrease),
+            toBagUv(m.x3, m.yBotCrease),
+          ],
+          'bag',
+          true,
+          [0, 1, 2]
+        ),
+        makePoly3DSlab(
+          'BAG_01_RightGussetLowerBack',
+          'base',
+          paperCol,
+          paperEdge,
+          [gU_BR_top, PR_top, gBR_top],
+          nR4,
+          m.T,
+          [
+            toBagUv(m.x3, yFlatCrease),
+            toBagUv(m.xMidR, yFlatCrease),
+            toBagUv(m.x3, m.yBotCrease),
+          ],
+          'bag',
+          true,
+          [0, 1, 2]
+        )
+      );
+      pushPaperLine3D('crease', rootTransform, gU_FR_top, gFR_top, nR1, m.T, true);
+      pushPaperLine3D('fold', rootTransform, PR_top, gFR_top, nR1, m.T, true);
+      pushPaperLine3D('fold', rootTransform, PR_top, gMR_top, nR2, m.T, true);
+      pushPaperLine3D('fold', rootTransform, PR_top, gBR_top, nR4, m.T, true);
+      pushPaperLine3D('crease', rootTransform, gFR_top, gMR_top, nR2, m.T, true);
+      pushPaperLine3D('crease', rootTransform, gMR_top, gBR_top, nR3, m.T, true);
+
+      // 4. LeftGussetLower — 4 exact mirrored watertight triangles across 45° V-folds
+      const nL1 = vecNorm(vecCross(vecSub(gBL_top, gU_BL_top), vecSub(PL_top, gU_BL_top)), { x: -1, y: 0, z: 0 });
+      const nL2 = vecNorm(vecCross(vecSub(gBL_top, PL_top), vecSub(gML_top, PL_top)), { x: -1, y: 0, z: 0 });
+      const nL3 = vecNorm(vecCross(vecSub(gML_top, PL_top), vecSub(gFL_top, PL_top)), { x: -1, y: 0, z: 0 });
+      const nL4 = vecNorm(vecCross(vecSub(PL_top, gU_FL_top), vecSub(gFL_top, gU_FL_top)), { x: -1, y: 0, z: 0 });
+
+      allSlabs.push(
+        makePoly3DSlab(
+          'BAG_01_LeftGussetLowerBack',
+          'base',
+          paperCol,
+          paperEdge,
+          [gU_BL_top, gBL_top, PL_top],
+          nL1,
+          m.T,
+          [
+            toBagUv(m.x4, yFlatCrease),
+            toBagUv(m.x4, m.yBotCrease),
+            toBagUv(m.xMidL, yFlatCrease),
+          ],
+          'bag',
+          true,
+          [0, 1, 2]
+        ),
+        makePoly3DSlab(
+          'BAG_01_LeftGussetLowerBack',
+          'base',
+          paperCol,
+          paperEdge,
+          [PL_top, gBL_top, gML_top],
+          nL2,
+          m.T,
+          [
+            toBagUv(m.xMidL, yFlatCrease),
+            toBagUv(m.x4, m.yBotCrease),
+            toBagUv(m.xMidL, m.yBotCrease),
+          ],
+          'bag',
+          true,
+          [0, 1, 2]
+        ),
+        makePoly3DSlab(
+          'BAG_01_LeftGussetLowerFront',
+          'base',
+          paperCol,
+          paperEdge,
+          [PL_top, gML_top, gFL_top],
+          nL3,
+          m.T,
+          [
+            toBagUv(m.xMidL, yFlatCrease),
+            toBagUv(m.xMidL, m.yBotCrease),
+            toBagUv(m.x5, m.yBotCrease),
+          ],
+          'bag',
+          true,
+          [0, 1, 2]
+        ),
+        makePoly3DSlab(
+          'BAG_01_LeftGussetLowerFront',
+          'base',
+          paperCol,
+          paperEdge,
+          [gU_FL_top, PL_top, gFL_top],
+          nL4,
+          m.T,
+          [
+            toBagUv(m.x5, yFlatCrease),
+            toBagUv(m.xMidL, yFlatCrease),
+            toBagUv(m.x5, m.yBotCrease),
+          ],
+          'bag',
+          true,
+          [0, 1, 2]
+        )
+      );
+      pushPaperLine3D('crease', rootTransform, gU_FL_top, gFL_top, nL4, m.T, true);
+      pushPaperLine3D('fold', rootTransform, PL_top, gBL_top, nL1, m.T, true);
+      pushPaperLine3D('fold', rootTransform, PL_top, gML_top, nL2, m.T, true);
+      pushPaperLine3D('fold', rootTransform, PL_top, gFL_top, nL4, m.T, true);
+      pushPaperLine3D('crease', rootTransform, gBL_top, gML_top, nL2, m.T, true);
+      pushPaperLine3D('crease', rootTransform, gML_top, gFL_top, nL3, m.T, true);
+
+      // 5. Bottom Closure Flaps riding flush on the moving (BR_plane -> FR_top) bottom plane
+      const brPlaneOrigin: Vec3 = { x: halfX, y: -w - m.T * (1 - pFlat), z: bodyZ1 };
+      const vBotVec = vecSub(FR_top, brPlaneOrigin);
+      const botSpan = Math.max(1e-4, Math.hypot(vBotVec.y, vBotVec.z));
+      const vBotDir: Vec3 = { x: 0, y: vBotVec.y / botSpan, z: vBotVec.z / botSpan };
+      const nBot = vecNorm(vecCross({ x: 1, y: 0, z: 0 }, vBotDir), { x: 0, y: 0, z: 1 });
+      const botPt = (x: number, s: number, yOff: number): Vec3 => ({
+        x,
+        y: brPlaneOrigin.y + s * vBotDir.y + yOff * nBot.y,
+        z: brPlaneOrigin.z + s * vBotDir.z + yOff * nBot.z,
+      });
+
+      const backBotOff = m.T * pFlat;
+      const backBotBL = botPt(-halfX + m.T * (1 - pFlat), 0, backBotOff);
+      const backBotBR = botPt(halfX - m.T * (1 - pFlat), 0, backBotOff);
+      const backBotTipR = botPt(halfX - m.T * (1 - pFlat), m.botFlapH, backBotOff);
+      const backBotTipL = botPt(-halfX + m.T * (1 - pFlat), m.botFlapH, backBotOff);
+      allSlabs.push(
+        makePoly3DSlab(
+          'BAG_01_BackBottom',
+          'base',
+          paperCol,
+          paperEdge,
+          [backBotBL, backBotBR, backBotTipR, backBotTipL],
+          nBot,
+          m.T,
+          [
+            toBagUv(m.x4, m.yBotCrease),
+            toBagUv(m.x3, m.yBotCrease),
+            toBagUv(m.x3, m.yBotEdge),
+            toBagUv(m.x4, m.yBotEdge),
+          ],
+          'bag',
+          false
+        )
+      );
+      pushPaperLine3D('fold', rootTransform, backBotBL, botPt(-halfX + wingDx, m.botFlapH, backBotOff), nBot, m.T, false);
+      pushPaperLine3D('fold', rootTransform, backBotBR, botPt(halfX - wingDx, m.botFlapH, backBotOff), nBot, m.T, false);
+      pushPaperLine3D('fold', rootTransform, botPt(-halfX + m.T * (1 - pFlat), g, backBotOff), botPt(halfX - m.T * (1 - pFlat), g, backBotOff), nBot, m.T, false);
+
+      const frontBotOff = m.T * (1 + pFlat);
+      const frontBotFL = botPt(-halfX, botSpan, frontBotOff);
+      const frontBotTipL = botPt(-halfX, botSpan - m.botFlapH, frontBotOff);
+      const frontBotTipR = botPt(halfX, botSpan - m.botFlapH, frontBotOff);
+      const frontBotFR = botPt(halfX, botSpan, frontBotOff);
+      allSlabs.push(
+        makePoly3DSlab(
+          'BAG_01_FrontBottom',
+          'base',
+          paperCol,
+          paperEdge,
+          [frontBotFL, frontBotTipL, frontBotTipR, frontBotFR],
+          nBot,
+          m.T,
+          [
+            toBagUv(m.x1, m.yBotCrease),
+            toBagUv(m.x1, m.yBotEdge),
+            toBagUv(m.x2, m.yBotEdge),
+            toBagUv(m.x2, m.yBotCrease),
+          ],
+          'bag',
+          false
+        )
+      );
+      pushPaperLine3D('fold', rootTransform, frontBotFL, botPt(-halfX + wingDx, botSpan - m.botFlapH, frontBotOff), nBot, m.T, false);
+      pushPaperLine3D('fold', rootTransform, frontBotFR, botPt(halfX - wingDx, botSpan - m.botFlapH, frontBotOff), nBot, m.T, false);
+      pushPaperLine3D('fold', rootTransform, botPt(-halfX, botSpan - g, frontBotOff), botPt(halfX, botSpan - g, frontBotOff), nBot, m.T, false);
+
+      // Side bottom tucks transition smoothly from [-T, 0] (open floor) to [0, +T] (between folded gussets & BackBottom)
+      const tuckYOff = -m.T * (1 - pFlat);
+      const tuckS0 = m.T * pFlat;
+      const tuckS1 = Math.max(tuckS0 + 1, botSpan - m.T * pFlat);
+      const rTuckX0 = halfX - g;
+      const rTuckX1 = halfX - 1.2 * m.T * pFlat;
+      allSlabs.push(
+        makePoly3DSlab(
+          'BAG_01_RightBottomTuck',
+          'flap',
+          flapCol,
+          '#B45309',
+          [
+            botPt(rTuckX0, tuckS0, tuckYOff),
+            botPt(rTuckX1, tuckS0, tuckYOff),
+            botPt(rTuckX1, tuckS1, tuckYOff),
+            botPt(rTuckX0, tuckS1, tuckYOff),
+          ],
+          nBot,
+          m.T,
+          [
+            toBagUv(m.x3, m.yBotCrease + g),
+            toBagUv(m.x3, m.yBotCrease),
+            toBagUv(m.x2, m.yBotCrease),
+            toBagUv(m.x2, m.yBotCrease + g),
+          ],
+          'bag',
+          false
+        )
+      );
+
+      const lTuckX0 = -halfX + 1.2 * m.T * pFlat;
+      const lTuckX1 = -halfX + g;
+      allSlabs.push(
+        makePoly3DSlab(
+          'BAG_01_LeftBottomTuck',
+          'flap',
+          flapCol,
+          '#B45309',
+          [
+            botPt(lTuckX0, tuckS0, tuckYOff),
+            botPt(lTuckX1, tuckS0, tuckYOff),
+            botPt(lTuckX1, tuckS1, tuckYOff),
+            botPt(lTuckX0, tuckS1, tuckYOff),
+          ],
+          nBot,
+          m.T,
+          [
+            toBagUv(m.x4, m.yBotCrease),
+            toBagUv(m.x4, m.yBotCrease + g),
+            toBagUv(m.x5, m.yBotCrease + g),
+            toBagUv(m.x5, m.yBotCrease),
+          ],
+          'bag',
+          false
+        )
+      );
+    }
+
+    // 6. Twisted Cord Handles (Front & Back) — thread cleanly after cuff, stay attached & lay flat during Flat-Pack, lift when upright
+    if (pThread > 0.02) {
+      const archH = Math.max(72, Math.min(138, m.pFront * 0.36));
+      const cordR = Math.max(1.8, Math.min(m.holeR * 0.72, 3.2));
+      const threadLiftZ = -(1 - pThread) * 38;
+      const yInner = -m.T - 1.8;
+      const yOuter = m.T + 2.2;
+      const archOutOffset = 2.0 + pHandleLift * 3.5;
+
+      const buildArchCurve = (centerX: number, panelMat: Mat4): CordHandleSpec => {
+        const lx = centerX - frontHoleX;
+        const rx = centerX + frontHoleX;
+        const zHole = frontHoleZ + threadLiftZ;
+        const zRim = bodyZ0 + threadLiftZ;
+
+        const ptsLocal: Vec3[] = [
+          { x: lx, y: yInner, z: zHole + 5 },
+          { x: lx, y: yOuter, z: zHole },
+          { x: lx, y: yOuter + archOutOffset * 0.65, z: zRim - archH * 0.28 },
+          { x: centerX - frontHoleX * 0.72, y: yOuter + archOutOffset * 0.9, z: zRim - archH * 0.78 },
+          { x: centerX, y: yOuter + archOutOffset, z: zRim - archH },
+          { x: centerX + frontHoleX * 0.72, y: yOuter + archOutOffset * 0.9, z: zRim - archH * 0.78 },
+          { x: rx, y: yOuter + archOutOffset * 0.65, z: zRim - archH * 0.28 },
+          { x: rx, y: yOuter, z: zHole },
+          { x: rx, y: yInner, z: zHole + 5 },
+        ];
+
+        const holeGrommets =
+          pThread > 0.75
+            ? [
+                {
+                  pos: transformPoint(panelMat, { x: lx, y: m.T + 0.12, z: frontHoleZ }),
+                  normal: transformNormal(panelMat, { x: 0, y: 1, z: 0 }),
+                  radius: m.holeR + 1.1,
+                },
+                {
+                  pos: transformPoint(panelMat, { x: rx, y: m.T + 0.12, z: frontHoleZ }),
+                  normal: transformNormal(panelMat, { x: 0, y: 1, z: 0 }),
+                  radius: m.holeR + 1.1,
+                },
+              ]
+            : undefined;
+
+        return {
+          points: ptsLocal.map((p) => transformPoint(panelMat, p)),
+          radius: cordR,
+          color: m.handleColor,
+          grommets: holeGrommets,
+        };
+      };
+
+      cordHandles.push(buildArchCurve(0, rootTransform));
+      cordHandles.push(buildArchCurve(m.pFront / 2, backMat));
+    }
+
+    // Compartment sits flat beside blank until bag pops upright, then glides into bottom floor
+    const compPadX = -(m.totalW * 0.5 + params.length * 0.5 + 36);
+    const compPos = stagedPickPlace(
+      simProgress,
+      68,
+      74,
+      82,
+      88,
+      { x: compPadX, y: 0, z: 0 },
+      { x: 0, y: m.T * 2 + 0.5, z: 0 },
+      m.bodyH + 40
+    );
+
+    return {
+      slabs: allSlabs,
+      hinges: allHinges,
+      sceneScaleRef: Math.max(m.totalW * 0.68, m.bodyH + 140, 320),
+      wallFoldRad: pRight * (Math.PI / 2) * (1 - pFlat) + alpha,
+      flapFoldRad: pGlue * (Math.PI / 2),
+      cavityRootTransform: matTranslate(compPos.x, compPos.y, compPos.z),
+      compartmentSeatProgress: compPos.pDown,
+      cordHandles,
     };
   }
 

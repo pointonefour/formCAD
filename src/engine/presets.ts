@@ -13,6 +13,11 @@ export const DEFAULT_BOX_PARAMS: BoxParams = {
   rteBottomSeal: 'tuck',
   drawerCount: 1,
   drawerLayout: 'vertical',
+  bagHandleDrop: 22,
+  bagHandleSpacing: 110,
+  bagHandleHoleRadius: 3.0,
+  bagBottomOverlap: 20,
+  bagHandleColor: '#7c2d12',
   boardThickness: 2.0,
   creaseMethod: 'v-groove',
   vGrooveAngle: 90,
@@ -125,6 +130,36 @@ export const BUILTIN_PRESETS: SavedPreset[] = [
       materialLabel: '350gsm FBB Folding Carton (0.45mm) · Direct Print',
     },
   },
+  {
+    id: 'preset-luxury-bag',
+    name: 'Luxury Boutique Paper Bag',
+    description: '300 × 130 × 420 mm · 0.35mm Art Paper · Gusseted Tote & Cord Handles',
+    createdAt: '2026-01-15',
+    params: {
+      ...DEFAULT_BOX_PARAMS,
+      style: 'bag',
+      length: 300,
+      width: 130,
+      height: 420,
+      bagHandleDrop: 22,
+      bagHandleSpacing: 110,
+      bagHandleHoleRadius: 3.0,
+      bagBottomOverlap: 20,
+      bagHandleColor: '#7c2d12',
+      boardThickness: 0.35,
+      creaseMethod: 'double-crease',
+      glueFlapLength: 24,
+      includeGlueFlaps: true,
+      wrapThickness: 0.08,
+      wrapTurnIn: 42,
+      fitClearance: 0.25,
+      bleed: 3.0,
+      includeWrap: true,
+      partName: 'Luxury Boutique Paper Shopping Bag',
+      partNumber: 'FC-BAG-601',
+      materialLabel: '270gsm Coated Kraft Paper (0.35mm) + Twisted Cord Handles',
+    },
+  },
 ];
 
 export const BOARD_GRADES = [
@@ -140,6 +175,15 @@ export const CARTON_GRADES = [
   { label: '0.45 mm · 350gsm FBB Folding Boxboard', thickness: 0.45 },
   { label: '0.55 mm · 400gsm Heavy Kraft Carton', thickness: 0.55 },
   { label: '0.65 mm · 450gsm Heavy Duplex Board', thickness: 0.65 },
+];
+
+export const BAG_GRADES = [
+  { label: '0.20 mm · 160gsm Kraft Shopping Paper', thickness: 0.20 },
+  { label: '0.30 mm · 230gsm Coated Art Paper', thickness: 0.30 },
+  { label: '0.35 mm · 270gsm Luxury Boutique Board', thickness: 0.35 },
+  { label: '0.45 mm · 350gsm Rigid Card Tote', thickness: 0.45 },
+  { label: '0.65 mm · 450gsm Heavy Duplex Bag', thickness: 0.65 },
+  { label: '1.00 mm · 650gsm Structural Tote Board', thickness: 1.00 },
 ];
 
 export interface RteMetrics {
@@ -274,6 +318,128 @@ export function computeRteMetrics(params: BoxParams): RteMetrics {
     yBotCover,
     yBotGlue,
     yBotTip,
+  };
+}
+
+export interface BagMetrics {
+  innerL: number;
+  innerW: number;
+  innerH: number;
+  T: number;
+  pFront: number;
+  pGusset: number;
+  halfGusset: number;
+  bodyH: number;
+  cuffH: number;
+  botOverlap: number;
+  botFlapH: number;
+  glueLap: number;
+  glueTaper: number;
+  holeDrop: number;
+  holeSpan: number;
+  holeR: number;
+  handleColor: string;
+  totalW: number;
+  totalH: number;
+  x0: number;
+  x1: number;
+  x2: number;
+  x3: number;
+  x4: number;
+  x5: number;
+  xMidR: number;
+  xMidL: number;
+  yTopEdge: number;
+  yTopCrease: number;
+  yGussetFlat: number;
+  yBotCrease: number;
+  yBotEdge: number;
+}
+
+/**
+ * Shared Gusseted Paper Shopping Bag geometry metrics centered at (0, 0),
+ * synchronized across 2D CAD dieline, Wrap UV layout, and 3D folding animation.
+ */
+export function computeBagMetrics(params: BoxParams): BagMetrics {
+  const innerL = params.length;
+  const innerW = params.width;
+  const innerH = params.height;
+  const T = Math.max(0.12, params.boardThickness);
+
+  // Thickness compensation: external fold widths include sheet caliper T
+  const pFront = innerL + T;
+  const pGusset = innerW + T;
+  const halfGusset = pGusset / 2;
+  const bodyH = innerH + T;
+
+  const hasGlueFlaps = params.includeGlueFlaps !== false;
+  const glueLap = hasGlueFlaps ? Math.max(10, Math.min(params.glueFlapLength || 24, innerW * 0.85, 55)) : 0;
+  const glueTaper = hasGlueFlaps ? Math.min(6, glueLap * 0.25) : 0;
+
+  const rawCuff = params.wrapTurnIn > 5 ? params.wrapTurnIn : 42;
+  const cuffH = Math.max(18, Math.min(rawCuff, bodyH * 0.35, 80));
+
+  const rawOverlap = params.bagBottomOverlap ?? 20;
+  const botOverlap = hasGlueFlaps
+    ? Math.max(8, Math.min(rawOverlap, halfGusset * 0.95, 45))
+    : Math.max(8, Math.min(16, halfGusset * 0.5));
+  const botFlapH = halfGusset + botOverlap;
+
+  const holeDrop = Math.max(8, Math.min(params.bagHandleDrop ?? 22, cuffH - 5, bodyH * 0.2));
+  const holeSpan = Math.max(28, Math.min(params.bagHandleSpacing ?? Math.min(110, innerL * 0.42), pFront - 28));
+  const holeR = Math.max(1.6, Math.min(params.bagHandleHoleRadius ?? 3.0, 6.5));
+  const handleColor = params.bagHandleColor || '#7c2d12';
+
+  const totalW = glueLap + pFront + pGusset + pFront + pGusset;
+  const x0 = -totalW / 2;
+  const x1 = x0 + glueLap;
+  const x2 = x1 + pFront;
+  const x3 = x2 + pGusset;
+  const x4 = x3 + pFront;
+  const x5 = x4 + pGusset;
+  const xMidR = (x2 + x3) / 2;
+  const xMidL = (x4 + x5) / 2;
+
+  const totalH = cuffH + bodyH + botFlapH;
+  const yTopEdge = -totalH / 2;
+  const yTopCrease = yTopEdge + cuffH;
+  const yBotCrease = yTopCrease + bodyH;
+  const yGussetFlat = yBotCrease - halfGusset;
+  const yBotEdge = yBotCrease + botFlapH;
+
+  return {
+    innerL,
+    innerW,
+    innerH,
+    T,
+    pFront,
+    pGusset,
+    halfGusset,
+    bodyH,
+    cuffH,
+    botOverlap,
+    botFlapH,
+    glueLap,
+    glueTaper,
+    holeDrop,
+    holeSpan,
+    holeR,
+    handleColor,
+    totalW,
+    totalH,
+    x0,
+    x1,
+    x2,
+    x3,
+    x4,
+    x5,
+    xMidR,
+    xMidL,
+    yTopEdge,
+    yTopCrease,
+    yGussetFlat,
+    yBotCrease,
+    yBotEdge,
   };
 }
 

@@ -17,6 +17,7 @@ const SVG_LAYER_STYLE: Record<
 > = {
   CUT: { stroke: '#DC2626', strokeWidth: 0.35 },
   CREASE: { stroke: '#2563EB', strokeWidth: 0.25, dasharray: '4 2.5' },
+  FOLD: { stroke: '#7C3AED', strokeWidth: 0.24, dasharray: '2.2 1.8' },
   V_GROOVE: { stroke: '#0891B2', strokeWidth: 0.22, dasharray: '5 1.8 1.2 1.8' },
   WRAP_CUT: { stroke: '#D97706', strokeWidth: 0.3 },
   ADVERT_ZONE: { stroke: '#16A34A', strokeWidth: 0.25, dasharray: '3 2' },
@@ -103,6 +104,7 @@ export function exportToSvg(
     WRAP_CUT: [],
     ADVERT_ZONE: [],
     V_GROOVE: [],
+    FOLD: [],
     CREASE: [],
     CUT: [],
     DIMENSIONS: [],
@@ -246,6 +248,7 @@ export function exportToSvg(
     'WRAP_CUT',
     'ADVERT_ZONE',
     'V_GROOVE',
+    'FOLD',
     'CREASE',
     'CUT',
     'DIMENSIONS',

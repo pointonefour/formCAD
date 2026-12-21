@@ -63,6 +63,7 @@ import { buildFoamBooleanTiers } from '../engine/foamBooleanEngine';
 import {
   getAvailableWrapTargets,
   getWrapTemplateLayout,
+  renderWrapPrintMaskToCanvas,
   renderWrapTextureToCanvas,
 } from '../engine/wrapUvEngine';
 import {
@@ -288,6 +289,7 @@ export function Assembly3DView({
   const [playSpeed, setPlaySpeed] = useState<0.5 | 1 | 2>(1);
   const [wireframe, setWireframe] = useState(false);
   const [outlineMode, setOutlineMode] = useState<OutlineMode>('off');
+  const [showPaperCraftLines, setShowPaperCraftLines] = useState(true);
   const [projectionMode, setProjectionMode] = useState<CameraProjectionMode>('persp');
   const [showFlapsHighlight, setShowFlapsHighlight] = useState(true);
   const [showWrapArtwork, setShowWrapArtwork] = useState(true);
@@ -309,6 +311,7 @@ export function Assembly3DView({
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const imageCacheRef = useRef<Map<string, HTMLImageElement>>(new Map());
   const wrapTexturesRef = useRef<Map<WrapTargetId, THREE.CanvasTexture>>(new Map());
+  const printMaskTexturesRef = useRef<Map<WrapTargetId, THREE.CanvasTexture>>(new Map());
   const wrapMaterialsRef = useRef<Map<WrapTargetId, THREE.MeshPhysicalMaterial>>(new Map());
   const gizmoRef = useRef<CameraOrientationGizmoHandle | null>(null);
   const [cameraPresetState, setCameraPresetState] = useState<{
@@ -335,6 +338,7 @@ export function Assembly3DView({
     flapFoldRad,
     cavityRootTransform,
     drawerCavityTransforms,
+    cordHandles = [],
   } = useMemo(
     () => buildBox3DScene(params, simProgress, showFlapsHighlight),
     [params, simProgress, showFlapsHighlight]
@@ -383,6 +387,8 @@ export function Assembly3DView({
     paperCutMat: THREE.LineBasicMaterial;
     paperCreaseMat: THREE.LineBasicMaterial;
     hingeLineMat: THREE.LineDashedMaterial;
+    bagCreaseLineMat: THREE.LineDashedMaterial;
+    bagFoldLineMat: THREE.LineDashedMaterial;
     pmremGen: THREE.PMREMGenerator;
     envRt: THREE.WebGLRenderTarget;
     isSoftwareGl: boolean;
@@ -396,6 +402,7 @@ export function Assembly3DView({
     syncOrthoFrustum: (w: number, h: number) => void;
   } | null>(null);
 
+  const animTargetRef = useRef<number | null>(null);
   const projectionModeRef = useRef<CameraProjectionMode>(projectionMode);
   projectionModeRef.current = projectionMode;
   const aaModeRef = useRef<AaMode>(aaMode);
@@ -456,7 +463,7 @@ export function Assembly3DView({
     renderer.toneMapping = THREE.AgXToneMapping;
     renderer.toneMappingExposure = initStudio.exposure;
     renderer.shadowMap.enabled = !isSoftwareGl;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.shadowMap.type = THREE.PCFShadowMap;
     renderer.domElement.style.display = 'block';
     renderer.domElement.style.width = '100%';
     renderer.domElement.style.height = '100%';
@@ -599,7 +606,7 @@ export function Assembly3DView({
     const maxAniso = renderer.capabilities.getMaxAnisotropy();
     const paperPbr = createPaperPbrTextures(maxAniso);
 
-    // Matte unbleached / greyboard rigid cardboard PBR material (no polygonOffset to prevent depth jitter!)
+    // Matte unbleached / greyboard rigid cardboard PBR material with calibrated paper sheen
     const boardMat = new THREE.MeshPhysicalMaterial({
       vertexColors: true,
       roughness: 1.0,
@@ -609,9 +616,9 @@ export function Assembly3DView({
       metalness: 0.0,
       ior: 1.46,
       specularIntensity: 0.12,
-      sheen: 0.025,
-      sheenRoughness: 0.92,
-      sheenColor: new THREE.Color('#f4efe8'),
+      sheen: initStudio.paperSheen * 0.85,
+      sheenRoughness: 0.72,
+      sheenColor: new THREE.Color('#f4efe6'),
       envMapIntensity: initStudio.envIntensity,
     });
     const paperMat = new THREE.MeshPhysicalMaterial({
@@ -623,8 +630,8 @@ export function Assembly3DView({
       metalness: 0.0,
       ior: 1.45,
       specularIntensity: 0.14,
-      sheen: 0.03,
-      sheenRoughness: 0.9,
+      sheen: initStudio.paperSheen,
+      sheenRoughness: 0.66,
       sheenColor: new THREE.Color('#f7f2e8'),
       envMapIntensity: initStudio.envIntensity,
       side: THREE.DoubleSide,
@@ -697,6 +704,28 @@ export function Assembly3DView({
       gapSize: 3,
       transparent: true,
       opacity: 0.55,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    });
+    const bagCreaseLineMat = new THREE.LineDashedMaterial({
+      color: 0x2563eb,
+      dashSize: 5.5,
+      gapSize: 3.2,
+      transparent: true,
+      opacity: 0.85,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    });
+    const bagFoldLineMat = new THREE.LineDashedMaterial({
+      color: 0x7c3aed,
+      dashSize: 2.6,
+      gapSize: 2.0,
+      transparent: true,
+      opacity: 0.85,
       depthWrite: false,
       polygonOffset: true,
       polygonOffsetFactor: -2,
@@ -900,6 +929,8 @@ export function Assembly3DView({
       paperCutMat,
       paperCreaseMat,
       hingeLineMat,
+      bagCreaseLineMat,
+      bagFoldLineMat,
       pmremGen,
       envRt,
       isSoftwareGl,
@@ -945,11 +976,15 @@ export function Assembly3DView({
       paperCutMat.dispose();
       paperCreaseMat.dispose();
       hingeLineMat.dispose();
+      bagCreaseLineMat.dispose();
+      bagFoldLineMat.dispose();
 
       wrapMaterialsRef.current.forEach((m) => m.dispose());
       wrapMaterialsRef.current.clear();
       wrapTexturesRef.current.forEach((t) => t.dispose());
       wrapTexturesRef.current.clear();
+      printMaskTexturesRef.current.forEach((t) => t.dispose());
+      printMaskTexturesRef.current.clear();
 
       aaPipeline.dispose();
       envRt.dispose();
@@ -967,7 +1002,15 @@ export function Assembly3DView({
   useEffect(() => {
     const ctx = threeCtxRef.current;
     if (!ctx) return;
-    setAaInfo(ctx.aaPipeline.setMode(aaMode));
+    const nextInfo = ctx.aaPipeline.setMode(aaMode);
+    setAaInfo((prev) =>
+      prev.requested === nextInfo.requested &&
+      prev.effectiveSamples === nextInfo.effectiveSamples &&
+      prev.maxSamples === nextInfo.maxSamples &&
+      prev.activeLabel === nextInfo.activeLabel
+        ? prev
+        : nextInfo
+    );
     ctx.requestRender();
   }, [aaMode]);
 
@@ -1033,11 +1076,38 @@ export function Assembly3DView({
     ctx.floorMat.opacity = studio.shadowOpacity;
 
     ctx.boardMat.envMapIntensity = studio.envIntensity;
+    ctx.boardMat.sheen = studio.paperSheen * 0.85;
     ctx.paperMat.envMapIntensity = studio.envIntensity;
+    ctx.paperMat.sheen = studio.paperSheen;
+    ctx.dynamicPaperMaterials.forEach((m) => {
+      const pm = m as THREE.MeshPhysicalMaterial;
+      if (typeof pm.sheen === 'number' && !pm.userData?.isGrommet) {
+        pm.sheen = studio.paperSheen;
+      }
+      pm.envMapIntensity = studio.envIntensity;
+    });
     ctx.foamMat.envMapIntensity = studio.envIntensity * 0.7;
     ctx.foamFloorMat.envMapIntensity = studio.envIntensity * 0.65;
     wrapMaterialsRef.current.forEach((mat) => {
-      mat.envMapIntensity = mat.clearcoat > 0 ? studio.envIntensity * 1.15 : studio.envIntensity;
+      const isSatin = Boolean(mat.userData?.fcIsSatin);
+      mat.envMapIntensity =
+        isSatin || studio.printGloss > 0.25
+          ? studio.envIntensity * 1.15
+          : studio.envIntensity;
+      const u = mat.userData?.fcUniforms as
+        | {
+            uPrintRoughness: { value: number };
+            uPrintGloss: { value: number };
+            uPrintRelief: { value: number };
+            uPaperSheen: { value: number };
+          }
+        | undefined;
+      if (u) {
+        u.uPrintRoughness.value = studio.printRoughness;
+        u.uPrintGloss.value = studio.printGloss;
+        u.uPrintRelief.value = studio.printRelief;
+        u.uPaperSheen.value = isSatin ? studio.paperSheen * 0.25 : studio.paperSheen;
+      }
     });
 
     if (Math.abs(ctx.lastScaleRef - sceneScaleRef) > 1) {
@@ -1170,13 +1240,68 @@ export function Assembly3DView({
           }
         }
 
+        const maskRes = Math.min(2048, effectiveRes);
+        let maskTex = printMaskTexturesRef.current.get(t.id);
+        let maskCanvas: HTMLCanvasElement;
+        if (!maskTex) {
+          maskCanvas = document.createElement('canvas');
+          renderWrapPrintMaskToCanvas(maskCanvas, layout, design, imageCacheRef.current, maskRes);
+          maskTex = new THREE.CanvasTexture(maskCanvas);
+          maskTex.colorSpace = THREE.NoColorSpace;
+          maskTex.flipY = false;
+          maskTex.generateMipmaps = true;
+          maskTex.anisotropy = maxAniso;
+          maskTex.minFilter = THREE.LinearMipmapLinearFilter;
+          maskTex.magFilter = THREE.LinearFilter;
+          printMaskTexturesRef.current.set(t.id, maskTex);
+        } else {
+          maskCanvas = maskTex.image as HTMLCanvasElement;
+          const prevW = maskCanvas.width;
+          const prevH = maskCanvas.height;
+          renderWrapPrintMaskToCanvas(maskCanvas, layout, design, imageCacheRef.current, maskRes);
+          if (maskCanvas.width !== prevW || maskCanvas.height !== prevH) {
+            maskTex.dispose();
+            maskTex = new THREE.CanvasTexture(maskCanvas);
+            maskTex.colorSpace = THREE.NoColorSpace;
+            maskTex.flipY = false;
+            maskTex.generateMipmaps = true;
+            maskTex.anisotropy = maxAniso;
+            maskTex.minFilter = THREE.LinearMipmapLinearFilter;
+            maskTex.magFilter = THREE.LinearFilter;
+            printMaskTexturesRef.current.set(t.id, maskTex);
+          } else {
+            maskTex.anisotropy = maxAniso;
+            maskTex.needsUpdate = true;
+          }
+        }
+
         const isSatin = design.paperFinish === 'satin';
         const isKraft = design.paperFinish === 'kraft';
         const isLinen = design.paperFinish === 'linen';
         const normAmt = isSatin ? 0.14 : isKraft ? 0.42 : isLinen ? 0.36 : 0.28;
-        const envMul = isSatin ? studio.envIntensity * 1.1 : studio.envIntensity;
+        const curStudio = studioRef.current;
+        const envMul =
+          isSatin || curStudio.printGloss > 0.25
+            ? curStudio.envIntensity * 1.15
+            : curStudio.envIntensity;
+        const baseClearcoat = isSatin ? 0.08 : 0.0;
+        const hasPrintMask = design.elements.length > 0 ? 1.0 : 0.0;
+        const paperSheenEff = isSatin ? curStudio.paperSheen * 0.25 : curStudio.paperSheen;
+
         let mat = wrapMaterialsRef.current.get(t.id);
         if (!mat) {
+          const fcUniforms = {
+            uPrintMaskMap: { value: maskTex as THREE.Texture },
+            uHasPrintMask: { value: hasPrintMask },
+            uPrintRoughness: { value: curStudio.printRoughness },
+            uPrintGloss: { value: curStudio.printGloss },
+            uPrintRelief: { value: curStudio.printRelief },
+            uPaperSheen: { value: paperSheenEff },
+            uBaseClearcoat: { value: baseClearcoat },
+            uPaperSheenColor: { value: new THREE.Color('#f5f0e6') },
+            uMaskTexelSize: { value: new THREE.Vector2(1 / maskCanvas.width, 1 / maskCanvas.height) },
+          };
+
           mat = new THREE.MeshPhysicalMaterial({
             map: tex,
             roughness: 1.0,
@@ -1185,14 +1310,94 @@ export function Assembly3DView({
             normalScale: new THREE.Vector2(normAmt, normAmt),
             metalness: 0.0,
             ior: isSatin ? 1.5 : 1.45,
-            specularIntensity: isSatin ? 0.32 : 0.12,
-            clearcoat: isSatin ? 0.08 : 0.0,
-            clearcoatRoughness: 0.44,
-            sheen: isSatin ? 0.0 : 0.025,
-            sheenRoughness: 0.92,
-            sheenColor: new THREE.Color('#f7f2e8'),
+            specularIntensity: isSatin ? 0.32 : 0.14,
+            clearcoat: 0.01, // keep USE_CLEARCOAT compiled so print mask controls plasticy gloss per-pixel
+            clearcoatRoughness: 0.12,
+            sheen: 0.01, // keep USE_SHEEN compiled so paper sheen & ink sheen-damping stay live
+            sheenRoughness: 0.68,
+            sheenColor: new THREE.Color('#f5f0e6'),
             envMapIntensity: envMul,
           });
+          mat.userData.fcUniforms = fcUniforms;
+          mat.userData.fcIsSatin = isSatin;
+          mat.customProgramCacheKey = () => 'foldcraft-wrap-plasticy-print-v1';
+          mat.onBeforeCompile = (shader) => {
+            Object.assign(shader.uniforms, fcUniforms);
+
+            shader.fragmentShader = shader.fragmentShader
+              .replace(
+                '#include <common>',
+                `#include <common>
+uniform sampler2D uPrintMaskMap;
+uniform float uHasPrintMask;
+uniform float uPrintRoughness;
+uniform float uPrintGloss;
+uniform float uPrintRelief;
+uniform float uPaperSheen;
+uniform float uBaseClearcoat;
+uniform vec3 uPaperSheenColor;
+uniform vec2 uMaskTexelSize;`
+              )
+              .replace(
+                '#include <roughnessmap_fragment>',
+                `#include <roughnessmap_fragment>
+float fcPrintMask = 0.0;
+float fcInkGradX = 0.0;
+float fcInkGradY = 0.0;
+#ifdef USE_MAP
+  if (uHasPrintMask > 0.5) {
+    fcPrintMask = clamp(texture2D(uPrintMaskMap, vMapUv).r, 0.0, 1.0);
+    if (uPrintRelief > 0.001) {
+      float hL = texture2D(uPrintMaskMap, vMapUv - vec2(uMaskTexelSize.x, 0.0)).r;
+      float hR = texture2D(uPrintMaskMap, vMapUv + vec2(uMaskTexelSize.x, 0.0)).r;
+      float hD = texture2D(uPrintMaskMap, vMapUv - vec2(0.0, uMaskTexelSize.y)).r;
+      float hU = texture2D(uPrintMaskMap, vMapUv + vec2(0.0, uMaskTexelSize.y)).r;
+      fcInkGradX = (hL - hR) * uPrintRelief * 2.2;
+      fcInkGradY = (hU - hD) * uPrintRelief * 2.2;
+    }
+  }
+#endif
+roughnessFactor = mix(roughnessFactor, clamp(uPrintRoughness, 0.04, 0.85), fcPrintMask);`
+              )
+              .replace(
+                '#include <normal_fragment_maps>',
+                `#ifdef USE_NORMALMAP_TANGENTSPACE
+  vec3 mapN = texture2D( normalMap, vNormalMapUv ).xyz * 2.0 - 1.0;
+  #if defined( USE_PACKED_NORMALMAP )
+    mapN = vec3( mapN.xy, sqrt( saturate( 1.0 - dot( mapN.xy, mapN.xy ) ) ) );
+  #endif
+  mapN.xy *= normalScale;
+  mapN.xy *= mix(1.0, 0.18, fcPrintMask);
+  mapN.x += fcInkGradX;
+  mapN.y += fcInkGradY;
+  normal = normalize( tbn * mapN );
+#endif`
+              )
+              .replace(
+                '#include <clearcoat_normal_fragment_maps>',
+                `#include <clearcoat_normal_fragment_maps>
+#if defined( USE_CLEARCOAT ) && defined( USE_NORMALMAP_TANGENTSPACE )
+  if (fcPrintMask > 0.01 && uPrintRelief > 0.001) {
+    clearcoatNormal = normalize( tbn * vec3(fcInkGradX * 0.65, fcInkGradY * 0.65, 1.0) );
+  }
+#endif`
+              )
+              .replace(
+                '#include <lights_physical_fragment>',
+                `#include <lights_physical_fragment>
+#ifdef USE_CLEARCOAT
+  material.clearcoat = clamp(mix(uBaseClearcoat, uPrintGloss, fcPrintMask), 0.0, 1.0);
+  material.clearcoatRoughness = clamp(mix(0.46, max(0.045, uPrintRoughness * 0.72), fcPrintMask), 0.045, 1.0);
+#endif
+#ifdef USE_SHEEN
+  material.sheenColor = uPaperSheenColor * (uPaperSheen * (1.0 - fcPrintMask * 0.92));
+  material.sheenRoughness = mix(0.68, 0.25, fcPrintMask);
+#endif
+material.specularColor = mix(material.specularColor, vec3(0.052), fcPrintMask * 0.85);
+material.specularF90 = mix(material.specularF90, 1.0, fcPrintMask * 0.85);
+material.specularColorBlended = mix(material.specularColor, material.diffuseColor, material.metalness);`
+              );
+          };
           wrapMaterialsRef.current.set(t.id, mat);
         } else {
           mat.roughness = 1.0;
@@ -1200,44 +1405,97 @@ export function Assembly3DView({
           mat.normalMap = isSatin ? ctx.paperPbr.satinNormal : ctx.paperPbr.paperNormal;
           mat.normalScale.set(normAmt, normAmt);
           mat.ior = isSatin ? 1.5 : 1.45;
-          mat.specularIntensity = isSatin ? 0.32 : 0.12;
-          mat.clearcoat = isSatin ? 0.08 : 0.0;
-          mat.clearcoatRoughness = 0.44;
-          mat.sheen = isSatin ? 0.0 : 0.025;
+          mat.specularIntensity = isSatin ? 0.32 : 0.14;
+          mat.clearcoat = 0.01;
+          mat.clearcoatRoughness = 0.12;
+          mat.sheen = 0.01;
           mat.envMapIntensity = envMul;
           mat.map = tex;
+          mat.userData.fcIsSatin = isSatin;
+          const u = mat.userData.fcUniforms as
+            | {
+                uPrintMaskMap: { value: THREE.Texture };
+                uHasPrintMask: { value: number };
+                uPrintRoughness: { value: number };
+                uPrintGloss: { value: number };
+                uPrintRelief: { value: number };
+                uPaperSheen: { value: number };
+                uBaseClearcoat: { value: number };
+                uMaskTexelSize: { value: THREE.Vector2 };
+              }
+            | undefined;
+          if (u) {
+            u.uPrintMaskMap.value = maskTex;
+            u.uHasPrintMask.value = hasPrintMask;
+            u.uPrintRoughness.value = curStudio.printRoughness;
+            u.uPrintGloss.value = curStudio.printGloss;
+            u.uPrintRelief.value = curStudio.printRelief;
+            u.uPaperSheen.value = paperSheenEff;
+            u.uBaseClearcoat.value = baseClearcoat;
+            u.uMaskTexelSize.value.set(1 / maskCanvas.width, 1 / maskCanvas.height);
+          }
           mat.needsUpdate = true;
         }
       }
 
       if (!cancelled) {
-        setTextureRevision((r) => r + 1);
+        revRaf = requestAnimationFrame(() => {
+          revRaf = 0;
+          if (!cancelled) {
+            setTextureRevision((r) => r + 1);
+          }
+        });
       }
     };
 
+    let revRaf = 0;
     void ensureTextures();
     return () => {
       cancelled = true;
+      if (revRaf) cancelAnimationFrame(revRaf);
     };
   }, [wrapDesigns, params, showWrapArtwork, studio.wrapResolution, studio.envIntensity]);
 
-  // Smooth folding animation loop
+  const simProgressRef = useRef(simProgress);
+  simProgressRef.current = simProgress;
+
+  // Smooth folding & flattening animation loop
   useEffect(() => {
     if (!isPlaying) return;
     let rafId = 0;
     let last = performance.now();
+    let current = simProgressRef.current;
 
     const step = (now: number) => {
       const dt = Math.min(0.05, (now - last) / 1000);
       last = now;
-      onChangeSimProgress((prev) => {
-        const next = prev + dt * 20 * playSpeed;
-        if (next >= 100) {
+      const target = animTargetRef.current;
+
+      if (target !== null) {
+        const dir = target >= current ? 1 : -1;
+        const next = current + dir * dt * 24 * playSpeed;
+        if ((dir > 0 && next >= target) || (dir < 0 && next <= target)) {
+          current = target;
+          animTargetRef.current = null;
+          onChangeSimProgress(target);
           setIsPlaying(false);
-          return 100;
+          return;
         }
-        return next;
-      });
+        current = next;
+        onChangeSimProgress(next);
+        rafId = requestAnimationFrame(step);
+        return;
+      }
+
+      const next = current + dt * 18 * playSpeed;
+      if (next >= 100) {
+        current = 100;
+        onChangeSimProgress(100);
+        setIsPlaying(false);
+        return;
+      }
+      current = next;
+      onChangeSimProgress(next);
       rafId = requestAnimationFrame(step);
     };
 
@@ -1409,6 +1667,118 @@ export function Assembly3DView({
     };
 
     for (const slab of slabs) {
+      if (slab.poly3D) {
+        const poly = slab.poly3D;
+        const nPts = poly.bot.length;
+        const wBot = poly.bot.map((pt) => {
+          const w = transformPoint(slab.m, pt);
+          if (w.y < minWorldY) minWorldY = w.y;
+          return w;
+        });
+        const wTop = poly.top.map((pt) => {
+          const w = transformPoint(slab.m, pt);
+          if (w.y < minWorldY) minWorldY = w.y;
+          return w;
+        });
+
+        if (wireframe || outlineMode !== 'off') {
+          const targetArr =
+            slab.partGroup === 'flap' && showFlapsHighlight ? flapLinePos : boardLinePos;
+          const hiddenSet =
+            !wireframe && poly.hiddenOutlineEdges ? new Set(poly.hiddenOutlineEdges) : null;
+          for (let i = 0; i < nPts; i++) {
+            if (hiddenSet && hiddenSet.has(i)) continue;
+            const j = (i + 1) % nPts;
+            targetArr.push(wBot[i].x, wBot[i].y, wBot[i].z, wBot[j].x, wBot[j].y, wBot[j].z);
+            targetArr.push(wTop[i].x, wTop[i].y, wTop[i].z, wTop[j].x, wTop[j].y, wTop[j].z);
+            if (!hiddenSet) {
+              targetArr.push(wBot[i].x, wBot[i].y, wBot[i].z, wTop[i].x, wTop[i].y, wTop[i].z);
+            }
+          }
+        }
+
+        if (!wireframe && nPts >= 3) {
+          tmpCol.set(slab.color);
+          pA.set(wTop[0].x, wTop[0].y, wTop[0].z);
+          pB.set(wTop[1].x, wTop[1].y, wTop[1].z);
+          pC.set(wTop[2].x, wTop[2].y, wTop[2].z);
+          e1.subVectors(pB, pA);
+          e2.subVectors(pC, pA);
+          nVec.crossVectors(e1, e2);
+          const nLen = nVec.length();
+          if (nLen >= 1e-6) {
+            nVec.divideScalar(nLen);
+            const hasWrapUv = Boolean(
+              showWrapArtwork &&
+                poly.uvTop &&
+                poly.uvTop.length === nPts &&
+                poly.wrapTarget &&
+                wrapMaterialsRef.current.has(poly.wrapTarget)
+            );
+            const bucket = hasWrapUv && poly.wrapTarget ? getBucket(poly.wrapTarget) : null;
+
+            for (let i = 1; i < nPts - 1; i++) {
+              if (bucket && poly.uvTop) {
+                pushTexturedTri(
+                  bucket,
+                  wTop[0],
+                  wTop[i],
+                  wTop[i + 1],
+                  nVec.x,
+                  nVec.y,
+                  nVec.z,
+                  poly.uvTop[0],
+                  poly.uvTop[i],
+                  poly.uvTop[i + 1]
+                );
+              } else {
+                pushUntexturedTri(
+                  wTop[0],
+                  wTop[i],
+                  wTop[i + 1],
+                  nVec.x,
+                  nVec.y,
+                  nVec.z,
+                  tmpCol.r,
+                  tmpCol.g,
+                  tmpCol.b
+                );
+              }
+              pushUntexturedTri(
+                wBot[0],
+                wBot[i + 1],
+                wBot[i],
+                -nVec.x,
+                -nVec.y,
+                -nVec.z,
+                tmpCol.r,
+                tmpCol.g,
+                tmpCol.b
+              );
+            }
+
+            const crE = tmpCol.r * 0.985;
+            const cgE = tmpCol.g * 0.985;
+            const cbE = tmpCol.b * 0.985;
+            for (let i = 0; i < nPts; i++) {
+              const j = (i + 1) % nPts;
+              pA.set(wBot[i].x, wBot[i].y, wBot[i].z);
+              pB.set(wBot[j].x, wBot[j].y, wBot[j].z);
+              pC.set(wTop[j].x, wTop[j].y, wTop[j].z);
+              e1.subVectors(pB, pA);
+              e2.subVectors(pC, pA);
+              nVec.crossVectors(e1, e2);
+              const sLen = nVec.length();
+              if (sLen < 1e-6) continue;
+              nVec.divideScalar(sLen);
+              pushUntexturedTri(wBot[i], wBot[j], wTop[j], nVec.x, nVec.y, nVec.z, crE, cgE, cbE);
+              pushUntexturedTri(wBot[i], wTop[j], wTop[i], nVec.x, nVec.y, nVec.z, crE, cgE, cbE);
+            }
+          }
+        }
+        continue;
+      }
+
       const localCorners: Vec3[] = [
         { x: slab.x0, y: slab.y0, z: slab.z0 },
         { x: slab.x1, y: slab.y0, z: slab.z0 },
@@ -1434,6 +1804,117 @@ export function Assembly3DView({
       const sy = Math.abs(slab.y1 - slab.y0);
       const sz = Math.abs(slab.z1 - slab.z0);
       const minDim = Math.min(sx, sy, sz);
+
+      if (slab.holes && slab.holes.length > 0) {
+        // Extrude punched handle holes directly into the sheet slab with UV0 wrap alignment
+        if (wireframe || outlineMode !== 'off') {
+          const segs = 20;
+          for (const h of slab.holes) {
+            for (const hy of [slab.y0, slab.y1]) {
+              for (let i = 0; i < segs; i++) {
+                const a0 = (i / segs) * Math.PI * 2;
+                const a1 = ((i + 1) / segs) * Math.PI * 2;
+                const p0 = transformPoint(slab.m, {
+                  x: h.x + Math.cos(a0) * h.r,
+                  y: hy,
+                  z: h.z + Math.sin(a0) * h.r,
+                });
+                const p1 = transformPoint(slab.m, {
+                  x: h.x + Math.cos(a1) * h.r,
+                  y: hy,
+                  z: h.z + Math.sin(a1) * h.r,
+                });
+                boardLinePos.push(p0.x, p0.y, p0.z, p1.x, p1.y, p1.z);
+              }
+            }
+          }
+        }
+
+        if (!wireframe) {
+          const shape = new THREE.Shape();
+          shape.moveTo(slab.x0, -slab.z1);
+          shape.lineTo(slab.x1, -slab.z1);
+          shape.lineTo(slab.x1, -slab.z0);
+          shape.lineTo(slab.x0, -slab.z0);
+          shape.closePath();
+
+          for (const h of slab.holes) {
+            const holePath = new THREE.Path();
+            holePath.absarc(h.x, -h.z, h.r, 0, Math.PI * 2, true);
+            shape.holes.push(holePath);
+          }
+
+          const rawGeo = new THREE.ExtrudeGeometry(shape, {
+            depth: Math.max(0.08, sy),
+            bevelEnabled: false,
+            curveSegments: 20,
+          });
+          rawGeo.rotateX(-Math.PI / 2);
+          rawGeo.translate(0, slab.y0, 0);
+          const holeGeo = rawGeo.index ? rawGeo.toNonIndexed() : rawGeo;
+          if (holeGeo !== rawGeo) {
+            rawGeo.dispose();
+          }
+
+          const posAttr = holeGeo.getAttribute('position');
+          const uvSpec1 = showWrapArtwork ? slab.uvFaces?.[1] : undefined;
+          const hasUv1 = Boolean(uvSpec1 && wrapMaterialsRef.current.has(uvSpec1.target));
+          const dxSpan = Math.max(1e-4, slab.x1 - slab.x0);
+          const dzSpan = Math.max(1e-4, slab.z1 - slab.z0);
+
+          for (let i = 0; i < posAttr.count; i += 3) {
+            const la: Vec3 = { x: posAttr.getX(i), y: posAttr.getY(i), z: posAttr.getZ(i) };
+            const lb: Vec3 = { x: posAttr.getX(i + 1), y: posAttr.getY(i + 1), z: posAttr.getZ(i + 1) };
+            const lc: Vec3 = { x: posAttr.getX(i + 2), y: posAttr.getY(i + 2), z: posAttr.getZ(i + 2) };
+
+            pA.set(la.x, la.y, la.z);
+            pB.set(lb.x, lb.y, lb.z);
+            pC.set(lc.x, lc.y, lc.z);
+            e1.subVectors(pB, pA);
+            e2.subVectors(pC, pA);
+            nVec.crossVectors(e1, e2);
+            const len = nVec.length();
+            if (len < 1e-6) continue;
+            const localNy = nVec.y / len;
+
+            const wa = transformPoint(slab.m, la);
+            const wb = transformPoint(slab.m, lb);
+            const wc = transformPoint(slab.m, lc);
+            pA.set(wa.x, wa.y, wa.z);
+            pB.set(wb.x, wb.y, wb.z);
+            pC.set(wc.x, wc.y, wc.z);
+            e1.subVectors(pB, pA);
+            e2.subVectors(pC, pA);
+            nVec.crossVectors(e1, e2);
+            const wLen = nVec.length();
+            if (wLen < 1e-6) continue;
+            nVec.divideScalar(wLen);
+
+            if (localNy > 0.5 && hasUv1 && uvSpec1) {
+              const bucket = getBucket(uvSpec1.target);
+              const uva = bilerpUv(uvSpec1.corners, (la.z - slab.z0) / dzSpan, (la.x - slab.x0) / dxSpan);
+              const uvb = bilerpUv(uvSpec1.corners, (lb.z - slab.z0) / dzSpan, (lb.x - slab.x0) / dxSpan);
+              const uvc = bilerpUv(uvSpec1.corners, (lc.z - slab.z0) / dzSpan, (lc.x - slab.x0) / dxSpan);
+              pushTexturedTri(bucket, wa, wb, wc, nVec.x, nVec.y, nVec.z, uva, uvb, uvc);
+            } else {
+              const edgeMul = Math.abs(localNy) < 0.5 ? 0.985 : 1.0;
+              pushUntexturedTri(
+                wa,
+                wb,
+                wc,
+                nVec.x,
+                nVec.y,
+                nVec.z,
+                tmpCol.r * edgeMul,
+                tmpCol.g * edgeMul,
+                tmpCol.b * edgeMul
+              );
+            }
+          }
+          holeGeo.dispose();
+        }
+        continue;
+      }
 
       if (minDim < 0.65) {
         // Ultra-thin sheets/liners use exact 6-quad slabs to avoid sub-pixel bevels
@@ -1644,6 +2125,61 @@ export function Assembly3DView({
       });
     }
 
+    if (cordHandles.length > 0) {
+      const zAxis = new THREE.Vector3(0, 0, 1);
+      for (const ch of cordHandles) {
+        if (ch.points.length < 2) continue;
+        for (const pt of ch.points) {
+          if (pt.y < minWorldY) minWorldY = pt.y;
+        }
+        const curve = new THREE.CatmullRomCurve3(
+          ch.points.map((p) => new THREE.Vector3(p.x, p.y, p.z))
+        );
+        const tubeGeo = new THREE.TubeGeometry(curve, 36, ch.radius, 12, false);
+        if (!wireframe) {
+          const cordMat = new THREE.MeshPhysicalMaterial({
+            color: ch.color,
+            roughness: 0.84,
+            metalness: 0.0,
+            sheen: Math.max(0.35, studioRef.current.paperSheen),
+            sheenRoughness: 0.78,
+            sheenColor: new THREE.Color('#f7f2e8'),
+            envMapIntensity: studioRef.current.envIntensity,
+          });
+          ctx.dynamicPaperMaterials.push(cordMat);
+          const tubeMesh = new THREE.Mesh(tubeGeo, cordMat);
+          tubeMesh.castShadow = true;
+          tubeMesh.receiveShadow = true;
+          ctx.boxGroup.add(tubeMesh);
+
+          if (ch.grommets && ch.grommets.length > 0) {
+            const gromMat = new THREE.MeshPhysicalMaterial({
+              color: '#d4af37',
+              roughness: 0.28,
+              metalness: 0.78,
+              envMapIntensity: studioRef.current.envIntensity * 1.15,
+            });
+            gromMat.userData.isGrommet = true;
+            ctx.dynamicPaperMaterials.push(gromMat);
+            for (const g of ch.grommets) {
+              const gromGeo = new THREE.TorusGeometry(g.radius, 0.55, 8, 20);
+              const gromMesh = new THREE.Mesh(gromGeo, gromMat);
+              gromMesh.position.set(g.pos.x, g.pos.y, g.pos.z);
+              const norm = new THREE.Vector3(g.normal.x, g.normal.y, g.normal.z).normalize();
+              gromMesh.quaternion.setFromUnitVectors(zAxis, norm);
+              gromMesh.castShadow = true;
+              gromMesh.receiveShadow = true;
+              ctx.boxGroup.add(gromMesh);
+            }
+          }
+        } else {
+          const eGeo = new THREE.EdgesGeometry(tubeGeo, 25);
+          ctx.outlineGroup.add(new THREE.LineSegments(eGeo, ctx.boardLineMat));
+          tubeGeo.dispose();
+        }
+      }
+    }
+
     if (boardLinePos.length > 0 && boardEdgeOpacity > 0) {
       const lGeo = new THREE.BufferGeometry();
       lGeo.setAttribute('position', new THREE.Float32BufferAttribute(boardLinePos, 3));
@@ -1659,20 +2195,51 @@ export function Assembly3DView({
       ctx.outlineGroup.add(lines);
     }
 
-    // 2. 3D Hinge Axes on flat / partially folded sheets
-    if (simProgress < 96 && hinges.length > 0) {
+    // 2. 3D Hinge Axes, Crease Lines & Paper-Craft Folding Lines
+    if (hinges.length > 0) {
       const hPos: number[] = [];
+      const creasePos: number[] = [];
+      const foldPos: number[] = [];
       for (const h of hinges) {
-        const pa = transformPoint(h.m, h.a);
-        const pb = transformPoint(h.m, h.b);
-        hPos.push(pa.x, pa.y + 0.08, pa.z, pb.x, pb.y + 0.08, pb.z);
+        if (h.alwaysVisible) {
+          if (!showPaperCraftLines) continue;
+          const pa = transformPoint(h.m, h.a);
+          const pb = transformPoint(h.m, h.b);
+          if (h.kind === 'fold') {
+            foldPos.push(pa.x, pa.y, pa.z, pb.x, pb.y, pb.z);
+          } else {
+            creasePos.push(pa.x, pa.y, pa.z, pb.x, pb.y, pb.z);
+          }
+        } else if (simProgress < 96) {
+          const pa = transformPoint(h.m, h.a);
+          const pb = transformPoint(h.m, h.b);
+          hPos.push(pa.x, pa.y + 0.08, pa.z, pb.x, pb.y + 0.08, pb.z);
+        }
       }
-      const hGeo = new THREE.BufferGeometry();
-      hGeo.setAttribute('position', new THREE.Float32BufferAttribute(hPos, 3));
-      const hLines = new THREE.LineSegments(hGeo, ctx.hingeLineMat);
-      hLines.computeLineDistances();
-      hLines.renderOrder = 10;
-      ctx.hingeGroup.add(hLines);
+      if (hPos.length > 0) {
+        const hGeo = new THREE.BufferGeometry();
+        hGeo.setAttribute('position', new THREE.Float32BufferAttribute(hPos, 3));
+        const hLines = new THREE.LineSegments(hGeo, ctx.hingeLineMat);
+        hLines.computeLineDistances();
+        hLines.renderOrder = 10;
+        ctx.hingeGroup.add(hLines);
+      }
+      if (creasePos.length > 0) {
+        const cGeo = new THREE.BufferGeometry();
+        cGeo.setAttribute('position', new THREE.Float32BufferAttribute(creasePos, 3));
+        const cLines = new THREE.LineSegments(cGeo, ctx.bagCreaseLineMat);
+        cLines.computeLineDistances();
+        cLines.renderOrder = 11;
+        ctx.hingeGroup.add(cLines);
+      }
+      if (foldPos.length > 0) {
+        const fGeo = new THREE.BufferGeometry();
+        fGeo.setAttribute('position', new THREE.Float32BufferAttribute(foldPos, 3));
+        const fLines = new THREE.LineSegments(fGeo, ctx.bagFoldLineMat);
+        fLines.computeLineDistances();
+        fLines.renderOrder = 12;
+        ctx.hingeGroup.add(fLines);
+      }
     }
 
     // 3. Internal Compartment(s) (Single or Multi-Drawer Per-Slot Paper/Foam) across all 0..100% phases
@@ -1762,8 +2329,8 @@ export function Assembly3DView({
               metalness: 0.0,
               ior: 1.45,
               specularIntensity: 0.14,
-              sheen: 0.03,
-              sheenRoughness: 0.9,
+              sheen: studioRef.current.paperSheen,
+              sheenRoughness: 0.66,
               sheenColor: new THREE.Color('#f7f2e8'),
               envMapIntensity: studioRef.current.envIntensity,
               side: paperT >= 0.35 ? THREE.FrontSide : THREE.DoubleSide,
@@ -2051,11 +2618,13 @@ export function Assembly3DView({
   }, [
     slabs,
     hinges,
+    cordHandles,
     cavityRootTransform,
     drawerCavityTransforms,
     simProgress,
     wireframe,
     outlineMode,
+    showPaperCraftLines,
     showFlapsHighlight,
     showWrapArtwork,
     showCompartment,
@@ -2151,6 +2720,7 @@ export function Assembly3DView({
   );
 
   const togglePlay = () => {
+    animTargetRef.current = null;
     if (isPlaying) {
       setIsPlaying(false);
     } else {
@@ -2159,48 +2729,70 @@ export function Assembly3DView({
     }
   };
 
+  const triggerBagFlattenAnim = () => {
+    const isNearFlatPack = Math.abs(simProgress - 64) < 6;
+    if (isNearFlatPack) {
+      animTargetRef.current = 100;
+    } else {
+      animTargetRef.current = 64;
+    }
+    setIsPlaying(true);
+  };
+
   const cycleOutlineMode = () => {
     setOutlineMode((prev) => (prev === 'fine' ? 'minimal' : prev === 'minimal' ? 'off' : 'fine'));
   };
 
   const phaseLabel =
-    params.style === 'rte'
-      ? simProgress < 42
-        ? 'Phase 1 · Folding Tube & Side Glue Flap'
-        : simProgress < 58
-          ? 'Phase 2 · Tucking Dust Flaps'
-          : simProgress < 74
-            ? 'Phase 3 · Seating Compartment & Bottom Closure'
-            : simProgress < 100
-              ? 'Phase 4 · Closing Top Tuck Lid'
-              : params.rteBottomSeal === 'glued'
-                ? 'Assembled Glued-Bottom Carton'
-                : 'Assembled RTE Carton'
-      : params.style === 'drawer'
-        ? simProgress < 48
-          ? 'Phase 1 · Folding Drawer & Rigid Sleeve'
-          : simProgress < 64
-            ? 'Phase 2 · Staged Lift & Seat Compartment'
-            : simProgress < 82
-              ? 'Phase 3 · Exiting & Aligning Normal to Opening'
+    params.style === 'bag'
+      ? simProgress < 28
+        ? 'Phase 1 · Folding Bag Tube, Cuff & Side Seam'
+        : simProgress < 44
+          ? 'Phase 2 · Threading Handles & Closing Bottom'
+          : simProgress < 66
+            ? 'Phase 3 · Folding & Flattening Gussets (Flat-Pack)'
+            : simProgress < 84
+              ? 'Phase 4 · Pop-Open Upright & Seating Insert'
               : simProgress < 100
-                ? 'Phase 4 · Sliding Drawer 90° Into Sleeve'
-                : 'Assembled Drawer & Sleeve'
-        : params.style === 'magnetic'
-          ? simProgress < 50
-            ? 'Phase 1 · Folding Inner Tray & Spine Hinges'
-            : simProgress < 78
-              ? 'Phase 2 · Seating Tray & Compartment'
+                ? 'Phase 5 · Lifting Cord Handles'
+                : 'Assembled Gusseted Paper Bag'
+      : params.style === 'rte'
+        ? simProgress < 42
+          ? 'Phase 1 · Folding Tube & Side Glue Flap'
+          : simProgress < 58
+            ? 'Phase 2 · Tucking Dust Flaps'
+            : simProgress < 74
+              ? 'Phase 3 · Seating Compartment & Bottom Closure'
               : simProgress < 100
-                ? 'Phase 3 · Closing Book Cover & Magnetic Flap'
-                : 'Assembled Magnetic Book Box'
-          : simProgress < 50
-            ? 'Phase 1 · Folding Trays on Review Plane'
-            : simProgress < 78
-              ? 'Phase 2 · 90° Lift & Travel Component Assembly'
-              : simProgress < 100
-                ? 'Phase 3 · Flipping & Seating Lid 90° Down'
-                : 'Assembled Rigid Box';
+                ? 'Phase 4 · Closing Top Tuck Lid'
+                : params.rteBottomSeal === 'glued'
+                  ? 'Assembled Glued-Bottom Carton'
+                  : 'Assembled RTE Carton'
+        : params.style === 'drawer'
+          ? simProgress < 48
+            ? 'Phase 1 · Folding Drawer & Rigid Sleeve'
+            : simProgress < 64
+              ? 'Phase 2 · Staged Lift & Seat Compartment'
+              : simProgress < 82
+                ? 'Phase 3 · Exiting & Aligning Normal to Opening'
+                : simProgress < 100
+                  ? 'Phase 4 · Sliding Drawer 90° Into Sleeve'
+                  : 'Assembled Drawer & Sleeve'
+          : params.style === 'magnetic'
+            ? simProgress < 50
+              ? 'Phase 1 · Folding Inner Tray & Spine Hinges'
+              : simProgress < 78
+                ? 'Phase 2 · Seating Tray & Compartment'
+                : simProgress < 100
+                  ? 'Phase 3 · Closing Book Cover & Magnetic Flap'
+                  : 'Assembled Magnetic Book Box'
+            : simProgress < 50
+              ? 'Phase 1 · Folding Trays on Review Plane'
+              : simProgress < 78
+                ? 'Phase 2 · 90° Lift & Travel Component Assembly'
+                : simProgress < 100
+                  ? 'Phase 3 · Flipping & Seating Lid 90° Down'
+                  : 'Assembled Rigid Box';
 
   const outlineButtonLabel =
     outlineMode === 'fine' ? 'Outlines: Fine' : outlineMode === 'minimal' ? 'Outlines: Light' : 'Outlines: Off';
@@ -2415,14 +3007,18 @@ export function Assembly3DView({
               </span>
               <span className="text-[#48664d]">Score Method</span>
               <span className="text-[#162a18] font-semibold text-right">
-                {params.style === 'rte'
+                {params.style === 'rte' || params.style === 'bag'
                   ? 'Steel-Rule Die'
                   : isVGroove
                     ? `${params.vGrooveAngle}° V-Groove`
                     : `2× Crease (K=${params.kFactor})`}
               </span>
               <span className="text-[#48664d]">
-                {params.style === 'rte' ? 'Body Fold' : 'Wall Fold'}
+                {params.style === 'bag'
+                  ? 'Gusset Fold'
+                  : params.style === 'rte'
+                    ? 'Body Fold'
+                    : 'Wall Fold'}
               </span>
               <span className="text-[#2b614e] font-semibold text-right">
                 {((wallFoldRad * 180) / Math.PI).toFixed(1)}°
@@ -2567,9 +3163,52 @@ export function Assembly3DView({
             onClick={togglePlay}
             className="inline-flex items-center gap-1.5 px-3 py-1 text-xs font-semibold text-[#f1f7ee] bg-[#2b614e] hover:bg-[#225040] rounded-md transition-colors cursor-pointer shrink-0"
           >
-            {isPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
-            <span>{isPlaying ? 'Pause' : simProgress >= 99 ? 'Replay Fold' : 'Simulate Fold'}</span>
+            {isPlaying && animTargetRef.current === null ? (
+              <Pause className="w-3.5 h-3.5" />
+            ) : (
+              <Play className="w-3.5 h-3.5" />
+            )}
+            <span>
+              {isPlaying && animTargetRef.current === null
+                ? 'Pause'
+                : simProgress >= 99
+                  ? 'Replay Fold'
+                  : 'Simulate Fold'}
+            </span>
           </button>
+
+          {params.style === 'bag' && (
+            <>
+              <button
+                type="button"
+                onClick={triggerBagFlattenAnim}
+                title="Animate bag folding flat along gusset & flat-pack creases or expanding back open"
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold rounded-md border transition-colors cursor-pointer shrink-0 ${
+                  Math.abs(simProgress - 64) < 6
+                    ? 'bg-[#b2ea95] border-[#2d4a32]/50 text-[#162a18]'
+                    : 'bg-[#e6f0e1] border-[#478433]/45 text-[#162a18] hover:bg-[#c9dfc0]'
+                }`}
+              >
+                <span>{Math.abs(simProgress - 64) < 6 ? 'Pop Open' : 'Fold & Flatten'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowPaperCraftLines((v) => !v)}
+                title="Toggle 3D Crease (Blue) & Folding (Violet) lines on paper bag"
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-semibold rounded-md border transition-colors cursor-pointer shrink-0 ${
+                  showPaperCraftLines
+                    ? 'bg-[#2b614e] border-[#1f4839] text-[#f1f7ee]'
+                    : 'bg-[#e6f0e1] border-[#478433]/45 text-[#2d4a32] hover:bg-[#c9dfc0]'
+                }`}
+              >
+                <span className="inline-flex items-center gap-0.5">
+                  <span className="w-2 h-0.5 bg-[#60a5fa] inline-block" />
+                  <span className="w-2 h-0.5 bg-[#c4b5fd] inline-block" />
+                </span>
+                <span>Crease & Fold</span>
+              </button>
+            </>
+          )}
 
           <div className="flex items-center gap-0.5 p-0.5 bg-[#d8e8d1] rounded-md border border-[#478433]/35 shrink-0">
             {([0.5, 1, 2] as const).map((spd) => (
@@ -2595,6 +3234,7 @@ export function Assembly3DView({
             step={0.5}
             value={simProgress}
             onChange={(e) => {
+              animTargetRef.current = null;
               setIsPlaying(false);
               onChangeSimProgress(Number(e.target.value));
             }}
@@ -2640,36 +3280,43 @@ export function Assembly3DView({
 
         {/* Phase Jump Presets */}
         <div className="flex items-center gap-0.5 p-0.5 bg-[#d8e8d1] rounded-md border border-[#478433]/35 shrink-0">
-          {(params.style === 'rte'
+          {(params.style === 'bag'
             ? [
-                { label: '0% Flat', val: 0 },
-                { label: '42% Tube', val: 42 },
-                {
-                  label: params.rteBottomSeal === 'glued' ? '76% Sealed' : '76% Closed',
-                  val: 76,
-                },
-                { label: '100% Done', val: 100 },
+                { label: '0% Blank', val: 0 },
+                { label: '32% Formed', val: 32 },
+                { label: '64% Flattened', val: 64 },
+                { label: '100% Open', val: 100 },
               ]
-            : params.style === 'drawer'
-              ? (params.drawerCount ?? 1) > 1
-                ? [
-                    { label: '0% Flat', val: 0 },
-                    { label: '38% Sleeve', val: 38 },
-                    { label: '56% Loaded', val: 56 },
-                    { label: '100% Done', val: 100 },
-                  ]
-                : [
-                    { label: '0% Flat', val: 0 },
-                    { label: '48% Formed', val: 48 },
-                    { label: '82% Aligned', val: 82 },
-                    { label: '100% Done', val: 100 },
-                  ]
-              : [
+            : params.style === 'rte'
+              ? [
                   { label: '0% Flat', val: 0 },
-                  { label: '50% Trays', val: 50 },
-                  { label: '76% Seated', val: 76 },
+                  { label: '42% Tube', val: 42 },
+                  {
+                    label: params.rteBottomSeal === 'glued' ? '76% Sealed' : '76% Closed',
+                    val: 76,
+                  },
                   { label: '100% Done', val: 100 },
                 ]
+              : params.style === 'drawer'
+                ? (params.drawerCount ?? 1) > 1
+                  ? [
+                      { label: '0% Flat', val: 0 },
+                      { label: '38% Sleeve', val: 38 },
+                      { label: '56% Loaded', val: 56 },
+                      { label: '100% Done', val: 100 },
+                    ]
+                  : [
+                      { label: '0% Flat', val: 0 },
+                      { label: '48% Formed', val: 48 },
+                      { label: '82% Aligned', val: 82 },
+                      { label: '100% Done', val: 100 },
+                    ]
+                : [
+                    { label: '0% Flat', val: 0 },
+                    { label: '50% Trays', val: 50 },
+                    { label: '76% Seated', val: 76 },
+                    { label: '100% Done', val: 100 },
+                  ]
           ).map((step) => {
             const active = Math.abs(simProgress - step.val) < 3;
             return (
@@ -2677,6 +3324,7 @@ export function Assembly3DView({
                 key={step.val}
                 type="button"
                 onClick={() => {
+                  animTargetRef.current = null;
                   setIsPlaying(false);
                   onChangeSimProgress(step.val);
                 }}

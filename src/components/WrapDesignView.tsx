@@ -16,11 +16,14 @@ import {
   Box,
   Download,
   FileDown,
+  FileCode2,
+  RotateCcw,
 } from 'lucide-react';
 import {
   BoxParams,
   WrapDesignMap,
   WrapElement,
+  WrapImageAdjustments,
   WrapSurfaceDesign,
   WrapTargetId,
 } from '../types/dieline';
@@ -31,7 +34,15 @@ import {
   renderWrapTextureToCanvas,
   WrapUvPanel,
 } from '../engine/wrapUvEngine';
-import { formatDim } from '../engine/presets';
+import {
+  DEFAULT_IMAGE_ADJUSTMENTS,
+  getAdjustedImageDataUrl,
+  hasActiveImageAdjustments,
+  normalizeImageAdjustments,
+  recolorSvgDataUrl,
+  sanitizeAndNormalizeSvg,
+} from '../engine/imageAdjustments';
+import { computeBagMetrics, formatDim } from '../engine/presets';
 import { CollapsiblePanel } from './ui/CollapsiblePanel';
 
 interface WrapDesignViewProps {
@@ -71,6 +82,12 @@ const FONT_OPTIONS = [
   { label: 'JetBrains Mono', value: 'JetBrains Mono, monospace' },
   { label: 'Clean Sans', value: 'system-ui, sans-serif' },
 ];
+
+const EMPTY_WRAP_DESIGN: WrapSurfaceDesign = {
+  paperColor: '#F8FAFC',
+  paperFinish: 'matte',
+  elements: [],
+};
 
 type DragMode =
   | {
@@ -131,11 +148,7 @@ export function WrapDesignView({
     [params, activeTarget]
   );
 
-  const design: WrapSurfaceDesign = wrapDesigns[activeTarget] ?? {
-    paperColor: '#F8FAFC',
-    paperFinish: 'matte',
-    elements: [],
-  };
+  const design: WrapSurfaceDesign = wrapDesigns[activeTarget] ?? EMPTY_WRAP_DESIGN;
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [showGuides, setShowGuides] = useState(true);
@@ -150,12 +163,70 @@ export function WrapDesignView({
   const containerRef = useRef<HTMLDivElement>(null);
   const svgRef = useRef<SVGSVGElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const svgInputRef = useRef<HTMLInputElement>(null);
   const dragRef = useRef<DragMode | null>(null);
+  const previewImgCacheRef = useRef<Map<string, HTMLImageElement>>(new Map());
+  const [adjustedPreviewUrls, setAdjustedPreviewUrls] = useState<Record<string, string>>({});
 
   const selectedEl = useMemo(
     () => design.elements.find((e) => e.id === selectedId) ?? null,
     [design.elements, selectedId]
   );
+
+  // Sync pixel-accurate tonal preview URLs for images with adjustments on 2D artboard
+  useEffect(() => {
+    let cancelled = false;
+    const adjustedImgs = design.elements.filter(
+      (el) => el.kind === 'image' && el.imageDataUrl && hasActiveImageAdjustments(el.imageAdjustments)
+    );
+    if (adjustedImgs.length === 0) {
+      setAdjustedPreviewUrls((prev) => (Object.keys(prev).length === 0 ? prev : {}));
+      return;
+    }
+
+    const syncPreviews = async () => {
+      const next: Record<string, string> = {};
+      await Promise.all(
+        adjustedImgs.map(async (el) => {
+          const url = el.imageDataUrl!;
+          let img = previewImgCacheRef.current.get(url);
+          if (!img || !img.complete || img.naturalWidth <= 0) {
+            img = await new Promise<HTMLImageElement | undefined>((resolve) => {
+              const loader = new window.Image();
+              loader.onload = () => {
+                previewImgCacheRef.current.set(url, loader);
+                resolve(loader);
+              };
+              loader.onerror = () => resolve(undefined);
+              loader.src = url;
+            });
+          }
+          if (img) {
+            const graded = getAdjustedImageDataUrl(img, el.imageAdjustments);
+            if (graded) next[el.id] = graded;
+          }
+        })
+      );
+      if (!cancelled) {
+        setAdjustedPreviewUrls((prev) => {
+          const prevKeys = Object.keys(prev);
+          const nextKeys = Object.keys(next);
+          if (
+            prevKeys.length === nextKeys.length &&
+            nextKeys.every((k) => prev[k] === next[k])
+          ) {
+            return prev;
+          }
+          return next;
+        });
+      }
+    };
+
+    void syncPreviews();
+    return () => {
+      cancelled = true;
+    };
+  }, [design.elements]);
 
   const fitToCanvas = () => {
     const el = containerRef.current;
@@ -190,7 +261,7 @@ export function WrapDesignView({
   const updateDesign = (updater: (prev: WrapSurfaceDesign) => WrapSurfaceDesign) => {
     onChangeWrapDesigns((prev) => ({
       ...prev,
-      [activeTarget]: updater(prev[activeTarget]),
+      [activeTarget]: updater(prev[activeTarget] ?? EMPTY_WRAP_DESIGN),
     }));
   };
 
@@ -256,42 +327,82 @@ export function WrapDesignView({
     setSelectedId(newEl.id);
   };
 
+  const placeVectorOrRasterUrl = (
+    dataUrl: string,
+    rawName: string,
+    opts?: { isSvg?: boolean; svgOriginalUrl?: string; knownAspect?: number }
+  ) => {
+    const img = new window.Image();
+    img.onload = () => {
+      const aspect =
+        opts?.knownAspect ?? img.naturalWidth / Math.max(1, img.naturalHeight);
+      const targetPanel = heroPanel;
+      const maxSpan = targetPanel
+        ? Math.min(targetPanel.w * 0.55, targetPanel.h * 0.55)
+        : 60;
+      const w = aspect >= 1 ? maxSpan : maxSpan * aspect;
+      const h = aspect >= 1 ? maxSpan / aspect : maxSpan;
+      const newEl: WrapElement = {
+        id: `${opts?.isSvg ? 'svg' : 'img'}-${Date.now()}`,
+        kind: 'image',
+        x: targetPanel ? targetPanel.x + targetPanel.w / 2 : 0,
+        y: targetPanel ? targetPanel.y + targetPanel.h / 2 : 0,
+        width: Math.max(8, Number(w.toFixed(1))),
+        height: Math.max(8, Number(h.toFixed(1))),
+        rotation: targetPanel?.uprightRotation ?? 0,
+        opacity: 1,
+        color: '#0F172A',
+        imageDataUrl: dataUrl,
+        imageAspect: aspect,
+        isSvg: opts?.isSvg,
+        svgOriginalUrl: opts?.svgOriginalUrl,
+        imageAdjustments: { ...DEFAULT_IMAGE_ADJUSTMENTS },
+        label: rawName.replace(/\.[^.]+$/, '').slice(0, 24) || (opts?.isSvg ? 'Vector SVG' : 'Logo Image'),
+      };
+      updateDesign((prev) => ({ ...prev, elements: [...prev.elements, newEl] }));
+      setSelectedId(newEl.id);
+    };
+    img.src = dataUrl;
+  };
+
+  const handleUploadSvgFile = (file: File) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const rawText = typeof reader.result === 'string' ? reader.result : '';
+      if (!rawText) return;
+      const normalized = sanitizeAndNormalizeSvg(rawText);
+      if (!normalized) return;
+      placeVectorOrRasterUrl(normalized.dataUrl, file.name, {
+        isSvg: true,
+        svgOriginalUrl: normalized.dataUrl,
+        knownAspect: normalized.aspect,
+      });
+    };
+    reader.readAsText(file);
+  };
+
   const handleUploadImage = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    if (file.type === 'image/svg+xml' || /\.svg$/i.test(file.name)) {
+      handleUploadSvgFile(file);
+      e.target.value = '';
+      return;
+    }
     const reader = new FileReader();
     reader.onload = () => {
       const dataUrl = typeof reader.result === 'string' ? reader.result : '';
       if (!dataUrl) return;
-      const img = new window.Image();
-      img.onload = () => {
-        const aspect = img.naturalWidth / Math.max(1, img.naturalHeight);
-        const targetPanel = heroPanel;
-        const maxSpan = targetPanel
-          ? Math.min(targetPanel.w * 0.55, targetPanel.h * 0.55)
-          : 60;
-        const w = aspect >= 1 ? maxSpan : maxSpan * aspect;
-        const h = aspect >= 1 ? maxSpan / aspect : maxSpan;
-        const newEl: WrapElement = {
-          id: `img-${Date.now()}`,
-          kind: 'image',
-          x: targetPanel ? targetPanel.x + targetPanel.w / 2 : 0,
-          y: targetPanel ? targetPanel.y + targetPanel.h / 2 : 0,
-          width: Math.max(8, Number(w.toFixed(1))),
-          height: Math.max(8, Number(h.toFixed(1))),
-          rotation: targetPanel?.uprightRotation ?? 0,
-          opacity: 1,
-          color: '#0F172A',
-          imageDataUrl: dataUrl,
-          imageAspect: aspect,
-          label: file.name.replace(/\.[^.]+$/, '').slice(0, 24) || 'Logo Image',
-        };
-        updateDesign((prev) => ({ ...prev, elements: [...prev.elements, newEl] }));
-        setSelectedId(newEl.id);
-      };
-      img.src = dataUrl;
+      placeVectorOrRasterUrl(dataUrl, file.name);
     };
     reader.readAsDataURL(file);
+    e.target.value = '';
+  };
+
+  const handleUploadSvg = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    handleUploadSvgFile(file);
     e.target.value = '';
   };
 
@@ -573,7 +684,7 @@ export function WrapDesignView({
             </button>
           }
         >
-          <div className="grid grid-cols-3 gap-2">
+          <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-2 gap-2">
             <button
               type="button"
               onClick={handleAddText}
@@ -592,6 +703,14 @@ export function WrapDesignView({
             </button>
             <button
               type="button"
+              onClick={() => svgInputRef.current?.click()}
+              className="flex flex-col items-center justify-center gap-1 py-2.5 px-2 text-xs font-medium text-[#1e3521] bg-[#ecf4e7]/90 hover:bg-[#c9dfc0] border border-[#478433]/38 rounded-lg cursor-pointer transition-colors"
+            >
+              <FileCode2 className="w-4 h-4 text-[#235443]" />
+              <span>Import SVG</span>
+            </button>
+            <button
+              type="button"
               onClick={handleAddRect}
               className="flex flex-col items-center justify-center gap-1 py-2.5 px-2 text-xs font-medium text-[#1e3521] bg-[#ecf4e7]/90 hover:bg-[#c9dfc0] border border-[#478433]/38 rounded-lg cursor-pointer transition-colors"
             >
@@ -604,6 +723,13 @@ export function WrapDesignView({
             type="file"
             accept="image/png,image/jpeg,image/svg+xml,image/webp"
             onChange={handleUploadImage}
+            className="hidden"
+          />
+          <input
+            ref={svgInputRef}
+            type="file"
+            accept=".svg,image/svg+xml"
+            onChange={handleUploadSvg}
             className="hidden"
           />
         </CollapsiblePanel>
@@ -926,6 +1052,134 @@ export function WrapDesignView({
                 className="w-full accent-[#2b614e] cursor-pointer"
               />
             </label>
+
+            {selectedEl.kind === 'image' && (() => {
+              const adj = normalizeImageAdjustments(selectedEl.imageAdjustments);
+              const setAdj = (key: keyof WrapImageAdjustments, val: number) => {
+                updateElement(selectedEl.id, {
+                  imageAdjustments: { ...adj, [key]: val },
+                });
+              };
+              const applySvgInk = (tintHex?: string) => {
+                const orig = selectedEl.svgOriginalUrl ?? selectedEl.imageDataUrl;
+                if (!orig) return;
+                if (!tintHex) {
+                  updateElement(selectedEl.id, {
+                    imageDataUrl: orig,
+                    svgTint: undefined,
+                  });
+                  return;
+                }
+                const recolored = recolorSvgDataUrl(orig, tintHex);
+                if (recolored) {
+                  updateElement(selectedEl.id, {
+                    imageDataUrl: recolored.dataUrl,
+                    svgTint: tintHex,
+                  });
+                }
+              };
+              const sliders: Array<{
+                key: keyof WrapImageAdjustments;
+                label: string;
+                min: number;
+                max: number;
+                unit: string;
+              }> = [
+                { key: 'brightness', label: 'Brightness', min: -100, max: 100, unit: '' },
+                { key: 'contrast', label: 'Contrast', min: -100, max: 100, unit: '' },
+                { key: 'highlights', label: 'Highlights', min: -100, max: 100, unit: '' },
+                { key: 'shadows', label: 'Shadows', min: -100, max: 100, unit: '' },
+                { key: 'saturation', label: 'Saturation', min: -100, max: 100, unit: '' },
+                { key: 'warmth', label: 'Warmth', min: -100, max: 100, unit: '' },
+                { key: 'hueRotate', label: 'Hue', min: -180, max: 180, unit: '°' },
+              ];
+              return (
+                <div className="pt-2.5 border-t border-[#478433]/25 space-y-2.5">
+                  {selectedEl.isSvg && (
+                    <div>
+                      <div className="flex items-center justify-between mb-1">
+                        <span className="text-[11px] font-semibold text-[#2d4a32]">
+                          SVG Ink Color
+                        </span>
+                        {selectedEl.svgTint && (
+                          <button
+                            type="button"
+                            onClick={() => applySvgInk(undefined)}
+                            className="text-[10px] text-[#235443] hover:underline cursor-pointer"
+                          >
+                            Original
+                          </button>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        {INK_SWATCHES.map((hex) => (
+                          <button
+                            key={hex}
+                            type="button"
+                            onClick={() => applySvgInk(hex)}
+                            className={`w-5 h-5 rounded border cursor-pointer ${
+                              selectedEl.svgTint?.toLowerCase() === hex.toLowerCase()
+                                ? 'border-blue-600 ring-2 ring-blue-600/30'
+                                : 'border-[#478433]/40'
+                            }`}
+                            style={{ backgroundColor: hex }}
+                          />
+                        ))}
+                        <input
+                          type="color"
+                          value={selectedEl.svgTint ?? '#0F172A'}
+                          onChange={(e) => applySvgInk(e.target.value)}
+                          className="w-6 h-5 p-0 border border-[#478433]/40 rounded cursor-pointer"
+                        />
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-semibold text-[#2d4a32]">
+                      Image Adjustments
+                    </span>
+                    {hasActiveImageAdjustments(adj) && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updateElement(selectedEl.id, {
+                            imageAdjustments: { ...DEFAULT_IMAGE_ADJUSTMENTS },
+                          })
+                        }
+                        className="inline-flex items-center gap-1 text-[10px] font-medium text-[#235443] hover:text-[#162a18] cursor-pointer"
+                      >
+                        <RotateCcw className="w-3 h-3" />
+                        <span>Reset</span>
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="space-y-1.5">
+                    {sliders.map((s) => (
+                      <label key={s.key} className="block">
+                        <div className="flex items-center justify-between text-[11px] text-[#39573f]">
+                          <span>{s.label}</span>
+                          <span className="font-mono tabular-nums text-[10px]">
+                            {adj[s.key] > 0 ? `+${adj[s.key]}` : adj[s.key]}
+                            {s.unit}
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          min={s.min}
+                          max={s.max}
+                          step={1}
+                          value={adj[s.key]}
+                          onChange={(e) => setAdj(s.key, parseInt(e.target.value, 10))}
+                          className="w-full accent-[#2b614e] cursor-pointer h-1.5"
+                        />
+                      </label>
+                    ))}
+                  </div>
+                </div>
+              );
+            })()}
             </div>
           </CollapsiblePanel>
         ) : (
@@ -1202,6 +1456,7 @@ export function WrapDesignView({
                 }
 
                 if (el.kind === 'image' && el.imageDataUrl) {
+                  const displayHref = adjustedPreviewUrls[el.id] ?? el.imageDataUrl;
                   return (
                     <g
                       key={el.id}
@@ -1223,7 +1478,7 @@ export function WrapDesignView({
                       className="cursor-move"
                     >
                       <image
-                        href={el.imageDataUrl}
+                        href={displayHref}
                         x={-el.width / 2}
                         y={-el.height / 2}
                         width={el.width}
@@ -1298,6 +1553,34 @@ export function WrapDesignView({
                     strokeDasharray={`${strokePx * 3} ${strokePx * 2.5}`}
                   />
                 ))}
+                {params.style === 'bag' && (() => {
+                  const bm = computeBagMetrics(params);
+                  const fCx = (bm.x1 + bm.x2) / 2;
+                  const bCx = (bm.x3 + bm.x4) / 2;
+                  const hs = bm.holeSpan / 2;
+                  const holes: Array<[number, number]> = [
+                    [fCx - hs, bm.yTopCrease - bm.holeDrop],
+                    [fCx + hs, bm.yTopCrease - bm.holeDrop],
+                    [fCx - hs, bm.yTopCrease + bm.holeDrop],
+                    [fCx + hs, bm.yTopCrease + bm.holeDrop],
+                    [bCx - hs, bm.yTopCrease - bm.holeDrop],
+                    [bCx + hs, bm.yTopCrease - bm.holeDrop],
+                    [bCx - hs, bm.yTopCrease + bm.holeDrop],
+                    [bCx + hs, bm.yTopCrease + bm.holeDrop],
+                  ];
+                  return holes.map(([hx, hy], hi) => (
+                    <circle
+                      key={`bag-hole-${hi}`}
+                      cx={hx}
+                      cy={hy}
+                      r={bm.holeR}
+                      fill="#172821"
+                      fillOpacity={0.45}
+                      stroke="#DC2626"
+                      strokeWidth={strokePx * 0.85}
+                    />
+                  ));
+                })()}
               </g>
             )}
 

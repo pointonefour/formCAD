@@ -1,7 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { Save, SaveAll } from 'lucide-react';
 import { BoxParams, BoxStyle, CreaseMethod, PartScope, Unit } from '../types/dieline';
-import { BOARD_GRADES, CARTON_GRADES, formatDim, fromUnit, toUnit } from '../engine/presets';
+import { BAG_GRADES, BOARD_GRADES, CARTON_GRADES, formatDim, fromUnit, toUnit } from '../engine/presets';
 import { PROJECT_LOGO_URL } from '../engine/projectFile';
 import { CollapsiblePanel } from './ui/CollapsiblePanel';
 
@@ -29,8 +29,11 @@ const BOX_STYLES: Array<{ id: BoxStyle; label: string; subtitle: string; fullWid
   { id: 'shoulder', label: 'Neck / Shoulder', subtitle: 'Flush collar reveal' },
   { id: 'magnetic', label: 'Magnetic Book', subtitle: 'Hinged spine flap' },
   { id: 'drawer', label: 'Drawer Sleeve', subtitle: 'Slide tray & sleeve' },
-  { id: 'rte', label: 'Reverse Tuck (RTE)', subtitle: 'Folding carton · 0.35–0.65mm board', fullWidth: true },
+  { id: 'rte', label: 'Reverse Tuck (RTE)', subtitle: 'Folding carton · 0.35–0.65mm' },
+  { id: 'bag', label: 'Paper Bag', subtitle: 'Gusseted tote · Cord handles' },
 ];
+
+const BAG_CORD_SWATCHES = ['#7c2d12', '#1c1917', '#d4af37', '#f5f2eb', '#1e3a5f', '#1f4839'];
 
 interface NumericFieldProps {
   label: string;
@@ -61,13 +64,6 @@ function NumericField({
   const [draft, setDraft] = useState<string>(() => formatVal(valueMm));
   const [isFocused, setIsFocused] = useState(false);
 
-  useEffect(() => {
-    if (!isFocused) {
-      setDraft(formatVal(valueMm));
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [valueMm, unit, isFocused]);
-
   const step = unit === 'in' ? Number((stepMm / 25.4).toFixed(3)) : stepMm;
 
   const commitDraft = () => {
@@ -89,9 +85,10 @@ function NumericField({
       </span>
       <input
         type="number"
-        value={draft}
+        value={isFocused ? draft : formatVal(valueMm)}
         step={step}
         onFocus={(e) => {
+          setDraft(formatVal(valueMm));
           setIsFocused(true);
           e.target.select();
         }}
@@ -140,35 +137,39 @@ export function ParameterSidebar({
   };
 
   const isCarton = params.style === 'rte';
-  const activeGrades = isCarton ? CARTON_GRADES : BOARD_GRADES;
+  const isBag = params.style === 'bag';
+  const isSheetStock = isCarton || isBag;
+  const activeGrades = isBag ? BAG_GRADES : isCarton ? CARTON_GRADES : BOARD_GRADES;
 
   const scopeOptions: Array<{ id: PartScope; label: string }> =
-    params.style === 'rte'
-      ? [{ id: 'all', label: 'Full Carton Sheet' }]
-      : params.style === 'telescoping'
-        ? [
-            { id: 'all', label: 'All Parts' },
-            { id: 'primary', label: 'Base Tray' },
-            { id: 'secondary', label: 'Lid' },
-          ]
-        : params.style === 'shoulder'
+    params.style === 'bag'
+      ? [{ id: 'all', label: 'Full Bag Sheet' }]
+      : params.style === 'rte'
+        ? [{ id: 'all', label: 'Full Carton Sheet' }]
+        : params.style === 'telescoping'
           ? [
               { id: 'all', label: 'All Parts' },
-              { id: 'primary', label: 'Base' },
+              { id: 'primary', label: 'Base Tray' },
               { id: 'secondary', label: 'Lid' },
-              { id: 'tertiary', label: 'Neck' },
             ]
-          : params.style === 'magnetic'
+          : params.style === 'shoulder'
             ? [
                 { id: 'all', label: 'All Parts' },
-                { id: 'primary', label: 'Inner Tray' },
-                { id: 'secondary', label: 'Book Case' },
+                { id: 'primary', label: 'Base' },
+                { id: 'secondary', label: 'Lid' },
+                { id: 'tertiary', label: 'Neck' },
               ]
-            : [
-                { id: 'all', label: 'All Parts' },
-                { id: 'primary', label: 'Drawer' },
-                { id: 'secondary', label: 'Sleeve' },
-              ];
+            : params.style === 'magnetic'
+              ? [
+                  { id: 'all', label: 'All Parts' },
+                  { id: 'primary', label: 'Inner Tray' },
+                  { id: 'secondary', label: 'Book Case' },
+                ]
+              : [
+                  { id: 'all', label: 'All Parts' },
+                  { id: 'primary', label: 'Drawer' },
+                  { id: 'secondary', label: 'Sleeve' },
+                ];
 
   const activeStyleLabel =
     BOX_STYLES.find((s) => s.id === params.style)?.label ?? params.style;
@@ -301,22 +302,41 @@ export function ParameterSidebar({
                 type="button"
                 onClick={() => {
                   onChangeScope('all');
-                  if (st.id === 'rte' && params.style !== 'rte') {
-                    const nextT = params.boardThickness >= 0.9 ? 0.45 : params.boardThickness;
+                  if (st.id === 'bag' && params.style !== 'bag') {
+                    const nextT = params.boardThickness > 1.2 ? 0.35 : Math.max(0.15, params.boardThickness);
+                    onChangeParams({
+                      ...params,
+                      style: 'bag',
+                      boardThickness: nextT,
+                      wrapTurnIn: params.wrapTurnIn < 20 ? 42 : params.wrapTurnIn,
+                      glueFlapLength: Math.max(16, Math.min(35, params.glueFlapLength || 24)),
+                      creaseMethod: 'double-crease',
+                      includeWrap: true,
+                      bagHandleDrop: params.bagHandleDrop ?? 22,
+                      bagHandleSpacing: params.bagHandleSpacing ?? Math.min(110, Math.round(params.length * 0.4)),
+                      bagHandleHoleRadius: params.bagHandleHoleRadius ?? 3.0,
+                      bagBottomOverlap: params.bagBottomOverlap ?? 20,
+                      bagHandleColor: params.bagHandleColor ?? '#7c2d12',
+                      materialLabel: '270gsm Coated Kraft Paper (0.35mm) + Twisted Cord Handles',
+                    });
+                  } else if (st.id === 'rte' && params.style !== 'rte') {
+                    const nextT = params.boardThickness >= 0.9 ? 0.45 : Math.max(0.25, params.boardThickness);
                     onChangeParams({
                       ...params,
                       style: 'rte',
                       boardThickness: nextT,
+                      wrapTurnIn: Math.min(35, params.wrapTurnIn),
                       creaseMethod: 'double-crease',
                       includeWrap: false,
                       materialLabel: '350gsm FBB Folding Carton (0.45mm) · Direct Print',
                     });
-                  } else if (st.id !== 'rte' && params.style === 'rte') {
+                  } else if (st.id !== 'rte' && st.id !== 'bag' && isSheetStock) {
                     const nextT = params.boardThickness < 0.8 ? 2.0 : params.boardThickness;
                     onChangeParams({
                       ...params,
                       style: st.id,
                       boardThickness: nextT,
+                      wrapTurnIn: Math.min(35, params.wrapTurnIn),
                       includeWrap: true,
                       materialLabel: '1200gsm Greyboard (2.0mm) + 157gsm Coated Art Wrap',
                     });
@@ -646,6 +666,90 @@ export function ParameterSidebar({
             )}
           </div>
         )}
+
+        {params.style === 'bag' && (
+          <div className="mt-3 pt-3 border-t border-[#478433]/25 space-y-2.5">
+            <div className="grid grid-cols-2 gap-2.5">
+              <NumericField
+                label="Top Cuff Depth"
+                valueMm={params.wrapTurnIn}
+                unit={params.unit}
+                minMm={18}
+                maxMm={80}
+                stepMm={2}
+                onChangeMm={(v) => update('wrapTurnIn', v)}
+              />
+              <NumericField
+                label="Bottom Overlap"
+                valueMm={params.bagBottomOverlap ?? 20}
+                unit={params.unit}
+                minMm={10}
+                maxMm={50}
+                stepMm={1}
+                onChangeMm={(v) => update('bagBottomOverlap', v)}
+              />
+              <NumericField
+                label="Handle Drop"
+                valueMm={params.bagHandleDrop ?? 22}
+                unit={params.unit}
+                minMm={10}
+                maxMm={Math.max(18, params.wrapTurnIn - 4)}
+                stepMm={1}
+                onChangeMm={(v) => update('bagHandleDrop', v)}
+              />
+              <NumericField
+                label="Handle Spacing"
+                valueMm={params.bagHandleSpacing ?? 110}
+                unit={params.unit}
+                minMm={30}
+                maxMm={Math.max(50, params.length - 30)}
+                stepMm={5}
+                onChangeMm={(v) => update('bagHandleSpacing', v)}
+              />
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5 items-end">
+              <NumericField
+                label="Hole Radius"
+                valueMm={params.bagHandleHoleRadius ?? 3}
+                unit={params.unit}
+                minMm={1.5}
+                maxMm={8}
+                stepMm={0.5}
+                decimals={params.unit === 'in' ? 3 : 1}
+                onChangeMm={(v) => update('bagHandleHoleRadius', v)}
+              />
+              <div>
+                <span className="text-[11px] font-medium text-[#2d4a32] block mb-1">
+                  Cord Color
+                </span>
+                <div className="flex items-center gap-1 h-9 px-1.5 bg-[#ecf4e7] border border-[#478433]/40 rounded-lg">
+                  {BAG_CORD_SWATCHES.map((sw) => (
+                    <button
+                      key={sw}
+                      type="button"
+                      title={sw}
+                      onClick={() => update('bagHandleColor', sw)}
+                      className={`w-4 h-4 rounded-full border cursor-pointer shrink-0 ${
+                        (params.bagHandleColor ?? '#7c2d12').toLowerCase() === sw.toLowerCase()
+                          ? 'border-[#162a18] ring-1 ring-[#2b614e] scale-110'
+                          : 'border-[#478433]/45 hover:scale-105'
+                      }`}
+                      style={{ backgroundColor: sw }}
+                    />
+                  ))}
+                  <input
+                    type="color"
+                    aria-label="Paper bag handle cord color"
+                    value={params.bagHandleColor ?? '#7c2d12'}
+                    onChange={(e) => update('bagHandleColor', e.target.value)}
+                    className="w-5 h-5 rounded border-0 bg-transparent cursor-pointer p-0 ml-auto shrink-0"
+                  />
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
       </CollapsiblePanel>
 
       {/* Low Priority: Material Thickness & Auto-Crease */}
@@ -657,7 +761,11 @@ export function ParameterSidebar({
       >
         <label className="block mb-3">
           <span className="text-xs font-medium text-[#2d4a32] block mb-1">
-            {isCarton ? 'Folding Carton Paperboard Grade' : 'Rigid Greyboard Grade'}
+            {isBag
+              ? 'Paper Bag Stock Weight / Caliper'
+              : isCarton
+                ? 'Folding Carton Paperboard Grade'
+                : 'Rigid Greyboard Grade'}
           </span>
           <select
             value={
@@ -674,9 +782,11 @@ export function ParameterSidebar({
                   ...params,
                   boardThickness: t,
                   materialLabel: grade
-                    ? isCarton
-                      ? `${grade.label} · Direct Print`
-                      : `${grade.label} + Coated Art Wrap`
+                    ? isBag
+                      ? `${grade.label} + Twisted Cord Handles`
+                      : isCarton
+                        ? `${grade.label} · Direct Print`
+                        : `${grade.label} + Coated Art Wrap`
                     : params.materialLabel,
                 });
               }
@@ -696,27 +806,31 @@ export function ParameterSidebar({
 
         <div className="mb-3">
           <div className="flex items-center justify-between text-xs text-[#2d4a32] mb-1">
-            <span>{isCarton ? 'Carton Caliper (T)' : 'Board Thickness (T)'}</span>
+            <span>
+              {isBag ? 'Paper Stock Caliper (T)' : isCarton ? 'Carton Caliper (T)' : 'Board Thickness (T)'}
+            </span>
             <span className="font-mono tabular-nums text-[#162a18] font-medium">
               {formatDim(params.boardThickness, params.unit, 2)} {params.unit}
             </span>
           </div>
           <input
             type="range"
-            min={isCarton ? 0.25 : 0.8}
-            max={isCarton ? 0.9 : 4.0}
-            step={isCarton ? 0.05 : 0.1}
+            min={isBag ? 0.15 : isCarton ? 0.25 : 0.8}
+            max={isBag ? 1.5 : isCarton ? 0.9 : 4.0}
+            step={isSheetStock ? 0.05 : 0.1}
             value={params.boardThickness}
             onChange={(e) => update('boardThickness', parseFloat(e.target.value))}
             className="w-full accent-[#2b614e] cursor-pointer"
           />
         </div>
 
-        {isCarton ? (
+        {isSheetStock ? (
           <div className="mb-3 p-2.5 bg-[#e6f0e1]/90 border border-[#478433]/40 rounded-lg text-xs">
             <div className="font-medium text-[#162a18]">Steel-Rule Die Creasing</div>
             <div className="text-[11px] text-[#48664d] mt-0.5">
-              Direct single-sheet carton fold rules (V-groove not used on paperboard).
+              {isBag
+                ? 'Variable-thickness bag stock with 45° bottom gusset V-creases and top cuff fold.'
+                : 'Direct single-sheet carton fold rules (V-groove not used on paperboard).'}
             </div>
           </div>
         ) : (
@@ -870,17 +984,17 @@ export function ParameterSidebar({
       {/* Low Priority: Overwrap & Bleed */}
       <CollapsiblePanel
         panelId="sidebar.overwrap"
-        title={isCarton ? 'Carton Print & Bleed' : 'Overwrap & Bleed'}
+        title={isBag ? 'Bag Print & Bleed' : isCarton ? 'Carton Print & Bleed' : 'Overwrap & Bleed'}
         priority="low"
         summary={
-          isCarton
+          isSheetStock
             ? `Bleed ${formatDim(params.bleed, params.unit, 1)}`
             : params.includeWrap
               ? `Wrap ${formatDim(params.wrapThickness, params.unit, 2)} · Bleed ${formatDim(params.bleed, params.unit, 1)}`
               : 'No wrap'
         }
       >
-        {!isCarton && (
+        {!isSheetStock && (
           <label className="inline-flex items-center gap-2 text-xs text-[#2d4a32] mb-3 cursor-pointer">
             <input
               type="checkbox"
@@ -892,7 +1006,7 @@ export function ParameterSidebar({
           </label>
         )}
 
-        {isCarton ? (
+        {isSheetStock ? (
           <div className="grid grid-cols-2 gap-2.5 items-center">
             <NumericField
               label="Print Bleed"
@@ -905,7 +1019,7 @@ export function ParameterSidebar({
               onChangeMm={(v) => update('bleed', v)}
             />
             <div className="text-[11px] text-[#48664d] leading-snug">
-              Graphics print directly on the carton sheet in Wrap Studio.
+              Graphics print directly on the {isBag ? 'bag' : 'carton'} sheet in Wrap Studio.
             </div>
           </div>
         ) : (

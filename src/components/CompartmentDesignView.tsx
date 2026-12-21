@@ -9,6 +9,8 @@ import {
   AlertTriangle,
   Box as BoxIcon,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Circle,
   CircleDot,
   Copy,
@@ -17,6 +19,7 @@ import {
   EyeOff,
   FlipHorizontal2,
   Grid3X3,
+  GripHorizontal,
   Layers,
   Lock,
   Maximize2,
@@ -394,6 +397,58 @@ export function CompartmentDesignView({
     activeLabel: '8× MSAA',
   });
   const [dielinePreviewScope, setDielinePreviewScope] = useState<'active' | 'all' | string>('active');
+  const [floatingDielineOpen, setFloatingDielineOpen] = useState<boolean>(true);
+  const [floatingDielinePos, setFloatingDielinePos] = useState<{ right: number; bottom: number }>({
+    right: 12,
+    bottom: 12,
+  });
+  const [isDraggingDieline, setIsDraggingDieline] = useState<boolean>(false);
+  const viewportStageRef = useRef<HTMLDivElement | null>(null);
+  const floatingDielineRef = useRef<HTMLDivElement | null>(null);
+  const dielineDragRef = useRef<{
+    startX: number;
+    startY: number;
+    startRight: number;
+    startBottom: number;
+  } | null>(null);
+
+  const clampFloatingDielinePos = useCallback((right: number, bottom: number) => {
+    const stage = viewportStageRef.current;
+    const card = floatingDielineRef.current;
+    if (!stage || !card) {
+      return {
+        right: Math.max(8, right),
+        bottom: Math.max(8, bottom),
+      };
+    }
+    const maxRight = Math.max(8, stage.clientWidth - card.offsetWidth - 8);
+    const maxBottom = Math.max(8, stage.clientHeight - card.offsetHeight - 8);
+    return {
+      right: Math.min(maxRight, Math.max(8, right)),
+      bottom: Math.min(maxBottom, Math.max(8, bottom)),
+    };
+  }, []);
+
+  useEffect(() => {
+    const stage = viewportStageRef.current;
+    if (!stage) return;
+    const ro = new ResizeObserver(() => {
+      setFloatingDielinePos((prev) => {
+        const next = clampFloatingDielinePos(prev.right, prev.bottom);
+        return next.right === prev.right && next.bottom === prev.bottom ? prev : next;
+      });
+    });
+    ro.observe(stage);
+    return () => ro.disconnect();
+  }, [clampFloatingDielinePos]);
+
+  useEffect(() => {
+    if (!floatingDielineOpen) return;
+    setFloatingDielinePos((prev) => {
+      const next = clampFloatingDielinePos(prev.right, prev.bottom);
+      return next.right === prev.right && next.bottom === prev.bottom ? prev : next;
+    });
+  }, [floatingDielineOpen, clampFloatingDielinePos]);
 
   const activeBody = useMemo(
     () => paperBodies.find((b) => b.id === activePaperBodyId) ?? paperBodies[0],
@@ -728,11 +783,11 @@ export function CompartmentDesignView({
       }
 
       if (e.key === 'Escape') {
-        setContextMenu((prev) => {
-          if (prev) return null;
+        if (contextMenuRef.current) {
+          setContextMenu(null);
+        } else {
           setSelection(null, true);
-          return null;
-        });
+        }
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -788,7 +843,7 @@ export function CompartmentDesignView({
     renderer.toneMapping = THREE.AgXToneMapping;
     renderer.toneMappingExposure = initStudio.exposure;
     renderer.shadowMap.enabled = !isSoftwareGl;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.shadowMap.type = THREE.PCFShadowMap;
     renderer.shadowMap.autoUpdate = false;
     renderer.shadowMap.needsUpdate = true;
 
@@ -1300,9 +1355,14 @@ export function CompartmentDesignView({
         if (kind === 'face') {
           extrudeTipPivot.position.x = origin.x;
           extrudeTipPivot.position.z = origin.z;
-          setExtrudeDepthMm(dy);
+          if (dy !== extrudeDepthRef.current) {
+            setExtrudeDepthMm(dy);
+          }
         } else {
-          setEdgeExtrudeDelta({ x: dx, y: dy, z: dz });
+          const cur = edgeExtrudeDeltaRef.current;
+          if (dx !== cur.x || dy !== cur.y || dz !== cur.z) {
+            setEdgeExtrudeDelta({ x: dx, y: dy, z: dz });
+          }
         }
         requestRender();
         return;
@@ -3400,7 +3460,15 @@ export function CompartmentDesignView({
   useEffect(() => {
     const refs = sceneRefs.current;
     if (!refs) return;
-    setAaInfo(refs.aaPipeline.setMode(aaMode));
+    const nextInfo = refs.aaPipeline.setMode(aaMode);
+    setAaInfo((prev) =>
+      prev.requested === nextInfo.requested &&
+      prev.effectiveSamples === nextInfo.effectiveSamples &&
+      prev.maxSamples === nextInfo.maxSamples &&
+      prev.activeLabel === nextInfo.activeLabel
+        ? prev
+        : nextInfo
+    );
     refs.requestRender();
   }, [aaMode]);
 
@@ -4345,16 +4413,48 @@ export function CompartmentDesignView({
     const refs = sceneRefs.current;
     if (!refs) return;
 
-    refs.transform.showX = true;
-    refs.transform.showY = true;
-    refs.transform.showZ = true;
+    const syncAxes = (x: boolean, y: boolean, z: boolean): boolean => {
+      let changed = false;
+      if (refs.transform.showX !== x) {
+        refs.transform.showX = x;
+        changed = true;
+      }
+      if (refs.transform.showY !== y) {
+        refs.transform.showY = y;
+        changed = true;
+      }
+      if (refs.transform.showZ !== z) {
+        refs.transform.showZ = z;
+        changed = true;
+      }
+      return changed;
+    };
+
+    const syncAttachment = (
+      obj: THREE.Object3D,
+      nextMode: 'translate' | 'rotate' | 'scale',
+      showX = true,
+      showY = true,
+      showZ = true
+    ) => {
+      let changed = syncAxes(showX, showY, showZ);
+      if (refs.transform.mode !== nextMode) {
+        refs.transform.setMode(nextMode);
+        changed = true;
+      }
+      if (refs.transform.object !== obj) {
+        refs.transform.attach(obj);
+        changed = true;
+      }
+      if (changed) {
+        refs.requestRender();
+      }
+    };
 
     if (selection?.kind === 'mesh') {
       const rec = refs.loadedMeshes.get(selection.id);
       if (rec) {
-        refs.transform.setMode(gizmoMode);
-        refs.transform.attach(rec.group);
-        refs.requestRender();
+        syncAttachment(rec.group, gizmoMode, true, true, true);
         return;
       }
     }
@@ -4368,9 +4468,7 @@ export function CompartmentDesignView({
           const cz = circle.center ? circle.center[2] : circle.cz;
           refs.circlePivot.position.set(cx, cy, cz);
         }
-        refs.transform.setMode('translate');
-        refs.transform.showY = Boolean(circle.center);
-        refs.transform.attach(refs.circlePivot);
+        syncAttachment(refs.circlePivot, 'translate', true, Boolean(circle.center), true);
         refs.requestRender();
         return;
       }
@@ -4385,9 +4483,7 @@ export function CompartmentDesignView({
           const cz = rc.center ? rc.center[2] : rc.cz;
           refs.circlePivot.position.set(cx, cy, cz);
         }
-        refs.transform.setMode('translate');
-        refs.transform.showY = Boolean(rc.center);
-        refs.transform.attach(refs.circlePivot);
+        syncAttachment(refs.circlePivot, 'translate', true, Boolean(rc.center), true);
         refs.requestRender();
         return;
       }
@@ -4405,11 +4501,7 @@ export function CompartmentDesignView({
         if (!extrudeDragRef.current) {
           refs.extrudeTipPivot.position.set(cent.x, cent.y + extrudeDepthMm, cent.z);
         }
-        refs.transform.setMode('translate');
-        refs.transform.showX = false;
-        refs.transform.showY = true;
-        refs.transform.showZ = false;
-        refs.transform.attach(refs.extrudeTipPivot);
+        syncAttachment(refs.extrudeTipPivot, 'translate', false, true, false);
         refs.requestRender();
         return;
       }
@@ -4431,8 +4523,7 @@ export function CompartmentDesignView({
             cent.z + edgeExtrudeDelta.z
           );
         }
-        refs.transform.setMode('translate');
-        refs.transform.attach(refs.extrudeTipPivot);
+        syncAttachment(refs.extrudeTipPivot, 'translate', true, true, true);
         refs.requestRender();
         return;
       }
@@ -4452,15 +4543,22 @@ export function CompartmentDesignView({
           refs.movePivot.position.set(cent.x, cent.y, cent.z);
           refs.movePivot.scale.set(1, 1, 1);
         }
-        refs.transform.setMode(tool === 'scale' ? 'scale' : 'translate');
-        refs.transform.attach(refs.movePivot);
+        syncAttachment(
+          refs.movePivot,
+          tool === 'scale' ? 'scale' : 'translate',
+          true,
+          true,
+          true
+        );
         refs.requestRender();
         return;
       }
     }
 
-    refs.transform.detach();
-    refs.requestRender();
+    if (refs.transform.object) {
+      refs.transform.detach();
+      refs.requestRender();
+    }
   }, [mode, tool, selection, paperMesh, gizmoMode, extrudeDepthMm, edgeExtrudeDelta]);
 
   /* ======================================================================== */
@@ -5614,9 +5712,9 @@ export function CompartmentDesignView({
             Cavity · {fmtUnit(cavity.cavityL)} × {fmtUnit(cavity.cavityW)} × {fmtUnit(cavity.cavityH)}
           </span>
 
-          {params.style === 'rte' && (
+          {(params.style === 'rte' || params.style === 'bag') && (
             <span className="text-[11px] text-[#6c4f13] bg-[#f5ecd1]/90 border border-[#b89543]/55 rounded-md px-2 py-0.5">
-              RTE Carton active
+              {params.style === 'bag' ? 'Paper Bag active' : 'RTE Carton active'}
             </span>
           )}
         </div>
@@ -5721,11 +5819,11 @@ export function CompartmentDesignView({
                   <button
                     type="button"
                     onClick={() => {
-                      setLockRefMeshes((prev) => {
-                        const next = !prev;
-                        if (next && selection?.kind === 'mesh') setSelection(null);
-                        return next;
-                      });
+                      const next = !lockRefMeshes;
+                      setLockRefMeshes(next);
+                      if (next && selection?.kind === 'mesh') {
+                        setSelection(null);
+                      }
                     }}
                     title="Ignore reference mesh clicks so paper edges & faces underneath select cleanly"
                     className={`inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium rounded-md border cursor-pointer ${
@@ -6020,7 +6118,7 @@ export function CompartmentDesignView({
 
         {/* Center 3D CAD Column: Canvas Viewport + Bottom Viewport Controls Panel */}
         <div className="flex-1 flex flex-col min-h-[380px] min-w-0">
-          <div className="relative flex-1 min-h-[340px] bg-[#35413b] overflow-hidden">
+          <div ref={viewportStageRef} className="relative flex-1 min-h-[340px] bg-[#35413b] overflow-hidden">
             <div ref={mountRef} className="absolute inset-0 overflow-hidden" />
 
           {/* Interactive 3D Camera Orientation Gizmo */}
@@ -6370,6 +6468,200 @@ export function CompartmentDesignView({
               </div>
             </div>
           )}
+
+          {/* Floating, Draggable, Collapsible Real-Time Unfolded Dieline Window (Default bottom-right) */}
+          <div
+            ref={floatingDielineRef}
+            style={{
+              right: `${floatingDielinePos.right}px`,
+              bottom: `${floatingDielinePos.bottom}px`,
+            }}
+            onPointerDown={(e) => e.stopPropagation()}
+            onMouseDown={(e) => e.stopPropagation()}
+            onWheel={(e) => e.stopPropagation()}
+            onContextMenu={(e) => e.stopPropagation()}
+            className={`absolute z-20 w-[min(340px,calc(100%-24px))] sage-hud-surface border border-[#478433] rounded-[8px] shadow-[0_12px_28px_-10px_rgba(10,28,16,0.55)] overflow-hidden transition-[box-shadow] ${
+              isDraggingDieline ? 'ring-2 ring-[#2b614e]/60 select-none' : ''
+            }`}
+          >
+            {/* Draggable Header Bar with Drop-Down Collapse Arrow */}
+            <div
+              onPointerDown={(e) => {
+                if ((e.target as HTMLElement).closest('button')) return;
+                if (e.button !== 0) return;
+                e.preventDefault();
+                e.stopPropagation();
+                (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
+                dielineDragRef.current = {
+                  startX: e.clientX,
+                  startY: e.clientY,
+                  startRight: floatingDielinePos.right,
+                  startBottom: floatingDielinePos.bottom,
+                };
+                setIsDraggingDieline(true);
+              }}
+              onPointerMove={(e) => {
+                const drag = dielineDragRef.current;
+                if (!drag) return;
+                const dx = e.clientX - drag.startX;
+                const dy = e.clientY - drag.startY;
+                setFloatingDielinePos((prev) => {
+                  const next = clampFloatingDielinePos(
+                    drag.startRight - dx,
+                    drag.startBottom - dy
+                  );
+                  return next.right === prev.right && next.bottom === prev.bottom
+                    ? prev
+                    : next;
+                });
+              }}
+              onPointerUp={(e) => {
+                if (!dielineDragRef.current) return;
+                dielineDragRef.current = null;
+                setIsDraggingDieline(false);
+                (e.currentTarget as HTMLElement).releasePointerCapture?.(e.pointerId);
+              }}
+              onPointerCancel={() => {
+                dielineDragRef.current = null;
+                setIsDraggingDieline(false);
+              }}
+              onDoubleClick={(e) => {
+                if ((e.target as HTMLElement).closest('button')) return;
+                setFloatingDielinePos({ right: 12, bottom: 12 });
+              }}
+              title="Drag to reposition unfolded dieline window · Double-click to snap back to bottom-right"
+              className={`px-2.5 py-2 flex items-center justify-between gap-2 bg-[#cde0c4]/85 select-none ${
+                floatingDielineOpen ? 'border-b border-[#478433]/35' : ''
+              } ${isDraggingDieline ? 'cursor-grabbing' : 'cursor-grab'}`}
+            >
+              <div className="flex items-center gap-1.5 min-w-0">
+                <GripHorizontal className="w-3.5 h-3.5 text-[#39573f] shrink-0" aria-hidden="true" />
+                <span className="text-[11px] font-bold text-[#162a18] truncate">
+                  {mode === 'paper'
+                    ? dielinePreviewScope === 'all' && paperBodies.length > 1
+                      ? `Separated Dielines (${paperBodies.length})`
+                      : 'Real-Time Unfolded Dieline'
+                    : '1:1 Foam Technical Drawing'}
+                </span>
+              </div>
+
+              <div className="flex items-center gap-1 shrink-0">
+                <span className="hidden sm:inline font-mono text-[10px] text-[#39573f] tabular-nums">
+                  {fmtUnit(activeDieline.bounds.width)}×{fmtUnit(activeDieline.bounds.height)}
+                </span>
+                {mode === 'paper' && (
+                  <>
+                    {unfoldResult.uncutLoopEdgeIds.length > 0 ? (
+                      <button
+                        type="button"
+                        disabled={isConfirmed}
+                        onClick={() => {
+                          const res = resolveUncutLoops(paperMesh);
+                          if (res.resolvedEdgeIds.length > 0) {
+                            commitPaperMesh(res.state);
+                            setSelection({ kind: 'edge', ids: res.resolvedEdgeIds });
+                          }
+                        }}
+                        title="Click to auto-resolve uncut loops by cutting cycle seams"
+                        className="inline-flex items-center gap-1 text-[10px] font-semibold px-1.5 py-0.5 rounded bg-[#f2e5bf] hover:bg-[#e5d29a] text-[#6c4f13] cursor-pointer disabled:opacity-50"
+                      >
+                        <AlertTriangle className="w-3 h-3" />
+                        <span>{unfoldResult.uncutLoopEdgeIds.length}</span>
+                      </button>
+                    ) : unfoldResult.overlapCount > 0 ? (
+                      <span className="inline-flex items-center gap-1 text-[10px] font-semibold px-1.5 py-0.5 rounded bg-[#f2e5bf] text-[#6c4f13]">
+                        <AlertTriangle className="w-3 h-3" />
+                        <span>{unfoldResult.overlapCount}</span>
+                      </span>
+                    ) : (
+                      <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-[#e6f0e1] text-[#162a18] border border-[#478433]/25">
+                        Clean
+                      </span>
+                    )}
+                  </>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setFloatingDielineOpen((prev) => !prev)}
+                  aria-expanded={floatingDielineOpen}
+                  aria-label={
+                    floatingDielineOpen
+                      ? 'Collapse real-time unfolded dieline'
+                      : 'Expand real-time unfolded dieline'
+                  }
+                  title={
+                    floatingDielineOpen
+                      ? 'Collapse dieline preview to work distraction-free in 3D'
+                      : 'Expand real-time unfolded dieline'
+                  }
+                  className="p-1 rounded hover:bg-[#b8d4ad] text-[#162a18] transition-colors cursor-pointer"
+                >
+                  {floatingDielineOpen ? (
+                    <ChevronDown className="w-3.5 h-3.5" />
+                  ) : (
+                    <ChevronUp className="w-3.5 h-3.5" />
+                  )}
+                </button>
+              </div>
+            </div>
+
+            {floatingDielineOpen && (
+              <div className="p-2 flex flex-col gap-1.5 bg-[#ecf4e7]/95">
+                {mode === 'paper' && paperBodies.length > 1 && (
+                  <div className="flex items-center gap-1 overflow-x-auto pb-0.5">
+                    <button
+                      type="button"
+                      onClick={() => setDielinePreviewScope('active')}
+                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border text-[10px] font-semibold whitespace-nowrap cursor-pointer ${
+                        dielinePreviewScope === 'active'
+                          ? 'bg-slate-900 border-slate-900 text-white'
+                          : 'bg-[#e6f0e1] border-[#478433]/38 text-[#2d4a32] hover:bg-[#c9dfc0]'
+                      }`}
+                    >
+                      <span
+                        className="w-2 h-2 rounded-xs border border-black/20"
+                        style={{ backgroundColor: activeBody.colorHex }}
+                      />
+                      <span>Active</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDielinePreviewScope('all')}
+                      className={`px-2 py-0.5 rounded border text-[10px] font-semibold whitespace-nowrap cursor-pointer ${
+                        dielinePreviewScope === 'all'
+                          ? 'bg-blue-600 border-blue-700 text-white'
+                          : 'bg-[#e6f0e1] border-[#478433]/38 text-[#2d4a32] hover:bg-[#c9dfc0]'
+                      }`}
+                    >
+                      All ({paperBodies.length})
+                    </button>
+                    {paperBodies.map((b) => (
+                      <button
+                        key={b.id}
+                        type="button"
+                        onClick={() => setDielinePreviewScope(b.id)}
+                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border text-[10px] font-medium whitespace-nowrap cursor-pointer ${
+                          dielinePreviewScope === b.id
+                            ? 'bg-slate-800 border-slate-900 text-white'
+                            : 'bg-[#e6f0e1] border-[#478433]/38 text-[#39573f] hover:bg-[#c9dfc0]'
+                        }`}
+                      >
+                        <span
+                          className="w-2 h-2 rounded-xs border border-black/20"
+                          style={{ backgroundColor: b.colorHex }}
+                        />
+                        <span className="truncate max-w-[70px]">{b.name}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                <div className="bg-[#1c2621] border border-[#478433]/40 rounded-md overflow-hidden flex items-center justify-center p-2 h-[176px] sm:h-[196px]">
+                  <LiveDielineSvgPreview dieline={activeDieline} />
+                </div>
+              </div>
+            )}
+          </div>
           </div>
 
           {/* Bottom Viewport Status & Anti-Aliasing Panel */}
@@ -6412,9 +6704,9 @@ export function CompartmentDesignView({
           </div>
         </div>
 
-        {/* Right Column: Inspector + Live Real-Time Unfolded Dieline */}
+        {/* Right Column: Inspector */}
         <aside className="w-full lg:w-[388px] pdf-panel border border-[#478433] rounded-[6px] flex flex-col min-h-0 shrink-0 overflow-hidden">
-          <div className="overflow-y-auto max-h-[52vh] divide-y divide-[#478433]/24">
+          <div className="overflow-y-auto flex-1 min-h-0 divide-y divide-[#478433]/24">
             {/* Shared Scene & Lighting Controls (Synced with Assembly 3D) */}
             <CollapsiblePanel
               panelId="compartment.sceneLighting"
@@ -9511,111 +9803,6 @@ export function CompartmentDesignView({
               </CollapsiblePanel>
             )}
           </div>
-
-          {/* Bottom Half: Live Real-Time 2D Dieline / Technical Drawing */}
-          <div className="flex-1 flex flex-col min-h-[220px] border-t border-[#478433]/38 bg-[#EDF2ED]/70">
-            <CollapsiblePanel
-              panelId="compartment.liveDieline"
-              title={
-                mode === 'paper'
-                  ? dielinePreviewScope === 'all' && paperBodies.length > 1
-                    ? `Separated Dielines (${paperBodies.length})`
-                    : 'Real-Time Unfolded Dieline'
-                  : '1:1 Foam Technical Drawing'
-              }
-              priority="high"
-              summary={`${fmtUnit(activeDieline.bounds.width)} × ${fmtUnit(activeDieline.bounds.height)}`}
-              headerActions={
-                mode === 'paper' ? (
-                  <div className="flex items-center gap-1">
-                    {unfoldResult.uncutLoopEdgeIds.length > 0 ? (
-                      <button
-                        type="button"
-                        disabled={isConfirmed}
-                        onClick={() => {
-                          const res = resolveUncutLoops(paperMesh);
-                          if (res.resolvedEdgeIds.length > 0) {
-                            commitPaperMesh(res.state);
-                            setSelection({ kind: 'edge', ids: res.resolvedEdgeIds });
-                          }
-                        }}
-                        title="Click to auto-resolve uncut loops by cutting cycle seams"
-                        className="inline-flex items-center gap-1 text-[10px] font-semibold px-1.5 py-0.5 rounded bg-[#f2e5bf] hover:bg-[#4f442a] text-[#6c4f13] cursor-pointer disabled:opacity-50"
-                      >
-                        <AlertTriangle className="w-3 h-3" />
-                        Resolve {unfoldResult.uncutLoopEdgeIds.length}
-                      </button>
-                    ) : unfoldResult.overlapCount > 0 ? (
-                      <span className="inline-flex items-center gap-1 text-[10px] font-semibold px-1.5 py-0.5 rounded bg-[#f2e5bf] text-[#6c4f13]">
-                        <AlertTriangle className="w-3 h-3" />
-                        {unfoldResult.overlapCount} overlap
-                      </span>
-                    ) : (
-                      <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-[#e6f0e1] text-[#162a18]">
-                        Clean
-                      </span>
-                    )}
-                  </div>
-                ) : undefined
-              }
-            >
-            <div className="flex flex-col gap-2">
-
-            {mode === 'paper' && paperBodies.length > 1 && (
-              <div className="flex items-center gap-1 overflow-x-auto pb-1.5 mb-1.5">
-                <button
-                  type="button"
-                  onClick={() => setDielinePreviewScope('active')}
-                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border text-[10px] font-semibold whitespace-nowrap cursor-pointer ${
-                    dielinePreviewScope === 'active'
-                      ? 'bg-slate-900 border-slate-900 text-white'
-                      : 'bg-[#e6f0e1] border-[#478433]/38 text-[#2d4a32] hover:bg-[#c9dfc0]'
-                  }`}
-                >
-                  <span
-                    className="w-2 h-2 rounded-xs border border-black/20"
-                    style={{ backgroundColor: activeBody.colorHex }}
-                  />
-                  <span>Active</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setDielinePreviewScope('all')}
-                  className={`px-2 py-0.5 rounded border text-[10px] font-semibold whitespace-nowrap cursor-pointer ${
-                    dielinePreviewScope === 'all'
-                      ? 'bg-blue-600 border-blue-700 text-white'
-                      : 'bg-[#e6f0e1] border-[#478433]/38 text-[#2d4a32] hover:bg-[#c9dfc0]'
-                  }`}
-                >
-                  All Separated ({paperBodies.length})
-                </button>
-                {paperBodies.map((b) => (
-                  <button
-                    key={b.id}
-                    type="button"
-                    onClick={() => setDielinePreviewScope(b.id)}
-                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border text-[10px] font-medium whitespace-nowrap cursor-pointer ${
-                      dielinePreviewScope === b.id
-                        ? 'bg-slate-800 border-slate-900 text-white'
-                        : 'bg-[#e6f0e1] border-[#478433]/38 text-[#39573f] hover:bg-[#c9dfc0]'
-                    }`}
-                  >
-                    <span
-                      className="w-2 h-2 rounded-xs border border-black/20"
-                      style={{ backgroundColor: b.colorHex }}
-                    />
-                    <span className="truncate max-w-[75px]">{b.name}</span>
-                  </button>
-                ))}
-              </div>
-            )}
-
-            <div className="bg-[#1c2621] border border-[#478433]/38 rounded-lg overflow-hidden flex items-center justify-center p-2 min-h-[190px]">
-              <LiveDielineSvgPreview dieline={activeDieline} />
-            </div>
-            </div>
-            </CollapsiblePanel>
-          </div>
         </aside>
       </div>
     </div>
@@ -9702,6 +9889,7 @@ function LiveDielineSvgPreview({ dieline }: { dieline: GeneratedDieline }) {
         if (e.kind === 'line') {
           const isCut = e.layer === 'CUT';
           const isVGroove = e.layer === 'V_GROOVE';
+          const isFold = e.layer === 'FOLD';
           return (
             <line
               key={idx}
@@ -9709,14 +9897,16 @@ function LiveDielineSvgPreview({ dieline }: { dieline: GeneratedDieline }) {
               y1={e.y1}
               x2={e.x2}
               y2={e.y2}
-              stroke={isCut ? '#f87171' : isVGroove ? '#22d3ee' : '#60a5fa'}
+              stroke={isCut ? '#f87171' : isVGroove ? '#22d3ee' : isFold ? '#a78bfa' : '#60a5fa'}
               strokeWidth={stroke}
               strokeDasharray={
                 isCut
                   ? undefined
                   : isVGroove
                     ? `${stroke * 4} ${stroke * 1.4} ${stroke} ${stroke * 1.4}`
-                    : `${stroke * 3} ${stroke * 2}`
+                    : isFold
+                      ? `${stroke * 2.2} ${stroke * 1.7}`
+                      : `${stroke * 3} ${stroke * 2}`
               }
             />
           );
