@@ -1666,6 +1666,131 @@ material.specularColorBlended = mix(material.specularColor, material.diffuseColo
       }
     };
 
+    // Sample rounded-rectangle 2D path points clockwise in (x, -z) for cutouts
+    const sampleRectHole2D = (rh: { x: number; z: number; w: number; d: number; r?: number }): Array<[number, number]> => {
+      const hx0 = rh.x - rh.w / 2;
+      const hx1 = rh.x + rh.w / 2;
+      const hy0 = -rh.z - rh.d / 2;
+      const hy1 = -rh.z + rh.d / 2;
+      const rr = Math.min(rh.r ?? 0, rh.w * 0.48, rh.d * 0.48);
+      if (rr <= 0.1) {
+        return [
+          [hx0, hy1],
+          [hx1, hy1],
+          [hx1, hy0],
+          [hx0, hy0],
+        ];
+      }
+      const pts: Array<[number, number]> = [];
+      const arcSteps = 6;
+      const corners: Array<{ cx: number; cy: number; a0: number; a1: number }> = [
+        { cx: hx1 - rr, cy: hy1 - rr, a0: Math.PI * 0.5, a1: 0 },
+        { cx: hx1 - rr, cy: hy0 + rr, a0: 0, a1: -Math.PI * 0.5 },
+        { cx: hx0 + rr, cy: hy0 + rr, a0: -Math.PI * 0.5, a1: -Math.PI },
+        { cx: hx0 + rr, cy: hy1 - rr, a0: Math.PI, a1: Math.PI * 0.5 },
+      ];
+      for (const c of corners) {
+        for (let s = 0; s <= arcSteps; s++) {
+          const ang = c.a0 + ((c.a1 - c.a0) * s) / arcSteps;
+          pts.push([c.cx + Math.cos(ang) * rr, c.cy + Math.sin(ang) * rr]);
+        }
+      }
+      return pts;
+    };
+
+    const emitCutoutOutlines = (slab: SlabSpec, hyA: number, hyB: number) => {
+      if (!wireframe && outlineMode === 'off') return;
+      const segs = 24;
+      if (slab.holes) {
+        for (const h of slab.holes) {
+          for (const hy of [hyA, hyB]) {
+            for (let i = 0; i < segs; i++) {
+              const a0 = (i / segs) * Math.PI * 2;
+              const a1 = ((i + 1) / segs) * Math.PI * 2;
+              const p0 = transformPoint(slab.m, {
+                x: h.x + Math.cos(a0) * h.r,
+                y: hy,
+                z: h.z + Math.sin(a0) * h.r,
+              });
+              const p1 = transformPoint(slab.m, {
+                x: h.x + Math.cos(a1) * h.r,
+                y: hy,
+                z: h.z + Math.sin(a1) * h.r,
+              });
+              boardLinePos.push(p0.x, p0.y, p0.z, p1.x, p1.y, p1.z);
+            }
+          }
+        }
+      }
+      if (slab.rectHoles) {
+        for (const rh of slab.rectHoles) {
+          const ring2D = sampleRectHole2D(rh);
+          for (const hy of [hyA, hyB]) {
+            for (let i = 0; i < ring2D.length; i++) {
+              const [xA, yA] = ring2D[i];
+              const [xB, yB] = ring2D[(i + 1) % ring2D.length];
+              const p0 = transformPoint(slab.m, { x: xA, y: hy, z: -yA });
+              const p1 = transformPoint(slab.m, { x: xB, y: hy, z: -yB });
+              boardLinePos.push(p0.x, p0.y, p0.z, p1.x, p1.y, p1.z);
+            }
+          }
+        }
+      }
+    };
+
+    const emitWindowFilm = (slab: SlabSpec, midY: number) => {
+      if (!slab.windowFilm) return;
+      const filmShapes: THREE.Shape[] = [];
+      if (slab.holes) {
+        for (const h of slab.holes) {
+          const s = new THREE.Shape();
+          s.absarc(h.x, -h.z, Math.max(0.5, h.r + 0.15), 0, Math.PI * 2, false);
+          filmShapes.push(s);
+        }
+      }
+      if (slab.rectHoles) {
+        for (const rh of slab.rectHoles) {
+          const ring2D = sampleRectHole2D(rh);
+          if (ring2D.length >= 3) {
+            const s = new THREE.Shape();
+            const last = ring2D.length - 1;
+            s.moveTo(ring2D[last][0], ring2D[last][1]);
+            for (let i = last - 1; i >= 0; i--) {
+              s.lineTo(ring2D[i][0], ring2D[i][1]);
+            }
+            s.closePath();
+            filmShapes.push(s);
+          }
+        }
+      }
+
+      if (filmShapes.length > 0) {
+        const filmGeo = new THREE.ShapeGeometry(filmShapes, 20);
+        filmGeo.rotateX(-Math.PI / 2);
+        filmGeo.translate(0, midY, 0);
+        const filmMat4 = new THREE.Matrix4();
+        mat4ToThree(slab.m, filmMat4);
+        filmGeo.applyMatrix4(filmMat4);
+
+        const filmMat = new THREE.MeshPhysicalMaterial({
+          color: '#e0f2fe',
+          transparent: true,
+          opacity: 0.15,
+          roughness: 0.06,
+          metalness: 0.04,
+          clearcoat: 1.0,
+          clearcoatRoughness: 0.04,
+          depthWrite: false,
+          side: THREE.DoubleSide,
+          envMapIntensity: studioRef.current.envIntensity * 1.4,
+        });
+        ctx.dynamicPaperMaterials.push(filmMat);
+        const filmMesh = new THREE.Mesh(filmGeo, filmMat);
+        filmMesh.renderOrder = 3;
+        ctx.boxGroup.add(filmMesh);
+      }
+    };
+
     for (const slab of slabs) {
       if (slab.poly3D) {
         const poly = slab.poly3D;
@@ -1681,6 +1806,9 @@ material.specularColorBlended = mix(material.specularColor, material.diffuseColo
           return w;
         });
 
+        const hasCutouts =
+          (slab.holes && slab.holes.length > 0) || (slab.rectHoles && slab.rectHoles.length > 0);
+
         if (wireframe || outlineMode !== 'off') {
           const targetArr =
             slab.partGroup === 'flap' && showFlapsHighlight ? flapLinePos : boardLinePos;
@@ -1695,19 +1823,67 @@ material.specularColorBlended = mix(material.specularColor, material.diffuseColo
               targetArr.push(wBot[i].x, wBot[i].y, wBot[i].z, wTop[i].x, wTop[i].y, wTop[i].z);
             }
           }
+          if (hasCutouts && nPts >= 3) {
+            emitCutoutOutlines(slab, poly.bot[0].y, poly.top[0].y);
+          }
         }
 
         if (!wireframe && nPts >= 3) {
           tmpCol.set(slab.color);
-          pA.set(wTop[0].x, wTop[0].y, wTop[0].z);
-          pB.set(wTop[1].x, wTop[1].y, wTop[1].z);
-          pC.set(wTop[2].x, wTop[2].y, wTop[2].z);
-          e1.subVectors(pB, pA);
-          e2.subVectors(pC, pA);
-          nVec.crossVectors(e1, e2);
-          const nLen = nVec.length();
-          if (nLen >= 1e-6) {
-            nVec.divideScalar(nLen);
+          const yTop0 = poly.top[0].y;
+          const yBot0 = poly.bot[0].y;
+          const isPlanarXZ =
+            Math.abs(yTop0 - yBot0) > 0.01 &&
+            poly.top.every(
+              (pt, idx) =>
+                Math.abs(pt.y - yTop0) < 1e-3 &&
+                Math.abs(poly.bot[idx].y - yBot0) < 1e-3 &&
+                Math.abs(pt.x - poly.bot[idx].x) < 1e-3 &&
+                Math.abs(pt.z - poly.bot[idx].z) < 1e-3
+            );
+
+          if (isPlanarXZ && (hasCutouts || nPts > 4)) {
+            const pts2D = poly.top.map((pt) => new THREE.Vector2(pt.x, -pt.z));
+            if (THREE.ShapeUtils.isClockWise(pts2D)) {
+              pts2D.reverse();
+            }
+            const polyShape = new THREE.Shape(pts2D);
+
+            if (slab.holes) {
+              for (const h of slab.holes) {
+                const holePath = new THREE.Path();
+                holePath.absarc(h.x, -h.z, h.r, 0, Math.PI * 2, true);
+                polyShape.holes.push(holePath);
+              }
+            }
+            if (slab.rectHoles) {
+              for (const rh of slab.rectHoles) {
+                const ring2D = sampleRectHole2D(rh);
+                if (ring2D.length >= 3) {
+                  const holePath = new THREE.Path();
+                  holePath.moveTo(ring2D[0][0], ring2D[0][1]);
+                  for (let i = 1; i < ring2D.length; i++) {
+                    holePath.lineTo(ring2D[i][0], ring2D[i][1]);
+                  }
+                  holePath.closePath();
+                  polyShape.holes.push(holePath);
+                }
+              }
+            }
+
+            const minY = Math.min(yTop0, yBot0);
+            const rawGeo = new THREE.ExtrudeGeometry(polyShape, {
+              depth: Math.max(0.08, Math.abs(yTop0 - yBot0)),
+              bevelEnabled: false,
+              curveSegments: 24,
+            });
+            rawGeo.rotateX(-Math.PI / 2);
+            rawGeo.translate(0, minY, 0);
+            const polyGeo = rawGeo.index ? rawGeo.toNonIndexed() : rawGeo;
+            if (polyGeo !== rawGeo) {
+              rawGeo.dispose();
+            }
+
             const hasWrapUv = Boolean(
               showWrapArtwork &&
                 poly.uvTop &&
@@ -1715,64 +1891,215 @@ material.specularColorBlended = mix(material.specularColor, material.diffuseColo
                 poly.wrapTarget &&
                 wrapMaterialsRef.current.has(poly.wrapTarget)
             );
-            const bucket = hasWrapUv && poly.wrapTarget ? getBucket(poly.wrapTarget) : null;
 
-            for (let i = 1; i < nPts - 1; i++) {
-              if (bucket && poly.uvTop) {
+            // Solve exact 2D affine mapping from (la.x, la.z) -> uvTop using best-conditioned triangle
+            let affineOk = false;
+            let ax0 = 0;
+            let az0 = 0;
+            let adx1 = 1;
+            let adz1 = 0;
+            let adx2 = 0;
+            let adz2 = 1;
+            let aDet = 1;
+            let au0 = 0;
+            let av0 = 0;
+            let adu1 = 0;
+            let adv1 = 0;
+            let adu2 = 0;
+            let adv2 = 0;
+            if (hasWrapUv && poly.uvTop) {
+              let bestI1 = 1;
+              let bestDist = 0;
+              for (let k = 1; k < nPts; k++) {
+                const d = Math.hypot(
+                  poly.top[k].x - poly.top[0].x,
+                  poly.top[k].z - poly.top[0].z
+                );
+                if (d > bestDist) {
+                  bestDist = d;
+                  bestI1 = k;
+                }
+              }
+              let bestI2 = 2;
+              let bestArea = 0;
+              for (let k = 1; k < nPts; k++) {
+                const det =
+                  (poly.top[bestI1].x - poly.top[0].x) * (poly.top[k].z - poly.top[0].z) -
+                  (poly.top[k].x - poly.top[0].x) * (poly.top[bestI1].z - poly.top[0].z);
+                if (Math.abs(det) > bestArea) {
+                  bestArea = Math.abs(det);
+                  bestI2 = k;
+                }
+              }
+              if (bestArea > 1e-4) {
+                ax0 = poly.top[0].x;
+                az0 = poly.top[0].z;
+                adx1 = poly.top[bestI1].x - ax0;
+                adz1 = poly.top[bestI1].z - az0;
+                adx2 = poly.top[bestI2].x - ax0;
+                adz2 = poly.top[bestI2].z - az0;
+                aDet = adx1 * adz2 - adx2 * adz1;
+                au0 = poly.uvTop[0][0];
+                av0 = poly.uvTop[0][1];
+                adu1 = poly.uvTop[bestI1][0] - au0;
+                adv1 = poly.uvTop[bestI1][1] - av0;
+                adu2 = poly.uvTop[bestI2][0] - au0;
+                adv2 = poly.uvTop[bestI2][1] - av0;
+                affineOk = true;
+              }
+            }
+
+            const computeAffineUv = (lx: number, lz: number): [number, number] => {
+              const bx = lx - ax0;
+              const bz = lz - az0;
+              const s = (bx * adz2 - bz * adx2) / aDet;
+              const t = (adx1 * bz - adz1 * bx) / aDet;
+              return [au0 + s * adu1 + t * adu2, av0 + s * adv1 + t * adv2];
+            };
+
+            const outerBucket =
+              affineOk && poly.wrapTarget ? getBucket(poly.wrapTarget) : null;
+            const topPositive = yTop0 > yBot0;
+            const posAttr = polyGeo.getAttribute('position');
+
+            for (let i = 0; i < posAttr.count; i += 3) {
+              const la: Vec3 = { x: posAttr.getX(i), y: posAttr.getY(i), z: posAttr.getZ(i) };
+              const lb: Vec3 = { x: posAttr.getX(i + 1), y: posAttr.getY(i + 1), z: posAttr.getZ(i + 1) };
+              const lc: Vec3 = { x: posAttr.getX(i + 2), y: posAttr.getY(i + 2), z: posAttr.getZ(i + 2) };
+
+              pA.set(la.x, la.y, la.z);
+              pB.set(lb.x, lb.y, lb.z);
+              pC.set(lc.x, lc.y, lc.z);
+              e1.subVectors(pB, pA);
+              e2.subVectors(pC, pA);
+              nVec.crossVectors(e1, e2);
+              const len = nVec.length();
+              if (len < 1e-6) continue;
+              const localNy = nVec.y / len;
+
+              const wa = transformPoint(slab.m, la);
+              const wb = transformPoint(slab.m, lb);
+              const wc = transformPoint(slab.m, lc);
+              pA.set(wa.x, wa.y, wa.z);
+              pB.set(wb.x, wb.y, wb.z);
+              pC.set(wc.x, wc.y, wc.z);
+              e1.subVectors(pB, pA);
+              e2.subVectors(pC, pA);
+              nVec.crossVectors(e1, e2);
+              const wLen = nVec.length();
+              if (wLen < 1e-6) continue;
+              nVec.divideScalar(wLen);
+
+              const isOuterFace = topPositive ? localNy > 0.5 : localNy < -0.5;
+              if (isOuterFace && outerBucket) {
                 pushTexturedTri(
-                  bucket,
-                  wTop[0],
-                  wTop[i],
-                  wTop[i + 1],
+                  outerBucket,
+                  wa,
+                  wb,
+                  wc,
                   nVec.x,
                   nVec.y,
                   nVec.z,
-                  poly.uvTop[0],
-                  poly.uvTop[i],
-                  poly.uvTop[i + 1]
+                  computeAffineUv(la.x, la.z),
+                  computeAffineUv(lb.x, lb.z),
+                  computeAffineUv(lc.x, lc.z)
                 );
               } else {
+                const edgeMul = Math.abs(localNy) < 0.5 ? 0.985 : 1.0;
                 pushUntexturedTri(
-                  wTop[0],
-                  wTop[i],
-                  wTop[i + 1],
+                  wa,
+                  wb,
+                  wc,
                   nVec.x,
                   nVec.y,
                   nVec.z,
+                  tmpCol.r * edgeMul,
+                  tmpCol.g * edgeMul,
+                  tmpCol.b * edgeMul
+                );
+              }
+            }
+            polyGeo.dispose();
+
+            if (hasCutouts) {
+              emitWindowFilm(slab, (yTop0 + yBot0) * 0.5);
+            }
+          } else {
+            pA.set(wTop[0].x, wTop[0].y, wTop[0].z);
+            pB.set(wTop[1].x, wTop[1].y, wTop[1].z);
+            pC.set(wTop[2].x, wTop[2].y, wTop[2].z);
+            e1.subVectors(pB, pA);
+            e2.subVectors(pC, pA);
+            nVec.crossVectors(e1, e2);
+            const nLen = nVec.length();
+            if (nLen >= 1e-6) {
+              nVec.divideScalar(nLen);
+              const hasWrapUv = Boolean(
+                showWrapArtwork &&
+                  poly.uvTop &&
+                  poly.uvTop.length === nPts &&
+                  poly.wrapTarget &&
+                  wrapMaterialsRef.current.has(poly.wrapTarget)
+              );
+              const bucket = hasWrapUv && poly.wrapTarget ? getBucket(poly.wrapTarget) : null;
+
+              for (let i = 1; i < nPts - 1; i++) {
+                if (bucket && poly.uvTop) {
+                  pushTexturedTri(
+                    bucket,
+                    wTop[0],
+                    wTop[i],
+                    wTop[i + 1],
+                    nVec.x,
+                    nVec.y,
+                    nVec.z,
+                    poly.uvTop[0],
+                    poly.uvTop[i],
+                    poly.uvTop[i + 1]
+                  );
+                } else {
+                  pushUntexturedTri(
+                    wTop[0],
+                    wTop[i],
+                    wTop[i + 1],
+                    nVec.x,
+                    nVec.y,
+                    nVec.z,
+                    tmpCol.r,
+                    tmpCol.g,
+                    tmpCol.b
+                  );
+                }
+                pushUntexturedTri(
+                  wBot[0],
+                  wBot[i + 1],
+                  wBot[i],
+                  -nVec.x,
+                  -nVec.y,
+                  -nVec.z,
                   tmpCol.r,
                   tmpCol.g,
                   tmpCol.b
                 );
               }
-              pushUntexturedTri(
-                wBot[0],
-                wBot[i + 1],
-                wBot[i],
-                -nVec.x,
-                -nVec.y,
-                -nVec.z,
-                tmpCol.r,
-                tmpCol.g,
-                tmpCol.b
-              );
-            }
 
-            const crE = tmpCol.r * 0.985;
-            const cgE = tmpCol.g * 0.985;
-            const cbE = tmpCol.b * 0.985;
-            for (let i = 0; i < nPts; i++) {
-              const j = (i + 1) % nPts;
-              pA.set(wBot[i].x, wBot[i].y, wBot[i].z);
-              pB.set(wBot[j].x, wBot[j].y, wBot[j].z);
-              pC.set(wTop[j].x, wTop[j].y, wTop[j].z);
-              e1.subVectors(pB, pA);
-              e2.subVectors(pC, pA);
-              nVec.crossVectors(e1, e2);
-              const sLen = nVec.length();
-              if (sLen < 1e-6) continue;
-              nVec.divideScalar(sLen);
-              pushUntexturedTri(wBot[i], wBot[j], wTop[j], nVec.x, nVec.y, nVec.z, crE, cgE, cbE);
-              pushUntexturedTri(wBot[i], wTop[j], wTop[i], nVec.x, nVec.y, nVec.z, crE, cgE, cbE);
+              const crE = tmpCol.r * 0.985;
+              const cgE = tmpCol.g * 0.985;
+              const cbE = tmpCol.b * 0.985;
+              for (let i = 0; i < nPts; i++) {
+                const j = (i + 1) % nPts;
+                pA.set(wBot[i].x, wBot[i].y, wBot[i].z);
+                pB.set(wBot[j].x, wBot[j].y, wBot[j].z);
+                pC.set(wTop[j].x, wTop[j].y, wTop[j].z);
+                e1.subVectors(pB, pA);
+                e2.subVectors(pC, pA);
+                nVec.crossVectors(e1, e2);
+                const sLen = nVec.length();
+                if (sLen < 1e-6) continue;
+                nVec.divideScalar(sLen);
+                pushUntexturedTri(wBot[i], wBot[j], wTop[j], nVec.x, nVec.y, nVec.z, crE, cgE, cbE);
+                pushUntexturedTri(wBot[i], wTop[j], wTop[i], nVec.x, nVec.y, nVec.z, crE, cgE, cbE);
+              }
             }
           }
         }
@@ -1797,6 +2124,126 @@ material.specularColorBlended = mix(material.specularColor, material.diffuseColo
 
       pushSlabOutline(slab, worldCorners);
 
+      const hasCutouts =
+        (slab.holes && slab.holes.length > 0) || (slab.rectHoles && slab.rectHoles.length > 0);
+
+      if (hasCutouts) {
+        emitCutoutOutlines(slab, slab.y0, slab.y1);
+
+        if (wireframe) continue;
+
+        const minY = Math.min(slab.y0, slab.y1);
+        const shape = new THREE.Shape();
+        shape.moveTo(slab.x0, -slab.z1);
+        shape.lineTo(slab.x1, -slab.z1);
+        shape.lineTo(slab.x1, -slab.z0);
+        shape.lineTo(slab.x0, -slab.z0);
+        shape.closePath();
+
+        if (slab.holes) {
+          for (const h of slab.holes) {
+            const holePath = new THREE.Path();
+            holePath.absarc(h.x, -h.z, h.r, 0, Math.PI * 2, true);
+            shape.holes.push(holePath);
+          }
+        }
+        if (slab.rectHoles) {
+          for (const rh of slab.rectHoles) {
+            const ring2D = sampleRectHole2D(rh);
+            if (ring2D.length >= 3) {
+              const holePath = new THREE.Path();
+              holePath.moveTo(ring2D[0][0], ring2D[0][1]);
+              for (let i = 1; i < ring2D.length; i++) {
+                holePath.lineTo(ring2D[i][0], ring2D[i][1]);
+              }
+              holePath.closePath();
+              shape.holes.push(holePath);
+            }
+          }
+        }
+
+        const rawGeo = new THREE.ExtrudeGeometry(shape, {
+          depth: Math.max(0.08, Math.abs(slab.y1 - slab.y0)),
+          bevelEnabled: false,
+          curveSegments: 24,
+        });
+        rawGeo.rotateX(-Math.PI / 2);
+        rawGeo.translate(0, minY, 0);
+        const holeGeo = rawGeo.index ? rawGeo.toNonIndexed() : rawGeo;
+        if (holeGeo !== rawGeo) {
+          rawGeo.dispose();
+        }
+
+        const posAttr = holeGeo.getAttribute('position');
+        const uvSpec0 = showWrapArtwork ? slab.uvFaces?.[0] : undefined;
+        const uvSpec1 = showWrapArtwork ? slab.uvFaces?.[1] : undefined;
+        const hasUv0 = Boolean(uvSpec0 && wrapMaterialsRef.current.has(uvSpec0.target));
+        const hasUv1 = Boolean(uvSpec1 && wrapMaterialsRef.current.has(uvSpec1.target));
+        const dxSpan = Math.max(1e-4, slab.x1 - slab.x0);
+        const dzSpan = Math.max(1e-4, slab.z1 - slab.z0);
+
+        for (let i = 0; i < posAttr.count; i += 3) {
+          const la: Vec3 = { x: posAttr.getX(i), y: posAttr.getY(i), z: posAttr.getZ(i) };
+          const lb: Vec3 = { x: posAttr.getX(i + 1), y: posAttr.getY(i + 1), z: posAttr.getZ(i + 1) };
+          const lc: Vec3 = { x: posAttr.getX(i + 2), y: posAttr.getY(i + 2), z: posAttr.getZ(i + 2) };
+
+          pA.set(la.x, la.y, la.z);
+          pB.set(lb.x, lb.y, lb.z);
+          pC.set(lc.x, lc.y, lc.z);
+          e1.subVectors(pB, pA);
+          e2.subVectors(pC, pA);
+          nVec.crossVectors(e1, e2);
+          const len = nVec.length();
+          if (len < 1e-6) continue;
+          const localNy = nVec.y / len;
+
+          const wa = transformPoint(slab.m, la);
+          const wb = transformPoint(slab.m, lb);
+          const wc = transformPoint(slab.m, lc);
+          pA.set(wa.x, wa.y, wa.z);
+          pB.set(wb.x, wb.y, wb.z);
+          pC.set(wc.x, wc.y, wc.z);
+          e1.subVectors(pB, pA);
+          e2.subVectors(pC, pA);
+          nVec.crossVectors(e1, e2);
+          const wLen = nVec.length();
+          if (wLen < 1e-6) continue;
+          nVec.divideScalar(wLen);
+
+          if (localNy > 0.5 && hasUv1 && uvSpec1) {
+            const bucket = getBucket(uvSpec1.target);
+            const uva = bilerpUv(uvSpec1.corners, (la.z - slab.z0) / dzSpan, (la.x - slab.x0) / dxSpan);
+            const uvb = bilerpUv(uvSpec1.corners, (lb.z - slab.z0) / dzSpan, (lb.x - slab.x0) / dxSpan);
+            const uvc = bilerpUv(uvSpec1.corners, (lc.z - slab.z0) / dzSpan, (lc.x - slab.x0) / dxSpan);
+            pushTexturedTri(bucket, wa, wb, wc, nVec.x, nVec.y, nVec.z, uva, uvb, uvc);
+          } else if (localNy < -0.5 && hasUv0 && uvSpec0) {
+            const bucket = getBucket(uvSpec0.target);
+            const uva = bilerpUv(uvSpec0.corners, (la.x - slab.x0) / dxSpan, (la.z - slab.z0) / dzSpan);
+            const uvb = bilerpUv(uvSpec0.corners, (lb.x - slab.x0) / dxSpan, (lb.z - slab.z0) / dzSpan);
+            const uvc = bilerpUv(uvSpec0.corners, (lc.x - slab.x0) / dxSpan, (lc.z - slab.z0) / dzSpan);
+            pushTexturedTri(bucket, wa, wb, wc, nVec.x, nVec.y, nVec.z, uva, uvb, uvc);
+          } else {
+            const edgeMul = Math.abs(localNy) < 0.5 ? 0.985 : 1.0;
+            pushUntexturedTri(
+              wa,
+              wb,
+              wc,
+              nVec.x,
+              nVec.y,
+              nVec.z,
+              tmpCol.r * edgeMul,
+              tmpCol.g * edgeMul,
+              tmpCol.b * edgeMul
+            );
+          }
+        }
+        holeGeo.dispose();
+
+        // Clear PET window film pane seated inside cutout mid-plane
+        emitWindowFilm(slab, (slab.y0 + slab.y1) * 0.5);
+        continue;
+      }
+
       if (wireframe) continue;
 
       tmpCol.set(slab.color);
@@ -1804,117 +2251,6 @@ material.specularColorBlended = mix(material.specularColor, material.diffuseColo
       const sy = Math.abs(slab.y1 - slab.y0);
       const sz = Math.abs(slab.z1 - slab.z0);
       const minDim = Math.min(sx, sy, sz);
-
-      if (slab.holes && slab.holes.length > 0) {
-        // Extrude punched handle holes directly into the sheet slab with UV0 wrap alignment
-        if (wireframe || outlineMode !== 'off') {
-          const segs = 20;
-          for (const h of slab.holes) {
-            for (const hy of [slab.y0, slab.y1]) {
-              for (let i = 0; i < segs; i++) {
-                const a0 = (i / segs) * Math.PI * 2;
-                const a1 = ((i + 1) / segs) * Math.PI * 2;
-                const p0 = transformPoint(slab.m, {
-                  x: h.x + Math.cos(a0) * h.r,
-                  y: hy,
-                  z: h.z + Math.sin(a0) * h.r,
-                });
-                const p1 = transformPoint(slab.m, {
-                  x: h.x + Math.cos(a1) * h.r,
-                  y: hy,
-                  z: h.z + Math.sin(a1) * h.r,
-                });
-                boardLinePos.push(p0.x, p0.y, p0.z, p1.x, p1.y, p1.z);
-              }
-            }
-          }
-        }
-
-        if (!wireframe) {
-          const shape = new THREE.Shape();
-          shape.moveTo(slab.x0, -slab.z1);
-          shape.lineTo(slab.x1, -slab.z1);
-          shape.lineTo(slab.x1, -slab.z0);
-          shape.lineTo(slab.x0, -slab.z0);
-          shape.closePath();
-
-          for (const h of slab.holes) {
-            const holePath = new THREE.Path();
-            holePath.absarc(h.x, -h.z, h.r, 0, Math.PI * 2, true);
-            shape.holes.push(holePath);
-          }
-
-          const rawGeo = new THREE.ExtrudeGeometry(shape, {
-            depth: Math.max(0.08, sy),
-            bevelEnabled: false,
-            curveSegments: 20,
-          });
-          rawGeo.rotateX(-Math.PI / 2);
-          rawGeo.translate(0, slab.y0, 0);
-          const holeGeo = rawGeo.index ? rawGeo.toNonIndexed() : rawGeo;
-          if (holeGeo !== rawGeo) {
-            rawGeo.dispose();
-          }
-
-          const posAttr = holeGeo.getAttribute('position');
-          const uvSpec1 = showWrapArtwork ? slab.uvFaces?.[1] : undefined;
-          const hasUv1 = Boolean(uvSpec1 && wrapMaterialsRef.current.has(uvSpec1.target));
-          const dxSpan = Math.max(1e-4, slab.x1 - slab.x0);
-          const dzSpan = Math.max(1e-4, slab.z1 - slab.z0);
-
-          for (let i = 0; i < posAttr.count; i += 3) {
-            const la: Vec3 = { x: posAttr.getX(i), y: posAttr.getY(i), z: posAttr.getZ(i) };
-            const lb: Vec3 = { x: posAttr.getX(i + 1), y: posAttr.getY(i + 1), z: posAttr.getZ(i + 1) };
-            const lc: Vec3 = { x: posAttr.getX(i + 2), y: posAttr.getY(i + 2), z: posAttr.getZ(i + 2) };
-
-            pA.set(la.x, la.y, la.z);
-            pB.set(lb.x, lb.y, lb.z);
-            pC.set(lc.x, lc.y, lc.z);
-            e1.subVectors(pB, pA);
-            e2.subVectors(pC, pA);
-            nVec.crossVectors(e1, e2);
-            const len = nVec.length();
-            if (len < 1e-6) continue;
-            const localNy = nVec.y / len;
-
-            const wa = transformPoint(slab.m, la);
-            const wb = transformPoint(slab.m, lb);
-            const wc = transformPoint(slab.m, lc);
-            pA.set(wa.x, wa.y, wa.z);
-            pB.set(wb.x, wb.y, wb.z);
-            pC.set(wc.x, wc.y, wc.z);
-            e1.subVectors(pB, pA);
-            e2.subVectors(pC, pA);
-            nVec.crossVectors(e1, e2);
-            const wLen = nVec.length();
-            if (wLen < 1e-6) continue;
-            nVec.divideScalar(wLen);
-
-            if (localNy > 0.5 && hasUv1 && uvSpec1) {
-              const bucket = getBucket(uvSpec1.target);
-              const uva = bilerpUv(uvSpec1.corners, (la.z - slab.z0) / dzSpan, (la.x - slab.x0) / dxSpan);
-              const uvb = bilerpUv(uvSpec1.corners, (lb.z - slab.z0) / dzSpan, (lb.x - slab.x0) / dxSpan);
-              const uvc = bilerpUv(uvSpec1.corners, (lc.z - slab.z0) / dzSpan, (lc.x - slab.x0) / dxSpan);
-              pushTexturedTri(bucket, wa, wb, wc, nVec.x, nVec.y, nVec.z, uva, uvb, uvc);
-            } else {
-              const edgeMul = Math.abs(localNy) < 0.5 ? 0.985 : 1.0;
-              pushUntexturedTri(
-                wa,
-                wb,
-                wc,
-                nVec.x,
-                nVec.y,
-                nVec.z,
-                tmpCol.r * edgeMul,
-                tmpCol.g * edgeMul,
-                tmpCol.b * edgeMul
-              );
-            }
-          }
-          holeGeo.dispose();
-        }
-        continue;
-      }
 
       if (minDim < 0.65) {
         // Ultra-thin sheets/liners use exact 6-quad slabs to avoid sub-pixel bevels
@@ -2756,43 +3092,71 @@ material.specularColorBlended = mix(material.specularColor, material.diffuseColo
               : simProgress < 100
                 ? 'Phase 5 · Lifting Cord Handles'
                 : 'Assembled Gusseted Paper Bag'
-      : params.style === 'rte'
-        ? simProgress < 42
-          ? 'Phase 1 · Folding Tube & Side Glue Flap'
-          : simProgress < 58
-            ? 'Phase 2 · Tucking Dust Flaps'
-            : simProgress < 74
-              ? 'Phase 3 · Seating Compartment & Bottom Closure'
-              : simProgress < 100
-                ? 'Phase 4 · Closing Top Tuck Lid'
-                : params.rteBottomSeal === 'glued'
-                  ? 'Assembled Glued-Bottom Carton'
-                  : 'Assembled RTE Carton'
-        : params.style === 'drawer'
-          ? simProgress < 48
-            ? 'Phase 1 · Folding Drawer & Rigid Sleeve'
+      : params.style === 'reft'
+        ? simProgress < 28
+          ? 'Phase 1 · Folding Front/Back Walls & Dust Flaps'
+          : simProgress < 53
+            ? 'Phase 2 · Rolling Side Wings & Locking Dust Flaps'
             : simProgress < 64
-              ? 'Phase 2 · Staged Lift & Seat Compartment'
+              ? 'Phase 3 · Seating Compartment Insert'
               : simProgress < 82
-                ? 'Phase 3 · Exiting & Aligning Normal to Opening'
+                ? (params.reftLockType ?? 'tabs') === 'cherry'
+                  ? 'Phase 4 · Folding Cherry Locks & Lid Dust Flaps'
+                  : 'Phase 4 · Folding Front Lock Tabs & Lid Dust Flaps'
                 : simProgress < 100
-                  ? 'Phase 4 · Sliding Drawer 90° Into Sleeve'
-                  : 'Assembled Drawer & Sleeve'
-          : params.style === 'magnetic'
-            ? simProgress < 50
-              ? 'Phase 1 · Folding Inner Tray & Spine Hinges'
-              : simProgress < 78
-                ? 'Phase 2 · Seating Tray & Compartment'
+                  ? (params.reftLockType ?? 'tabs') === 'cherry'
+                    ? 'Phase 5 · Closing Lid & Engaging Cherry Locks'
+                    : 'Phase 5 · Closing Lid & Seating Front Lock Tabs'
+                  : 'Assembled Roll-End Front Tuck Box'
+        : params.style === 'gable'
+          ? simProgress < 24
+            ? 'Phase 1 · Tucking Glue Flap & Wrapping Tube'
+            : simProgress < 48
+              ? 'Phase 2 · Standing Upright & Crash-Locking Bottom'
+              : simProgress < 60
+                ? 'Phase 3 · Seating Compartment Insert'
+                : simProgress < 78
+                  ? 'Phase 4 · Closing Roof & Meeting Carry Handles'
+                  : simProgress < 100
+                    ? 'Phase 5 · Locking End Triangles Over Handle Horns'
+                    : 'Assembled Gable Carry Box'
+          : params.style === 'rte'
+          ? simProgress < 42
+            ? 'Phase 1 · Folding Tube & Side Glue Flap'
+            : simProgress < 58
+              ? 'Phase 2 · Tucking Dust Flaps'
+              : simProgress < 74
+                ? 'Phase 3 · Seating Compartment & Bottom Closure'
                 : simProgress < 100
-                  ? 'Phase 3 · Closing Book Cover & Magnetic Flap'
-                  : 'Assembled Magnetic Book Box'
-            : simProgress < 50
-              ? 'Phase 1 · Folding Trays on Review Plane'
-              : simProgress < 78
-                ? 'Phase 2 · 90° Lift & Travel Component Assembly'
-                : simProgress < 100
-                  ? 'Phase 3 · Flipping & Seating Lid 90° Down'
-                  : 'Assembled Rigid Box';
+                  ? 'Phase 4 · Closing Top Tuck Lid'
+                  : params.rteBottomSeal === 'glued'
+                    ? 'Assembled Glued-Bottom Carton'
+                    : 'Assembled RTE Carton'
+            : params.style === 'drawer'
+              ? simProgress < 48
+                ? 'Phase 1 · Folding Drawer & Rigid Sleeve'
+                : simProgress < 64
+                  ? 'Phase 2 · Staged Lift & Seat Compartment'
+                  : simProgress < 82
+                    ? 'Phase 3 · Exiting & Aligning Normal to Opening'
+                    : simProgress < 100
+                      ? 'Phase 4 · Sliding Drawer 90° Into Sleeve'
+                      : 'Assembled Drawer & Sleeve'
+              : params.style === 'magnetic'
+                ? simProgress < 50
+                  ? 'Phase 1 · Folding Inner Tray & Spine Hinges'
+                  : simProgress < 78
+                    ? 'Phase 2 · Seating Tray & Compartment'
+                    : simProgress < 100
+                      ? 'Phase 3 · Closing Book Cover & Magnetic Flap'
+                      : 'Assembled Magnetic Book Box'
+                : simProgress < 50
+                  ? 'Phase 1 · Folding Trays on Review Plane'
+                  : simProgress < 78
+                    ? 'Phase 2 · 90° Lift & Travel Component Assembly'
+                    : simProgress < 100
+                      ? 'Phase 3 · Flipping & Seating Lid 90° Down'
+                      : 'Assembled Rigid Box';
 
   const outlineButtonLabel =
     outlineMode === 'fine' ? 'Outlines: Fine' : outlineMode === 'minimal' ? 'Outlines: Light' : 'Outlines: Off';
@@ -3007,7 +3371,7 @@ material.specularColorBlended = mix(material.specularColor, material.diffuseColo
               </span>
               <span className="text-[#48664d]">Score Method</span>
               <span className="text-[#162a18] font-semibold text-right">
-                {params.style === 'rte' || params.style === 'bag'
+                {params.style === 'rte' || params.style === 'bag' || params.style === 'reft' || params.style === 'gable'
                   ? 'Steel-Rule Die'
                   : isVGroove
                     ? `${params.vGrooveAngle}° V-Groove`
@@ -3016,15 +3380,21 @@ material.specularColorBlended = mix(material.specularColor, material.diffuseColo
               <span className="text-[#48664d]">
                 {params.style === 'bag'
                   ? 'Gusset Fold'
-                  : params.style === 'rte'
+                  : params.style === 'rte' || params.style === 'gable'
                     ? 'Body Fold'
-                    : 'Wall Fold'}
+                    : params.style === 'reft'
+                      ? 'Side Roll Fold'
+                      : 'Wall Fold'}
               </span>
               <span className="text-[#2b614e] font-semibold text-right">
                 {((wallFoldRad * 180) / Math.PI).toFixed(1)}°
               </span>
               <span className="text-[#48664d]">
-                {params.style === 'rte' ? 'Dust Flap' : 'Glue Flap'}
+                {params.style === 'rte' || params.style === 'reft'
+                  ? 'Dust Flap'
+                  : params.style === 'gable'
+                    ? 'Roof Slope'
+                    : 'Glue Flap'}
               </span>
               <span className="text-[#8a6116] font-semibold text-right">
                 {((flapFoldRad * 180) / Math.PI).toFixed(1)}°
@@ -3287,36 +3657,50 @@ material.specularColorBlended = mix(material.specularColor, material.diffuseColo
                 { label: '64% Flattened', val: 64 },
                 { label: '100% Open', val: 100 },
               ]
-            : params.style === 'rte'
+            : params.style === 'reft'
               ? [
                   { label: '0% Flat', val: 0 },
-                  { label: '42% Tube', val: 42 },
-                  {
-                    label: params.rteBottomSeal === 'glued' ? '76% Sealed' : '76% Closed',
-                    val: 76,
-                  },
-                  { label: '100% Done', val: 100 },
+                  { label: '27% Dust Flaps', val: 27 },
+                  { label: '73% Locks Ready', val: 73 },
+                  { label: '100% Locked', val: 100 },
                 ]
-              : params.style === 'drawer'
-                ? (params.drawerCount ?? 1) > 1
-                  ? [
-                      { label: '0% Flat', val: 0 },
-                      { label: '38% Sleeve', val: 38 },
-                      { label: '56% Loaded', val: 56 },
-                      { label: '100% Done', val: 100 },
-                    ]
-                  : [
-                      { label: '0% Flat', val: 0 },
-                      { label: '48% Formed', val: 48 },
-                      { label: '82% Aligned', val: 82 },
-                      { label: '100% Done', val: 100 },
-                    ]
-                : [
+              : params.style === 'gable'
+                ? [
                     { label: '0% Flat', val: 0 },
-                    { label: '50% Trays', val: 50 },
-                    { label: '76% Seated', val: 76 },
+                    { label: '48% Base Locked', val: 48 },
+                    { label: '78% Roof & Horns', val: 78 },
+                    { label: '100% Locked', val: 100 },
+                  ]
+                : params.style === 'rte'
+                ? [
+                    { label: '0% Flat', val: 0 },
+                    { label: '42% Tube', val: 42 },
+                    {
+                      label: params.rteBottomSeal === 'glued' ? '76% Sealed' : '76% Closed',
+                      val: 76,
+                    },
                     { label: '100% Done', val: 100 },
                   ]
+                : params.style === 'drawer'
+                    ? (params.drawerCount ?? 1) > 1
+                      ? [
+                          { label: '0% Flat', val: 0 },
+                          { label: '38% Sleeve', val: 38 },
+                          { label: '56% Loaded', val: 56 },
+                          { label: '100% Done', val: 100 },
+                        ]
+                      : [
+                          { label: '0% Flat', val: 0 },
+                          { label: '48% Formed', val: 48 },
+                          { label: '82% Aligned', val: 82 },
+                          { label: '100% Done', val: 100 },
+                        ]
+                    : [
+                        { label: '0% Flat', val: 0 },
+                        { label: '50% Trays', val: 50 },
+                        { label: '76% Seated', val: 76 },
+                        { label: '100% Done', val: 100 },
+                      ]
           ).map((step) => {
             const active = Math.abs(simProgress - step.val) < 3;
             return (

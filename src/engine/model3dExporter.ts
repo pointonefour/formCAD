@@ -1,3 +1,4 @@
+import { ShapeUtils, Vector2 } from 'three';
 import { BoxParams } from '../types/dieline';
 import {
   buildBox3DScene,
@@ -50,6 +51,107 @@ function getSlabCorners(s: SlabSpec): Vec3[] {
     { x: s.x1, y: s.y1, z: s.z1 },
     { x: s.x0, y: s.y1, z: s.z1 },
   ];
+}
+
+function sampleRectHoleRing2D(rh: { x: number; z: number; w: number; d: number; r?: number }): Vector2[] {
+  const hx0 = rh.x - rh.w / 2;
+  const hx1 = rh.x + rh.w / 2;
+  const hy0 = -rh.z - rh.d / 2;
+  const hy1 = -rh.z + rh.d / 2;
+  const rr = Math.min(rh.r ?? 0, rh.w * 0.48, rh.d * 0.48);
+  if (rr <= 0.1) {
+    return [
+      new Vector2(hx0, hy1),
+      new Vector2(hx1, hy1),
+      new Vector2(hx1, hy0),
+      new Vector2(hx0, hy0),
+    ];
+  }
+  const pts: Vector2[] = [];
+  const arcSteps = 5;
+  const corners = [
+    { cx: hx1 - rr, cy: hy1 - rr, a0: Math.PI * 0.5, a1: 0 },
+    { cx: hx1 - rr, cy: hy0 + rr, a0: 0, a1: -Math.PI * 0.5 },
+    { cx: hx0 + rr, cy: hy0 + rr, a0: -Math.PI * 0.5, a1: -Math.PI },
+    { cx: hx0 + rr, cy: hy1 - rr, a0: Math.PI, a1: Math.PI * 0.5 },
+  ];
+  for (const c of corners) {
+    for (let s = 0; s <= arcSteps; s++) {
+      const ang = c.a0 + ((c.a1 - c.a0) * s) / arcSteps;
+      pts.push(new Vector2(c.cx + Math.cos(ang) * rr, c.cy + Math.sin(ang) * rr));
+    }
+  }
+  return pts;
+}
+
+function tessellateHoledSlab(
+  slab: SlabSpec,
+  unitScale: number
+): Array<[Vec3, Vec3, Vec3]> {
+  const xMin = Math.min(slab.x0, slab.x1);
+  const xMax = Math.max(slab.x0, slab.x1);
+  const zMin = Math.min(slab.z0, slab.z1);
+  const zMax = Math.max(slab.z0, slab.z1);
+  const yMin = Math.min(slab.y0, slab.y1);
+  const yMax = Math.max(slab.y0, slab.y1);
+
+  const contour: Vector2[] = [
+    new Vector2(xMin, -zMax),
+    new Vector2(xMax, -zMax),
+    new Vector2(xMax, -zMin),
+    new Vector2(xMin, -zMin),
+  ];
+
+  const holeLoops: Vector2[][] = [];
+  if (slab.holes) {
+    const segs = 20;
+    for (const h of slab.holes) {
+      const loop: Vector2[] = [];
+      for (let i = 0; i < segs; i++) {
+        const a = (-i / segs) * Math.PI * 2;
+        loop.push(new Vector2(h.x + Math.cos(a) * h.r, -h.z + Math.sin(a) * h.r));
+      }
+      holeLoops.push(loop);
+    }
+  }
+  if (slab.rectHoles) {
+    for (const rh of slab.rectHoles) {
+      const loop = sampleRectHoleRing2D(rh);
+      if (loop.length >= 3) holeLoops.push(loop);
+    }
+  }
+
+  const allPts2D: Vector2[] = [...contour, ...holeLoops.flat()];
+  const faces = ShapeUtils.triangulateShape(contour, holeLoops);
+
+  const toWorld = (x: number, y: number, z: number): Vec3 => {
+    const w = transformPoint(slab.m, { x, y, z });
+    return { x: w.x * unitScale, y: w.y * unitScale, z: w.z * unitScale };
+  };
+
+  const botPts = allPts2D.map((p) => toWorld(p.x, yMin, -p.y));
+  const topPts = allPts2D.map((p) => toWorld(p.x, yMax, -p.y));
+
+  const tris: Array<[Vec3, Vec3, Vec3]> = [];
+  for (const [ia, ib, ic] of faces) {
+    tris.push([topPts[ia], topPts[ib], topPts[ic]]);
+    tris.push([botPts[ia], botPts[ic], botPts[ib]]);
+  }
+
+  let offset = 0;
+  for (const loop of [contour, ...holeLoops]) {
+    const n = loop.length;
+    for (let i = 0; i < n; i++) {
+      const j = (i + 1) % n;
+      const idxI = offset + i;
+      const idxJ = offset + j;
+      tris.push([botPts[idxI], botPts[idxJ], topPts[idxJ]]);
+      tris.push([botPts[idxI], topPts[idxJ], topPts[idxI]]);
+    }
+    offset += n;
+  }
+
+  return tris;
 }
 
 /**
@@ -195,6 +297,40 @@ export function exportToGlb(
           const j = (i + 1) % nPts;
           pushPolyTri(wBot[i], wBot[j], wTop[j]);
           pushPolyTri(wBot[i], wTop[j], wTop[i]);
+        }
+        continue;
+      }
+
+      if (
+        (slab.holes && slab.holes.length > 0) ||
+        (slab.rectHoles && slab.rectHoles.length > 0)
+      ) {
+        const holedTris = tessellateHoledSlab(slab, unitScale);
+        for (const [a, b, c] of holedTris) {
+          const e1x = b.x - a.x;
+          const e1y = b.y - a.y;
+          const e1z = b.z - a.z;
+          const e2x = c.x - a.x;
+          const e2y = c.y - a.y;
+          const e2z = c.z - a.z;
+          const nx = e1y * e2z - e1z * e2y;
+          const ny = e1z * e2x - e1x * e2z;
+          const nz = e1x * e2y - e1y * e2x;
+          const nLen = Math.hypot(nx, ny, nz) || 1;
+          const baseVertex = prim.positions.length / 3;
+          for (const p of [a, b, c]) {
+            prim.positions.push(p.x, p.y, p.z);
+            prim.normals.push(nx / nLen, ny / nLen, nz / nLen);
+            if (p.x < prim.min[0]) prim.min[0] = p.x;
+            if (p.y < prim.min[1]) prim.min[1] = p.y;
+            if (p.z < prim.min[2]) prim.min[2] = p.z;
+            if (p.x > prim.max[0]) prim.max[0] = p.x;
+            if (p.y > prim.max[1]) prim.max[1] = p.y;
+            if (p.z > prim.max[2]) prim.max[2] = p.z;
+          }
+          prim.indices.push(baseVertex, baseVertex + 1, baseVertex + 2);
+          totalTriangles += 1;
+          totalVertices += 3;
         }
         continue;
       }
@@ -511,6 +647,36 @@ export function exportToObj(
           const j = (i + 1) % nPts;
           pushObjTri(wBot[i], wBot[j], wTop[j]);
           pushObjTri(wBot[i], wTop[j], wTop[i]);
+        }
+        continue;
+      }
+
+      if (
+        (slab.holes && slab.holes.length > 0) ||
+        (slab.rectHoles && slab.rectHoles.length > 0)
+      ) {
+        const holedTris = tessellateHoledSlab(slab, unitScale);
+        for (const [a, b, c] of holedTris) {
+          const e1x = b.x - a.x;
+          const e1y = b.y - a.y;
+          const e1z = b.z - a.z;
+          const e2x = c.x - a.x;
+          const e2y = c.y - a.y;
+          const e2z = c.z - a.z;
+          const nx = e1y * e2z - e1z * e2y;
+          const ny = e1z * e2x - e1x * e2z;
+          const nz = e1x * e2y - e1y * e2x;
+          const nLen = Math.hypot(nx, ny, nz) || 1;
+          const vStart = globalV;
+          for (const p of [a, b, c]) {
+            lines.push(`v ${p.x.toFixed(decimals)} ${p.y.toFixed(decimals)} ${p.z.toFixed(decimals)}`);
+            globalV++;
+            totalVertices++;
+          }
+          lines.push(`vn ${(nx / nLen).toFixed(5)} ${(ny / nLen).toFixed(5)} ${(nz / nLen).toFixed(5)}`);
+          const nIdx = globalN++;
+          lines.push(`f ${vStart}//${nIdx} ${vStart + 1}//${nIdx} ${vStart + 2}//${nIdx}`);
+          totalTriangles += 1;
         }
         continue;
       }

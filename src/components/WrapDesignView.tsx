@@ -31,6 +31,7 @@ import {
   buildSampleWrapDesign,
   getAvailableWrapTargets,
   getWrapTemplateLayout,
+  getWrapWindowCutoutInSheet,
   renderWrapTextureToCanvas,
   WrapUvPanel,
 } from '../engine/wrapUvEngine';
@@ -42,7 +43,7 @@ import {
   recolorSvgDataUrl,
   sanitizeAndNormalizeSvg,
 } from '../engine/imageAdjustments';
-import { computeBagMetrics, formatDim } from '../engine/presets';
+import { computeBagMetrics, computeGableMetrics, formatDim } from '../engine/presets';
 import { CollapsiblePanel } from './ui/CollapsiblePanel';
 
 interface WrapDesignViewProps {
@@ -1580,6 +1581,80 @@ export function WrapDesignView({
                       strokeWidth={strokePx * 0.85}
                     />
                   ));
+                })()}
+                {params.style === 'gable' && (() => {
+                  const gm = computeGableMetrics(params);
+                  const frontCx = (gm.x1 + gm.x2) / 2;
+                  const backCx = (gm.x3 + gm.x4) / 2;
+                  const rightCx = (gm.x2 + gm.x3) / 2;
+                  const leftCx = (gm.x4 + gm.x5) / 2;
+                  const holeY = gm.yRidgeTop - gm.handHoleCenterOffset;
+                  const slotY = gm.yEavesTop - gm.triSlotDistFromEaves - gm.triSlotH / 2;
+                  return (
+                    <>
+                      {[frontCx, backCx].map((hCx, idx) => (
+                        <rect
+                          key={`gable-hand-${idx}`}
+                          x={hCx - gm.handHoleW / 2}
+                          y={holeY - gm.handHoleH / 2}
+                          width={gm.handHoleW}
+                          height={gm.handHoleH}
+                          rx={gm.handHoleR}
+                          ry={gm.handHoleR}
+                          fill="#172821"
+                          fillOpacity={0.45}
+                          stroke="#DC2626"
+                          strokeWidth={strokePx * 0.9}
+                        />
+                      ))}
+                      {[rightCx, leftCx].map((sCx, idx) => (
+                        <rect
+                          key={`gable-slot-${idx}`}
+                          x={sCx - gm.triSlotW / 2}
+                          y={slotY}
+                          width={gm.triSlotW}
+                          height={gm.triSlotH}
+                          fill="#172821"
+                          fillOpacity={0.55}
+                          stroke="#DC2626"
+                          strokeWidth={strokePx * 0.85}
+                        />
+                      ))}
+                    </>
+                  );
+                })()}
+                {(() => {
+                  const winGuide = getWrapWindowCutoutInSheet(params, activeTarget, layout);
+                  if (!winGuide) return null;
+                  if (winGuide.shape === 'circle') {
+                    return (
+                      <circle
+                        cx={winGuide.cx}
+                        cy={winGuide.cy}
+                        r={winGuide.r}
+                        fill="#0f231b"
+                        fillOpacity={0.34}
+                        stroke="#DC2626"
+                        strokeWidth={strokePx * 1.15}
+                        strokeDasharray={`${strokePx * 3.5} ${strokePx * 2}`}
+                      />
+                    );
+                  }
+                  return (
+                    <rect
+                      x={winGuide.cx - winGuide.w / 2}
+                      y={winGuide.cy - winGuide.h / 2}
+                      width={winGuide.w}
+                      height={winGuide.h}
+                      rx={winGuide.cornerRadius}
+                      ry={winGuide.cornerRadius}
+                      fill="#0f231b"
+                      fillOpacity={0.34}
+                      stroke="#DC2626"
+                      strokeWidth={strokePx * 1.15}
+                      strokeDasharray={`${strokePx * 3.5} ${strokePx * 2}`}
+                    />
+                  );
                 })()}
               </g>
             )}

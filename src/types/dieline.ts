@@ -1,4 +1,12 @@
-export type BoxStyle = 'telescoping' | 'shoulder' | 'magnetic' | 'drawer' | 'rte' | 'bag';
+export type BoxStyle =
+  | 'telescoping'
+  | 'shoulder'
+  | 'magnetic'
+  | 'drawer'
+  | 'rte'
+  | 'reft'
+  | 'bag'
+  | 'gable';
 
 export type CreaseMethod = 'v-groove' | 'double-crease';
 
@@ -30,6 +38,11 @@ export interface BoxParams {
   magneticFlap: number;
   thumbNotchRadius: number;
   rteBottomSeal?: 'tuck' | 'glued';
+  reftLockType?: 'tabs' | 'cherry';
+  gablePeakHeight?: number;
+  gableHandleHeight?: number;
+  gableHandleHoleWidth?: number;
+  gableHandleHoleHeight?: number;
   drawerCount?: number;
   drawerLayout?: 'vertical' | 'horizontal';
   // Paper bag parameters (mm)
@@ -38,6 +51,15 @@ export interface BoxParams {
   bagHandleHoleRadius?: number;
   bagBottomOverlap?: number;
   bagHandleColor?: string;
+  // Optional preview window cutout (mm)
+  windowEnabled?: boolean;
+  windowShape?: 'rect' | 'circle';
+  windowPanel?: 'top' | 'front';
+  windowLength?: number;
+  windowWidth?: number;
+  windowOffsetX?: number;
+  windowOffsetY?: number;
+  windowFilm?: boolean;
   // Material & thickness compensation (mm)
   boardThickness: number;
   creaseMethod: CreaseMethod;

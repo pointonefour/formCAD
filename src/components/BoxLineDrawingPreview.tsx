@@ -107,6 +107,77 @@ export function BoxLineDrawingPreview({ params }: BoxLineDrawingPreviewProps) {
           const j = (i + 1) % nPts;
           pushPolyFace([wBot[i], wBot[j], wTop[j], wTop[i]], [pBot[i], pBot[j], pTop[j], pTop[i]]);
         }
+        if ((slab.holes || slab.rectHoles) && wTop.length >= 3) {
+          const e1x = wTop[1].x - wTop[0].x;
+          const e1y = wTop[1].y - wTop[0].y;
+          const e1z = wTop[1].z - wTop[0].z;
+          const e2x = wTop[2].x - wTop[0].x;
+          const e2y = wTop[2].y - wTop[0].y;
+          const e2z = wTop[2].z - wTop[0].z;
+          const nx = e1y * e2z - e1z * e2y;
+          const ny = e1z * e2x - e1x * e2z;
+          const nz = e1x * e2y - e1y * e2x;
+          const nLen = Math.hypot(nx, ny, nz);
+          const ndotv = nLen > 1e-5 ? (nx * CAM_DIR.x + ny * CAM_DIR.y + nz * CAM_DIR.z) / nLen : 0;
+          if (ndotv > -0.015) {
+            const hy = slab.poly3D.top[0].y;
+            if (slab.holes) {
+              const segs = 20;
+              for (const h of slab.holes) {
+                const pts: string[] = [];
+                let depthSum = 0;
+                for (let i = 0; i < segs; i++) {
+                  const a = (i / segs) * Math.PI * 2;
+                  const p = projectOrtho(transformPoint(slab.m, { x: h.x + Math.cos(a) * h.r, y: hy, z: h.z + Math.sin(a) * h.r }));
+                  pts.push(`${p.u.toFixed(2)},${p.v.toFixed(2)}`);
+                  depthSum += p.depth;
+                }
+                renderedFaces.push({
+                  points: pts.join(' '),
+                  depth: depthSum / segs + 0.05,
+                  isSubtle: false,
+                  strokeWidth: 0.8,
+                });
+              }
+            }
+            if (slab.rectHoles) {
+              for (const rh of slab.rectHoles) {
+                const hx0 = rh.x - rh.w / 2;
+                const hx1 = rh.x + rh.w / 2;
+                const hz0 = rh.z - rh.d / 2;
+                const hz1 = rh.z + rh.d / 2;
+                const rr = Math.min(rh.r ?? 0, rh.w * 0.45, rh.d * 0.45);
+                const localPts: Array<[number, number]> =
+                  rr <= 0.1
+                    ? [[hx0, hz0], [hx1, hz0], [hx1, hz1], [hx0, hz1]]
+                    : (() => {
+                        const arr: Array<[number, number]> = [];
+                        const cornerDefs = [
+                          { cx: hx1 - rr, cz: hz0 + rr, a0: -Math.PI * 0.5, a1: 0 },
+                          { cx: hx1 - rr, cz: hz1 - rr, a0: 0, a1: Math.PI * 0.5 },
+                          { cx: hx0 + rr, cz: hz1 - rr, a0: Math.PI * 0.5, a1: Math.PI },
+                          { cx: hx0 + rr, cz: hz0 + rr, a0: Math.PI, a1: Math.PI * 1.5 },
+                        ];
+                        for (const c of cornerDefs) {
+                          for (let s = 0; s <= 4; s++) {
+                            const ang = c.a0 + ((c.a1 - c.a0) * s) / 4;
+                            arr.push([c.cx + Math.cos(ang) * rr, c.cz + Math.sin(ang) * rr]);
+                          }
+                        }
+                        return arr;
+                      })();
+                const projPts = localPts.map(([lx, lz]) => projectOrtho(transformPoint(slab.m, { x: lx, y: hy, z: lz })));
+                const avgD = projPts.reduce((acc, pt) => acc + pt.depth, 0) / Math.max(1, projPts.length);
+                renderedFaces.push({
+                  points: projPts.map((pt) => `${pt.u.toFixed(2)},${pt.v.toFixed(2)}`).join(' '),
+                  depth: avgD + 0.05,
+                  isSubtle: false,
+                  strokeWidth: 0.8,
+                });
+              }
+            }
+          }
+        }
         continue;
       }
 
@@ -163,6 +234,74 @@ export function BoxLineDrawingPreview({ params }: BoxLineDrawingPreviewProps) {
           isSubtle: isFlap,
           strokeWidth: isFlap ? 0.65 : 0.95,
         });
+      }
+
+      if ((slab.holes && slab.holes.length > 0) || (slab.rectHoles && slab.rectHoles.length > 0)) {
+        const hy = slab.uvFaces?.[0] ? slab.y0 : slab.y1;
+        const pMid = projectOrtho(transformPoint(slab.m, { x: (slab.x0 + slab.x1) * 0.5, y: hy, z: (slab.z0 + slab.z1) * 0.5 }));
+        const outerN = transformPoint(slab.m, { x: (slab.x0 + slab.x1) * 0.5, y: hy + (slab.uvFaces?.[0] ? -1 : 1), z: (slab.z0 + slab.z1) * 0.5 });
+        const outerO = transformPoint(slab.m, { x: (slab.x0 + slab.x1) * 0.5, y: hy, z: (slab.z0 + slab.z1) * 0.5 });
+        const nx = outerN.x - outerO.x;
+        const ny = outerN.y - outerO.y;
+        const nz = outerN.z - outerO.z;
+        const ndotv = nx * CAM_DIR.x + ny * CAM_DIR.y + nz * CAM_DIR.z;
+        if (ndotv > -0.015) {
+          if (slab.holes) {
+            const segs = 20;
+            for (const h of slab.holes) {
+              const pts: string[] = [];
+              let depthSum = 0;
+              for (let i = 0; i < segs; i++) {
+                const a = (i / segs) * Math.PI * 2;
+                const p = projectOrtho(transformPoint(slab.m, { x: h.x + Math.cos(a) * h.r, y: hy, z: h.z + Math.sin(a) * h.r }));
+                pts.push(`${p.u.toFixed(2)},${p.v.toFixed(2)}`);
+                depthSum += p.depth;
+              }
+              renderedFaces.push({
+                points: pts.join(' '),
+                depth: (depthSum / segs) + 0.05 + (pMid.depth * 0),
+                isSubtle: false,
+                strokeWidth: 0.8,
+              });
+            }
+          }
+          if (slab.rectHoles) {
+            for (const rh of slab.rectHoles) {
+              const hx0 = rh.x - rh.w / 2;
+              const hx1 = rh.x + rh.w / 2;
+              const hz0 = rh.z - rh.d / 2;
+              const hz1 = rh.z + rh.d / 2;
+              const rr = Math.min(rh.r ?? 0, rh.w * 0.45, rh.d * 0.45);
+              const localPts: Array<[number, number]> =
+                rr <= 0.1
+                  ? [[hx0, hz0], [hx1, hz0], [hx1, hz1], [hx0, hz1]]
+                  : (() => {
+                      const arr: Array<[number, number]> = [];
+                      const cornerDefs = [
+                        { cx: hx1 - rr, cz: hz0 + rr, a0: -Math.PI * 0.5, a1: 0 },
+                        { cx: hx1 - rr, cz: hz1 - rr, a0: 0, a1: Math.PI * 0.5 },
+                        { cx: hx0 + rr, cz: hz1 - rr, a0: Math.PI * 0.5, a1: Math.PI },
+                        { cx: hx0 + rr, cz: hz0 + rr, a0: Math.PI, a1: Math.PI * 1.5 },
+                      ];
+                      for (const c of cornerDefs) {
+                        for (let s = 0; s <= 4; s++) {
+                          const ang = c.a0 + ((c.a1 - c.a0) * s) / 4;
+                          arr.push([c.cx + Math.cos(ang) * rr, c.cz + Math.sin(ang) * rr]);
+                        }
+                      }
+                      return arr;
+                    })();
+              const projPts = localPts.map(([lx, lz]) => projectOrtho(transformPoint(slab.m, { x: lx, y: hy, z: lz })));
+              const avgD = projPts.reduce((acc, pt) => acc + pt.depth, 0) / Math.max(1, projPts.length);
+              renderedFaces.push({
+                points: projPts.map((pt) => `${pt.u.toFixed(2)},${pt.v.toFixed(2)}`).join(' '),
+                depth: avgD + 0.05,
+                isSubtle: false,
+                strokeWidth: 0.8,
+              });
+            }
+          }
+        }
       }
     }
 

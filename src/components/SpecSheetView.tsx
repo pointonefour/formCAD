@@ -46,9 +46,15 @@ export function SpecSheetView({ dieline, params }: SpecSheetViewProps) {
                   ? params.rteBottomSeal === 'glued'
                     ? 'TOP TUCK + GLUED BOTTOM FOLDING CARTON'
                     : 'REVERSE TUCK END (RTE) FOLDING CARTON'
-                  : params.style === 'bag'
-                    ? 'GUSSETED PAPER BAG CONSTRUCTION'
-                    : `${params.style.toUpperCase()} RIGID CONSTRUCTION`}
+                  : params.style === 'reft'
+                    ? (params.reftLockType ?? 'tabs') === 'cherry'
+                      ? 'ROLL-END FRONT TUCK + CHERRY LOCKS (FEFCO 0427)'
+                      : 'ROLL-END FRONT TUCK (FEFCO 0427) MAILER'
+                    : params.style === 'gable'
+                      ? 'FOLDING GABLE CARRY BOX · CRASH-LOCK BASE'
+                      : params.style === 'bag'
+                        ? 'GUSSETED PAPER BAG CONSTRUCTION'
+                        : `${params.style.toUpperCase()} RIGID CONSTRUCTION`}
               </div>
               <h1 className="font-display text-2xl font-bold text-[#162a18] mt-1 tracking-tight">
                 {params.partName}
@@ -91,7 +97,10 @@ export function SpecSheetView({ dieline, params }: SpecSheetViewProps) {
             </div>
             <div className="bg-[#ecf4e7]/92 p-4">
               <div className="text-xs text-[#48664d]">
-                {params.style === 'rte' || params.style === 'bag'
+                {params.style === 'rte' ||
+                params.style === 'bag' ||
+                params.style === 'reft' ||
+                params.style === 'gable'
                   ? 'Crease-to-Crease Pitch'
                   : comp.method === 'v-groove'
                     ? 'V-Groove Kerf Width'
@@ -99,7 +108,10 @@ export function SpecSheetView({ dieline, params }: SpecSheetViewProps) {
               </div>
               <div className="text-xl font-mono font-semibold text-[#235443] tabular-nums mt-1">
                 {formatDim(
-                  params.style === 'rte' || params.style === 'bag'
+                  params.style === 'rte' ||
+                    params.style === 'bag' ||
+                    params.style === 'reft' ||
+                    params.style === 'gable'
                     ? comp.boardThickness
                     : comp.method === 'v-groove'
                       ? comp.vGrooveKerf
@@ -112,16 +124,23 @@ export function SpecSheetView({ dieline, params }: SpecSheetViewProps) {
               <div className="text-[11px] text-[#48664d] mt-1 font-mono">
                 {params.style === 'bag'
                   ? 'Panel = Inner + 1T · Flat-Pack & 45° Gusset'
-                  : params.style === 'rte'
-                    ? 'Panel = Inner + 1T · Body = H + 2T'
-                    : comp.method === 'v-groove'
-                      ? '2·(T−web)·tan(θ/2)'
-                      : 'Δ = 1.0 × T'}
+                  : params.style === 'reft'
+                    ? `Roll Bridge = ${formatDim(comp.boardThickness * 3 + 0.4, unit, 2)}${unit} · 3T + 0.4mm Cavity`
+                    : params.style === 'gable'
+                      ? 'Panel = Inner + 1T · 45° Crash-Lock Base'
+                      : params.style === 'rte'
+                        ? 'Panel = Inner + 1T · Body = H + 2T'
+                        : comp.method === 'v-groove'
+                          ? '2·(T−web)·tan(θ/2)'
+                          : 'Δ = 1.0 × T'}
               </div>
             </div>
             <div className="bg-[#ecf4e7]/92 p-4">
               <div className="text-xs text-[#48664d]">
-                {params.style === 'rte' || params.style === 'bag'
+                {params.style === 'rte' ||
+                params.style === 'bag' ||
+                params.style === 'reft' ||
+                params.style === 'gable'
                   ? '90° Fold Bend Allowance'
                   : comp.method === 'v-groove'
                     ? 'Milled Cut Depth'
@@ -129,7 +148,11 @@ export function SpecSheetView({ dieline, params }: SpecSheetViewProps) {
               </div>
               <div className="text-xl font-mono font-semibold text-[#162a18] tabular-nums mt-1">
                 {formatDim(
-                  params.style !== 'rte' && params.style !== 'bag' && comp.method === 'v-groove'
+                  params.style !== 'rte' &&
+                    params.style !== 'bag' &&
+                    params.style !== 'reft' &&
+                    params.style !== 'gable' &&
+                    comp.method === 'v-groove'
                     ? comp.vGrooveDepth
                     : comp.bendAllowance,
                   unit,
@@ -138,7 +161,11 @@ export function SpecSheetView({ dieline, params }: SpecSheetViewProps) {
                 <span className="text-xs font-normal text-[#557359]">{unit}</span>
               </div>
               <div className="text-[11px] text-[#48664d] mt-1 font-mono">
-                {params.style !== 'rte' && params.style !== 'bag' && comp.method === 'v-groove'
+                {params.style !== 'rte' &&
+                params.style !== 'bag' &&
+                params.style !== 'reft' &&
+                params.style !== 'gable' &&
+                comp.method === 'v-groove'
                   ? `Web ${formatDim(params.vGrooveWeb, unit, 2)}${unit} retained`
                   : `(π/2) × K(${params.kFactor}) × T`}
               </div>
@@ -147,19 +174,29 @@ export function SpecSheetView({ dieline, params }: SpecSheetViewProps) {
               <div className="text-xs text-[#48664d]">
                 {params.style === 'bag'
                   ? 'Top Cuff & Handle Holes'
-                  : params.style === 'rte'
-                    ? 'Tongue Side Relief'
-                    : 'Telescoping / Hinge Offset'}
+                  : params.style === 'gable'
+                    ? 'Gable Peak Rise'
+                    : params.style === 'reft'
+                      ? (params.reftLockType ?? 'tabs') === 'cherry'
+                        ? 'Base & Cherry Lock Slots'
+                        : 'Base & Front Lock Slots'
+                      : params.style === 'rte'
+                        ? 'Tongue Side Relief'
+                        : 'Telescoping / Hinge Offset'}
               </div>
               <div className="text-xl font-mono font-semibold text-[#162a18] tabular-nums mt-1">
                 {formatDim(
                   params.style === 'bag'
                     ? params.wrapTurnIn
-                    : params.style === 'rte'
-                      ? Math.max(1.0, comp.boardThickness * 2.5)
-                      : params.style === 'magnetic'
-                        ? comp.hingeGutter
-                        : comp.lidInnerOffset,
+                    : params.style === 'gable'
+                      ? params.gablePeakHeight ?? Math.round(Math.max(24, Math.min(params.width * 0.52, 65)))
+                      : params.style === 'reft'
+                        ? Math.max(2.0, comp.boardThickness * 3 + 0.4)
+                        : params.style === 'rte'
+                          ? Math.max(1.0, comp.boardThickness * 2.5)
+                          : params.style === 'magnetic'
+                            ? comp.hingeGutter
+                            : comp.lidInnerOffset,
                   unit,
                   2
                 )}{' '}
@@ -168,13 +205,19 @@ export function SpecSheetView({ dieline, params }: SpecSheetViewProps) {
               <div className="text-[11px] text-[#48664d] mt-1 font-mono">
                 {params.style === 'bag'
                   ? `Ø${formatDim((params.bagHandleHoleRadius ?? 4) * 2, unit, 1)}${unit} × 8 punched holes`
-                  : params.style === 'rte'
-                    ? '2.5T tongue inset + lock slits'
-                    : params.style === 'magnetic'
-                      ? 'Gutter = 2T + 0.6mm'
-                      : params.style === 'telescoping'
-                        ? 'T + Wrap + Clear (+2T flap axis)'
-                        : 'T + Wrap + Clear (+2T flaps)'}
+                  : params.style === 'gable'
+                    ? 'Notched carry ears + end-wall lock slits'
+                    : params.style === 'reft'
+                      ? (params.reftLockType ?? 'tabs') === 'cherry'
+                        ? '4 base slots · 2 side cherry-lock slots'
+                        : '4 base slots · 2 front lock slots'
+                      : params.style === 'rte'
+                        ? '2.5T tongue inset + lock slits'
+                        : params.style === 'magnetic'
+                          ? 'Gutter = 2T + 0.6mm'
+                          : params.style === 'telescoping'
+                            ? 'T + Wrap + Clear (+2T flap axis)'
+                            : 'T + Wrap + Clear (+2T flaps)'}
               </div>
             </div>
           </div>
@@ -239,7 +282,11 @@ export function SpecSheetView({ dieline, params }: SpecSheetViewProps) {
               ? 'Paper Bag Sheet'
               : params.style === 'rte'
                 ? 'Carton Sheet'
-                : 'Greyboard Mill Sheet'
+                : params.style === 'gable'
+                  ? 'Gable Box Carton Sheet'
+                  : params.style === 'reft'
+                    ? 'Mailer Board Sheet'
+                    : 'Greyboard Mill Sheet'
           } Yield Estimate`}
           priority="low"
           variant="card"

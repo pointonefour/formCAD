@@ -11,7 +11,86 @@ import {
   WrapPlacement,
   WrapTargetId,
 } from '../types/dieline';
-import { computeBagMetrics, computeDrawerMetrics, computeRteMetrics, formatDim } from './presets';
+import {
+  computeBagMetrics,
+  computeDrawerMetrics,
+  computeGableMetrics,
+  computePanelWindowCutout,
+  computeReftMetrics,
+  computeRteMetrics,
+  formatDim,
+  getDefaultWindowPanel,
+} from './presets';
+
+function addPreviewWindowEntity(
+  entities: CadEntity[],
+  layer: LayerName,
+  params: BoxParams,
+  panelCx: number,
+  panelCy: number,
+  panelW: number,
+  panelH: number,
+  rotate90 = false,
+  showDimLabel = true
+) {
+  const cutout = computePanelWindowCutout(params, panelW, panelH);
+  if (!cutout) return;
+
+  const cx = rotate90 ? panelCx + cutout.offsetY : panelCx + cutout.offsetX;
+  const cy = rotate90 ? panelCy - cutout.offsetX : panelCy + cutout.offsetY;
+  const unit = params.unit;
+
+  if (cutout.shape === 'circle') {
+    entities.push({
+      kind: 'circle',
+      layer,
+      cx,
+      cy,
+      r: cutout.r,
+    });
+    if (showDimLabel) {
+      addText(
+        entities,
+        'DIMENSIONS',
+        cx,
+        cy + 1.2,
+        `WIN Ø${formatDim(cutout.r * 2, unit, 1)} ${unit}`,
+        Math.max(2.0, Math.min(3.2, cutout.r * 0.24)),
+        'center',
+        rotate90 ? 90 : 0
+      );
+    }
+  } else {
+    const w = rotate90 ? cutout.width : cutout.length;
+    const h = rotate90 ? cutout.length : cutout.width;
+    const hw = w / 2;
+    const hh = h / 2;
+    addFilletedPolyline(
+      entities,
+      layer,
+      [
+        [cx - hw, cy - hh],
+        [cx + hw, cy - hh],
+        [cx + hw, cy + hh],
+        [cx - hw, cy + hh],
+      ],
+      [cutout.cornerRadius, cutout.cornerRadius, cutout.cornerRadius, cutout.cornerRadius],
+      true
+    );
+    if (showDimLabel) {
+      addText(
+        entities,
+        'DIMENSIONS',
+        cx,
+        cy + 1.2,
+        `WIN ${formatDim(cutout.length, unit, 1)} × ${formatDim(cutout.width, unit, 1)} ${unit}`,
+        Math.max(2.0, Math.min(3.2, Math.min(cutout.length, cutout.width) * 0.16)),
+        'center',
+        rotate90 ? 90 : 0
+      );
+    }
+  }
+}
 
 function addLine(
   entities: CadEntity[],
@@ -941,6 +1020,27 @@ function buildRigidTray(opts: TrayGeometryOptions): {
     entities.push({ kind: 'circle', layer: 'CUT', cx: cx + outerL / 2 - mOffset, cy: mY, r: mRadius });
   }
 
+  // Optional Preview Window Cutout on Rigid Lid (Telescoping / Shoulder)
+  const isRigidLid = partCode === 'LID-01' && (params.style === 'telescoping' || params.style === 'shoulder');
+  if (isRigidLid && params.windowEnabled) {
+    const activePanel = params.windowPanel ?? getDefaultWindowPanel(params.style);
+    if (activePanel === 'top') {
+      addPreviewWindowEntity(entities, 'CUT', params, cx, cy, outerL, outerW, false, true);
+    } else {
+      addPreviewWindowEntity(
+        entities,
+        'CUT',
+        params,
+        cx,
+        (oy1 + by1) / 2,
+        outerL,
+        wallH,
+        false,
+        true
+      );
+    }
+  }
+
   // Component Title & Inner Spec Label inside floor panel
   addText(entities, 'DIMENSIONS', cx, cy - 5, `${partCode} · ${partTitle}`, 4.5, 'center');
   addText(
@@ -1046,6 +1146,26 @@ function buildRigidTray(opts: TrayGeometryOptions): {
     if (params.bleed > 0) {
       const b = params.bleed;
       addRect(entities, 'BLEED', wbX0 - b, wbY0 - b, wrapSheetWidth + 2 * b, wrapSheetHeight + 2 * b);
+    }
+
+    // Matching preview window punch on Rigid Lid overwrap paper
+    if (isRigidLid && params.windowEnabled) {
+      const activePanel = params.windowPanel ?? getDefaultWindowPanel(params.style);
+      if (activePanel === 'top') {
+        addPreviewWindowEntity(entities, 'WRAP_CUT', params, wCenterX, wCenterY, outerL, outerW, false, false);
+      } else {
+        addPreviewWindowEntity(
+          entities,
+          'WRAP_CUT',
+          params,
+          wCenterX,
+          wfY1 + wallH / 2,
+          outerL,
+          wallH,
+          false,
+          false
+        );
+      }
     }
 
     addDim(entities, wbX0, wbY1, wbX1, wbY1, 14, `WRAP W: ${formatDim(wrapSheetWidth, unit, 1)} ${unit}`);
@@ -1167,6 +1287,16 @@ function buildMagneticOuterCase(
   const mY = flapY0 + flapW * 0.55;
   entities.push({ kind: 'circle', layer: 'CUT', cx: cx - trayOuterL / 2 + mOffset, cy: mY, r: mRadius });
   entities.push({ kind: 'circle', layer: 'CUT', cx: cx + trayOuterL / 2 - mOffset, cy: mY, r: mRadius });
+
+  // Optional Preview Window Cutout on Magnetic Front Cover (top) or Spine (front)
+  if (params.windowEnabled) {
+    const activePanel = params.windowPanel ?? getDefaultWindowPanel(params.style);
+    if (activePanel === 'top') {
+      addPreviewWindowEntity(entities, 'CUT', params, cx, (frontY0 + frontY1) / 2, coverL, coverW, false, true);
+    } else {
+      addPreviewWindowEntity(entities, 'CUT', params, cx, (spineY0 + spineY1) / 2, coverL, spineW, false, true);
+    }
+  }
 
   // Hinge Gutter Centerlines (CREASE layer on wrap, minimal visibility)
   addLine(entities, 'CREASE', wrapX0, backY1 + hingeGutter / 2, wrapX0 + totalWrapW, backY1 + hingeGutter / 2, true);
@@ -1341,6 +1471,36 @@ function buildDrawerSleeve(
   addText(entities, 'DIMENSIONS', (x2 + gap + x3) / 2, (y0 + y1) / 2, 'SLEEVE BASE', 3.4, 'center');
   addText(entities, 'DIMENSIONS', (x3 + gap + x4) / 2, (y0 + y1) / 2, 'SIDE', 2.8, 'center', 90);
 
+  // Optional Preview Window Cutout on Drawer Sleeve Top or Right Side panel
+  if (params.windowEnabled) {
+    const activePanel = params.windowPanel ?? getDefaultWindowPanel(params.style);
+    if (activePanel === 'top') {
+      addPreviewWindowEntity(
+        entities,
+        'CUT',
+        params,
+        (x0 + x1) / 2,
+        (y0 + y1) / 2,
+        panelTopOuter,
+        sleeveLength,
+        false,
+        true
+      );
+    } else {
+      addPreviewWindowEntity(
+        entities,
+        'CUT',
+        params,
+        (x1 + gap + x2) / 2,
+        (y0 + y1) / 2,
+        panelSideOuter,
+        sleeveLength,
+        false,
+        true
+      );
+    }
+  }
+
   // Dimensions
   addDim(entities, x0, y0, x5, y0, -12, `SLEEVE BLANK W: ${formatDim(x5 - x0, unit, 1)} ${unit}`);
   addDim(entities, x5, y0, x5, y1, 12, `SLEEVE L: ${formatDim(sleeveLength, unit, 1)} ${unit}`);
@@ -1393,6 +1553,35 @@ function buildDrawerSleeve(
     if (params.bleed > 0) {
       const b = params.bleed;
       addRect(entities, 'BLEED', wx0 - b, wy0 - b, wrapSheetWidth + 2 * b, wrapSheetHeight + 2 * b);
+    }
+
+    if (params.windowEnabled) {
+      const activePanel = params.windowPanel ?? getDefaultWindowPanel(params.style);
+      if (activePanel === 'top') {
+        addPreviewWindowEntity(
+          entities,
+          'WRAP_CUT',
+          params,
+          (cx0 + cx1) / 2,
+          (cy0 + cy1) / 2,
+          panelTopOuter,
+          sleeveLength,
+          false,
+          false
+        );
+      } else {
+        addPreviewWindowEntity(
+          entities,
+          'WRAP_CUT',
+          params,
+          (cx1 + cx2) / 2,
+          (cy0 + cy1) / 2,
+          panelSideOuter,
+          sleeveLength,
+          false,
+          false
+        );
+      }
     }
 
     addDim(entities, wx0, wy1, wx1, wy1, 14, `WRAP W: ${formatDim(wrapSheetWidth, unit, 1)} ${unit}`);
@@ -1700,6 +1889,36 @@ function buildReverseTuckCarton(
     );
   }
 
+  // Optional Preview Window Cutout on RTE Front Panel (x2..x3) or Top Cover (x4..x5)
+  if (params.windowEnabled) {
+    const activePanel = params.windowPanel ?? getDefaultWindowPanel(params.style);
+    if (activePanel === 'top') {
+      addPreviewWindowEntity(
+        entities,
+        'CUT',
+        params,
+        X((m.x4 + m.x5) / 2),
+        Y((m.yTopCover + m.y0) / 2),
+        m.pMain,
+        m.tuckCoverH,
+        false,
+        true
+      );
+    } else {
+      addPreviewWindowEntity(
+        entities,
+        'CUT',
+        params,
+        X((m.x2 + m.x3) / 2),
+        Y((m.y0 + m.y1) / 2),
+        m.pMain,
+        m.bodyH,
+        false,
+        true
+      );
+    }
+  }
+
   // 3. Optional Bleed Box
   if (params.bleed > 0) {
     const b = params.bleed;
@@ -1908,6 +2127,13 @@ function buildPaperBagDieline(
   addLine(entities, 'FOLD', X(m.x1), yBotHalfLap, X(m.x2), yBotHalfLap);
   addLine(entities, 'FOLD', X(m.x3), yBotHalfLap, X(m.x4), yBotHalfLap);
 
+  // Optional Preview Window Cutout on Paper Bag Front Body (centered below handle holes)
+  if (params.windowEnabled) {
+    const bodySpanH = m.bodyH - m.cuffH * 0.25;
+    const panelCy = Y(m.yTopCrease + m.cuffH * 0.25 + bodySpanH / 2);
+    addPreviewWindowEntity(entities, 'CUT', params, X(frontCx), panelCy, m.pFront, bodySpanH, false, true);
+  }
+
   // 4. Optional Bleed Box
   if (params.bleed > 0) {
     const b = params.bleed;
@@ -1963,6 +2189,1064 @@ function buildPaperBagDieline(
       creaseLengthMm,
       areaSqM: (m.totalW * m.totalH) / 1_000_000,
       notes: `Sheet T=${formatDim(m.T, unit, 2)}${unit} · ${formatDim(m.cuffH, unit, 1)}${unit} turnover cuff · 8× Ø${formatDim(m.holeR * 2, unit, 1)}${unit} handle holes · ${formatDim(m.botOverlap, unit, 1)}${unit} bottom overlap`,
+    },
+  };
+}
+
+/**
+ * Generates a Roll-End Front Tuck (REFT / FEFCO 0427) Mailer Box blank
+ * with double-crease side roll-end locking wings, 4 base slots + tabs, 4 corner dust flaps,
+ * contoured lid side tuck ears, and rounded front tuck flap with shoulder notches.
+ */
+function sampleFilletedPolylinePoints(
+  pts: Array<[number, number]>,
+  radii: number[],
+  closed = false,
+  arcSegments = 8
+): Array<[number, number]> {
+  const n = pts.length;
+  if (n < 2) return pts;
+  const out: Array<[number, number]> = [];
+  for (let i = 0; i < n; i++) {
+    const p = pts[i];
+    const r = radii[i] ?? 0;
+    if (r <= 0.05 || (!closed && (i === 0 || i === n - 1))) {
+      out.push(p);
+      continue;
+    }
+    const prev = pts[(i - 1 + n) % n];
+    const next = pts[(i + 1) % n];
+    const v1x = prev[0] - p[0];
+    const v1y = prev[1] - p[1];
+    const v2x = next[0] - p[0];
+    const v2y = next[1] - p[1];
+    const l1 = Math.hypot(v1x, v1y);
+    const l2 = Math.hypot(v2x, v2y);
+    if (l1 < 1e-4 || l2 < 1e-4) {
+      out.push(p);
+      continue;
+    }
+    const u1x = v1x / l1;
+    const u1y = v1y / l1;
+    const u2x = v2x / l2;
+    const u2y = v2y / l2;
+    const dot = Math.max(-1, Math.min(1, u1x * u2x + u1y * u2y));
+    const theta = Math.acos(dot);
+    if (theta < 0.02 || theta > Math.PI - 0.02) {
+      out.push(p);
+      continue;
+    }
+    const halfTan = Math.tan(theta / 2);
+    const maxD = 0.45 * Math.min(l1, l2);
+    const d = Math.min(maxD, r / halfTan);
+    const rEff = d * halfTan;
+    const t1: [number, number] = [p[0] + u1x * d, p[1] + u1y * d];
+    const t2: [number, number] = [p[0] + u2x * d, p[1] + u2y * d];
+    const bx = u1x + u2x;
+    const by = u1y + u2y;
+    const bLen = Math.hypot(bx, by) || 1;
+    const distC = rEff / Math.sin(theta / 2);
+    const cx = p[0] + (bx / bLen) * distC;
+    const cy = p[1] + (by / bLen) * distC;
+    const a1 = Math.atan2(t1[1] - cy, t1[0] - cx);
+    let diff = Math.atan2(t2[1] - cy, t2[0] - cx) - a1;
+    while (diff <= -Math.PI) diff += 2 * Math.PI;
+    while (diff > Math.PI) diff -= 2 * Math.PI;
+    for (let s = 0; s <= arcSegments; s++) {
+      const ang = a1 + (diff * s) / arcSegments;
+      out.push([cx + Math.cos(ang) * rEff, cy + Math.sin(ang) * rEff]);
+    }
+  }
+  return out;
+}
+
+function offsetPolygonOutward(pts: Array<[number, number]>, offset: number): Array<[number, number]> {
+  const n = pts.length;
+  if (n < 3 || offset <= 0) return pts;
+  let area2 = 0;
+  for (let i = 0; i < n; i++) {
+    const a = pts[i];
+    const b = pts[(i + 1) % n];
+    area2 += a[0] * b[1] - b[0] * a[1];
+  }
+  const sign = area2 >= 0 ? 1 : -1;
+  const out: Array<[number, number]> = [];
+  for (let i = 0; i < n; i++) {
+    const prev = pts[(i - 1 + n) % n];
+    const cur = pts[i];
+    const next = pts[(i + 1) % n];
+    const d1x = cur[0] - prev[0];
+    const d1y = cur[1] - prev[1];
+    const l1 = Math.hypot(d1x, d1y);
+    const d2x = next[0] - cur[0];
+    const d2y = next[1] - cur[1];
+    const l2 = Math.hypot(d2x, d2y);
+    if (l1 < 1e-4 || l2 < 1e-4) continue;
+    const u1x = d1x / l1;
+    const u1y = d1y / l1;
+    const u2x = d2x / l2;
+    const u2y = d2y / l2;
+    const n1x = sign * u1y;
+    const n1y = -sign * u1x;
+    const n2x = sign * u2y;
+    const n2y = -sign * u2x;
+    const bx = n1x + n2x;
+    const by = n1y + n2y;
+    const bLenSq = bx * bx + by * by;
+    if (bLenSq < 1e-4) {
+      out.push([cur[0] + n1x * offset, cur[1] + n1y * offset]);
+      continue;
+    }
+    const denom = n1x * bx + n1y * by;
+    if (denom <= 0.15) {
+      out.push([cur[0] + n1x * offset, cur[1] + n1y * offset]);
+      out.push([cur[0] + n2x * offset, cur[1] + n2y * offset]);
+      continue;
+    }
+    const scale = offset / denom;
+    if (Math.hypot(bx * scale, by * scale) > offset * 2.2) {
+      out.push([cur[0] + n1x * offset, cur[1] + n1y * offset]);
+      out.push([cur[0] + n2x * offset, cur[1] + n2y * offset]);
+    } else {
+      out.push([cur[0] + bx * scale, cur[1] + by * scale]);
+    }
+  }
+  return out;
+}
+
+function buildRollEndFrontTuckBox(
+  originX: number,
+  originY: number,
+  params: BoxParams
+): {
+  entities: CadEntity[];
+  summary: ComponentSummary;
+  bounds: { minX: number; minY: number; maxX: number; maxY: number };
+  wrapPlacement: WrapPlacement;
+} {
+  const entities: CadEntity[] = [];
+  const m = computeReftMetrics(params);
+  const unit = params.unit;
+  const cx = originX + m.totalW / 2;
+  const cy = originY - m.yFrontLockEnd;
+  const X = (v: number) => cx + v;
+  const Y = (v: number) => cy + v;
+
+  const baseMidY = (m.yBaseTop + m.yBaseBot) / 2;
+  const outerWingTop = m.yBaseTop + m.wallTrimZ;
+  const outerWingBot = m.yBaseBot - m.wallTrimZ;
+  const innerWingTop = m.yBaseTop + m.innerWingTrimZ;
+  const innerWingBot = m.yBaseBot - m.innerWingTrimZ;
+  const tabTrim = 0.6;
+  const tab1Y0 = baseMidY + m.slot1Z0 + tabTrim;
+  const tab1Y1 = baseMidY + m.slot1Z1 - tabTrim;
+  const tab2Y0 = baseMidY + m.slot2Z0 + tabTrim;
+  const tab2Y1 = baseMidY + m.slot2Z1 - tabTrim;
+
+  // Lid side dust flap clearances so folded lid dust flaps drop cleanly inside box behind Front Wall & Back Wall
+  const earFrontClear = 2 * m.T + 0.5;
+  const earBackClear = m.T + 0.5;
+  const earTopCornerR = Math.min(4.5, m.earW * 0.28);
+  const earBotCornerR = Math.min(12, m.earW * 0.6, m.lidDepth * 0.14);
+  const dustCornerR = 0.8;
+
+  // Front Tuck Panel + 2 Front Locking Tabs OR 2 Side Cherry Lock Wings
+  const isCherry = m.lockType === 'cherry';
+  const flapL = isCherry ? -m.cherryHingeX : m.xBaseLeft + m.frontFlapInset;
+  const flapR = isCherry ? m.cherryHingeX : m.xBaseRight - m.frontFlapInset;
+  const tabL0 = -m.frontSlotCenterX - m.frontLockTabW / 2;
+  const tabL1 = -m.frontSlotCenterX + m.frontLockTabW / 2;
+  const tabR0 = m.frontSlotCenterX - m.frontLockTabW / 2;
+  const tabR1 = m.frontSlotCenterX + m.frontLockTabW / 2;
+  const tabTipR = Math.min(3.5, m.frontLockTabDepth * 0.55, m.frontLockTabW * 0.2);
+  const flapCornerR = Math.min(3.0, Math.abs(tabL0 - flapL) * 0.35);
+  const yCherryTop = m.yLidEnd - m.cherryTopClear;
+  const cherryShR = Math.min(
+    3.5,
+    m.cherryLockW * 0.22,
+    Math.max(2.0, (yCherryTop - m.yFrontFlapEnd) * 0.22)
+  );
+
+  // 1. Continuous Outer CUT Perimeter
+  // Front Tuck Panel & Locking Tabs / Side Cherry Lock Wings
+  let sampledTuck: Array<[number, number]>;
+  let bleedTuck: Array<[number, number]>;
+  if (isCherry) {
+    const leftCherryPts: Array<[number, number]> = [
+      [X(flapL), Y(yCherryTop)],
+      [X(flapL - m.cherryLockW + cherryShR), Y(yCherryTop)],
+    ];
+    for (let i = 1; i <= 4; i++) {
+      const ang = Math.PI / 2 + (Math.PI / 2) * (i / 4);
+      leftCherryPts.push([
+        X(flapL - m.cherryLockW + cherryShR + cherryShR * Math.cos(ang)),
+        Y(yCherryTop - cherryShR + cherryShR * Math.sin(ang)),
+      ]);
+    }
+    const cherryArcH = Math.max(2, yCherryTop - cherryShR - m.yFrontFlapEnd);
+    for (let i = 1; i <= 10; i++) {
+      const t = (Math.PI / 2) * (i / 10);
+      leftCherryPts.push([
+        X(flapL - m.cherryLockW * Math.cos(t)),
+        Y(yCherryTop - cherryShR - cherryArcH * Math.sin(t)),
+      ]);
+    }
+
+    const rightCherryPts: Array<[number, number]> = [];
+    for (let i = 1; i <= 10; i++) {
+      const t = (Math.PI / 2) * (1 - i / 10);
+      rightCherryPts.push([
+        X(flapR + m.cherryLockW * Math.cos(t)),
+        Y(yCherryTop - cherryShR - cherryArcH * Math.sin(t)),
+      ]);
+    }
+    for (let i = 1; i <= 4; i++) {
+      const ang = (Math.PI / 2) * (i / 4);
+      rightCherryPts.push([
+        X(flapR + m.cherryLockW - cherryShR + cherryShR * Math.cos(ang)),
+        Y(yCherryTop - cherryShR + cherryShR * Math.sin(ang)),
+      ]);
+    }
+    rightCherryPts.push([X(flapR), Y(yCherryTop)]);
+
+    const cherryTuckPts: Array<[number, number]> = [
+      [X(m.xBaseLeft), Y(m.yLidEnd)],
+      [X(flapL), Y(m.yLidEnd)],
+      ...leftCherryPts,
+      ...rightCherryPts,
+      [X(flapR), Y(m.yLidEnd)],
+      [X(m.xBaseRight), Y(m.yLidEnd)],
+    ];
+    addPolyline(entities, 'CUT', cherryTuckPts, false);
+    sampledTuck = cherryTuckPts;
+    bleedTuck =
+      flapL - m.cherryLockW >= m.xBaseLeft
+        ? cherryTuckPts
+        : [...leftCherryPts.slice(1), ...rightCherryPts.slice(0, -1)];
+  } else {
+    const tuckPts: Array<[number, number]> = [
+      [X(m.xBaseLeft), Y(m.yLidEnd)],
+      [X(flapL), Y(m.yLidEnd)],
+      [X(flapL), Y(m.yFrontFlapEnd)],
+      [X(tabL0), Y(m.yFrontFlapEnd)],
+      [X(tabL0 + 0.8), Y(m.yFrontLockEnd)],
+      [X(tabL1 - 0.8), Y(m.yFrontLockEnd)],
+      [X(tabL1), Y(m.yFrontFlapEnd)],
+      [X(tabR0), Y(m.yFrontFlapEnd)],
+      [X(tabR0 + 0.8), Y(m.yFrontLockEnd)],
+      [X(tabR1 - 0.8), Y(m.yFrontLockEnd)],
+      [X(tabR1), Y(m.yFrontFlapEnd)],
+      [X(flapR), Y(m.yFrontFlapEnd)],
+      [X(flapR), Y(m.yLidEnd)],
+      [X(m.xBaseRight), Y(m.yLidEnd)],
+    ];
+    const tuckRadii = [
+      0,
+      0,
+      flapCornerR,
+      1.2,
+      tabTipR,
+      tabTipR,
+      1.2,
+      1.2,
+      tabTipR,
+      tabTipR,
+      1.2,
+      flapCornerR,
+      0,
+      0,
+    ];
+    addFilletedPolyline(entities, 'CUT', tuckPts, tuckRadii, false);
+    sampledTuck = sampleFilletedPolylinePoints(tuckPts, tuckRadii, false, 6);
+    bleedTuck = sampledTuck;
+  }
+
+  // Right Lid Side Dust Flap -> Right Back Dust Flap -> Right Roll-End Side Wing
+  const rightEarPts: Array<[number, number]> = [
+    [X(m.xBaseRight), Y(m.yLidEnd)],
+    [X(m.xBaseRight), Y(m.yLidEnd + earFrontClear)],
+    [X(m.xBaseRight + m.earW), Y(m.yLidEnd + earFrontClear + m.earTopDrop)],
+    [X(m.xBaseRight + m.earW), Y(m.yBackEnd - earBackClear - m.earShoulder)],
+    [X(m.xBaseRight), Y(m.yBackEnd - earBackClear)],
+    [X(m.xBaseRight), Y(m.yBackEnd)],
+  ];
+  const rightEarRadii = [0, 0, earTopCornerR, earBotCornerR, 0, 0];
+  addFilletedPolyline(entities, 'CUT', rightEarPts, rightEarRadii, false);
+
+  addFilletedPolyline(
+    entities,
+    'CUT',
+    [
+      [X(m.xBaseRight), Y(m.yBackEnd)],
+      [X(m.xBaseRight), Y(m.yBackEnd + m.dustInsetTop)],
+      [X(m.xBaseRight + m.dustW), Y(m.yBackEnd + m.dustInsetTop)],
+      [X(m.xBaseRight + m.dustW), Y(m.yBaseTop - m.dustInsetTop)],
+      [X(m.xBaseRight), Y(m.yBaseTop - m.dustInsetTop)],
+      [X(m.xBaseRight), Y(outerWingTop)],
+      [X(m.xRRoll1), Y(outerWingTop)],
+      [X(m.xRRoll2), Y(innerWingTop)],
+      [X(m.xRInnerEnd), Y(innerWingTop)],
+      [X(m.xRInnerEnd), Y(tab1Y0)],
+      [X(m.xRTab), Y(tab1Y0)],
+      [X(m.xRTab), Y(tab1Y1)],
+      [X(m.xRInnerEnd), Y(tab1Y1)],
+      [X(m.xRInnerEnd), Y(tab2Y0)],
+      [X(m.xRTab), Y(tab2Y0)],
+      [X(m.xRTab), Y(tab2Y1)],
+      [X(m.xRInnerEnd), Y(tab2Y1)],
+      [X(m.xRInnerEnd), Y(innerWingBot)],
+      [X(m.xRRoll2), Y(innerWingBot)],
+      [X(m.xRRoll1), Y(outerWingBot)],
+      [X(m.xBaseRight), Y(outerWingBot)],
+      [X(m.xBaseRight), Y(m.yBaseBot)],
+    ],
+    [
+      0,
+      0,
+      dustCornerR,
+      dustCornerR,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0.8,
+      1.0,
+      1.0,
+      0.8,
+      0.8,
+      1.0,
+      1.0,
+      0.8,
+      0,
+      0,
+      0,
+      0,
+      0,
+    ],
+    false
+  );
+
+  // Right Front Dust Flap -> Front Wall Bottom Edge -> Left Front Dust Flap
+  addFilletedPolyline(
+    entities,
+    'CUT',
+    [
+      [X(m.xBaseRight), Y(m.yBaseBot)],
+      [X(m.xBaseRight), Y(m.yBaseBot + m.dustInsetTop)],
+      [X(m.xBaseRight + m.dustW), Y(m.yBaseBot + m.dustInsetTop)],
+      [X(m.xBaseRight + m.dustW), Y(m.yFrontEnd)],
+      [X(m.xBaseRight), Y(m.yFrontEnd)],
+      [X(m.xBaseLeft), Y(m.yFrontEnd)],
+      [X(m.xBaseLeft - m.dustW), Y(m.yFrontEnd)],
+      [X(m.xBaseLeft - m.dustW), Y(m.yBaseBot + m.dustInsetTop)],
+      [X(m.xBaseLeft), Y(m.yBaseBot + m.dustInsetTop)],
+      [X(m.xBaseLeft), Y(m.yBaseBot)],
+    ],
+    [0, 0, dustCornerR, dustCornerR, 0, 0, dustCornerR, dustCornerR, 0, 0],
+    false
+  );
+
+  // Left Roll-End Side Wing -> Left Back Dust Flap -> Left Lid Side Dust Flap
+  addFilletedPolyline(
+    entities,
+    'CUT',
+    [
+      [X(m.xBaseLeft), Y(m.yBaseBot)],
+      [X(m.xBaseLeft), Y(outerWingBot)],
+      [X(m.xLRoll1), Y(outerWingBot)],
+      [X(m.xLRoll2), Y(innerWingBot)],
+      [X(m.xLInnerEnd), Y(innerWingBot)],
+      [X(m.xLInnerEnd), Y(tab2Y1)],
+      [X(m.xLTab), Y(tab2Y1)],
+      [X(m.xLTab), Y(tab2Y0)],
+      [X(m.xLInnerEnd), Y(tab2Y0)],
+      [X(m.xLInnerEnd), Y(tab1Y1)],
+      [X(m.xLTab), Y(tab1Y1)],
+      [X(m.xLTab), Y(tab1Y0)],
+      [X(m.xLInnerEnd), Y(tab1Y0)],
+      [X(m.xLInnerEnd), Y(innerWingTop)],
+      [X(m.xLRoll2), Y(innerWingTop)],
+      [X(m.xLRoll1), Y(outerWingTop)],
+      [X(m.xBaseLeft), Y(outerWingTop)],
+      [X(m.xBaseLeft), Y(m.yBaseTop - m.dustInsetTop)],
+      [X(m.xBaseLeft - m.dustW), Y(m.yBaseTop - m.dustInsetTop)],
+      [X(m.xBaseLeft - m.dustW), Y(m.yBackEnd + m.dustInsetTop)],
+      [X(m.xBaseLeft), Y(m.yBackEnd + m.dustInsetTop)],
+      [X(m.xBaseLeft), Y(m.yBackEnd)],
+    ],
+    [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0.8,
+      1.0,
+      1.0,
+      0.8,
+      0.8,
+      1.0,
+      1.0,
+      0.8,
+      0,
+      0,
+      0,
+      0,
+      0,
+      dustCornerR,
+      dustCornerR,
+      0,
+      0,
+    ],
+    false
+  );
+
+  const leftEarPts: Array<[number, number]> = [
+    [X(m.xBaseLeft), Y(m.yBackEnd)],
+    [X(m.xBaseLeft), Y(m.yBackEnd - earBackClear)],
+    [X(m.xBaseLeft - m.earW), Y(m.yBackEnd - earBackClear - m.earShoulder)],
+    [X(m.xBaseLeft - m.earW), Y(m.yLidEnd + earFrontClear + m.earTopDrop)],
+    [X(m.xBaseLeft), Y(m.yLidEnd + earFrontClear)],
+    [X(m.xBaseLeft), Y(m.yLidEnd)],
+  ];
+  const leftEarRadii = [0, 0, earBotCornerR, earTopCornerR, 0, 0];
+  addFilletedPolyline(entities, 'CUT', leftEarPts, leftEarRadii, false);
+
+  // 2. 4 Rectangular Base Lock Slots + 2 Horizontal Front Wall Lock Slots (CUT layer)
+  const slotLX = X(m.xBaseLeft + m.slotOffsetFromEdge);
+  const slotRX = X(m.xBaseRight - m.slotOffsetFromEdge - m.slotW);
+  const slot1Y = Y(baseMidY + m.slot1Z0);
+  const slot2Y = Y(baseMidY + m.slot2Z0);
+  addRect(entities, 'CUT', slotLX, slot1Y, m.slotW, m.slotLen);
+  addRect(entities, 'CUT', slotLX, slot2Y, m.slotW, m.slotLen);
+  addRect(entities, 'CUT', slotRX, slot1Y, m.slotW, m.slotLen);
+  addRect(entities, 'CUT', slotRX, slot2Y, m.slotW, m.slotLen);
+
+  // 2 Front Wall Lock Slots: vertical corner slots (Cherry Locks) OR horizontal lower slots (Front Lock Tabs)
+  if (isCherry) {
+    const cSlotY = Y(m.yBaseBot + m.cherrySlotCenterZ) - m.cherrySlotH / 2;
+    addRect(
+      entities,
+      'CUT',
+      X(-m.cherryHingeX + m.T / 2) - m.cherrySlotW / 2,
+      cSlotY,
+      m.cherrySlotW,
+      m.cherrySlotH
+    );
+    addRect(
+      entities,
+      'CUT',
+      X(m.cherryHingeX - m.T / 2) - m.cherrySlotW / 2,
+      cSlotY,
+      m.cherrySlotW,
+      m.cherrySlotH
+    );
+  } else {
+    const fSlotY = Y(m.yBaseBot + m.frontSlotDistFromBottom + m.T / 2) - m.frontSlotH / 2;
+    addRect(
+      entities,
+      'CUT',
+      X(-m.frontSlotCenterX) - m.frontSlotW / 2,
+      fSlotY,
+      m.frontSlotW,
+      m.frontSlotH
+    );
+    addRect(
+      entities,
+      'CUT',
+      X(m.frontSlotCenterX) - m.frontSlotW / 2,
+      fSlotY,
+      m.frontSlotW,
+      m.frontSlotH
+    );
+  }
+
+  // 3. CREASE Lines
+  // Horizontal creases: Front wall, Base top, Back wall / Lid hinge, Lid / Front Tuck hinge
+  addLine(entities, 'CREASE', X(m.xBaseLeft), Y(m.yBaseBot), X(m.xBaseRight), Y(m.yBaseBot));
+  addLine(entities, 'CREASE', X(m.xBaseLeft), Y(m.yBaseTop), X(m.xBaseRight), Y(m.yBaseTop));
+  addLine(entities, 'CREASE', X(m.xBaseLeft), Y(m.yBackEnd), X(m.xBaseRight), Y(m.yBackEnd));
+  addLine(entities, 'CREASE', X(flapL), Y(m.yLidEnd), X(flapR), Y(m.yLidEnd));
+  if (isCherry) {
+    addLine(entities, 'CREASE', X(flapL), Y(yCherryTop), X(flapL), Y(m.yFrontFlapEnd));
+    addLine(entities, 'CREASE', X(flapR), Y(yCherryTop), X(flapR), Y(m.yFrontFlapEnd));
+  } else {
+    addLine(entities, 'CREASE', X(tabL0), Y(m.yFrontFlapEnd), X(tabL1), Y(m.yFrontFlapEnd));
+    addLine(entities, 'CREASE', X(tabR0), Y(m.yFrontFlapEnd), X(tabR1), Y(m.yFrontFlapEnd));
+  }
+
+  // Vertical creases: Base side walls & double-crease Roll-Over Bridge scores
+  addLine(entities, 'CREASE', X(m.xBaseLeft), Y(outerWingTop), X(m.xBaseLeft), Y(outerWingBot));
+  addLine(entities, 'CREASE', X(m.xBaseRight), Y(outerWingTop), X(m.xBaseRight), Y(outerWingBot));
+  addLine(entities, 'CREASE', X(m.xLRoll1), Y(outerWingTop), X(m.xLRoll1), Y(outerWingBot));
+  addLine(entities, 'CREASE', X(m.xLRoll2), Y(innerWingTop), X(m.xLRoll2), Y(innerWingBot));
+  addLine(entities, 'CREASE', X(m.xRRoll1), Y(outerWingTop), X(m.xRRoll1), Y(outerWingBot));
+  addLine(entities, 'CREASE', X(m.xRRoll2), Y(innerWingTop), X(m.xRRoll2), Y(innerWingBot));
+
+  // Wall Dust Flap & Lid Side Dust Flap hinge scores
+  addLine(
+    entities,
+    'CREASE',
+    X(m.xBaseLeft),
+    Y(m.yBaseBot + m.dustInsetTop),
+    X(m.xBaseLeft),
+    Y(m.yFrontEnd)
+  );
+  addLine(
+    entities,
+    'CREASE',
+    X(m.xBaseRight),
+    Y(m.yBaseBot + m.dustInsetTop),
+    X(m.xBaseRight),
+    Y(m.yFrontEnd)
+  );
+  addLine(
+    entities,
+    'CREASE',
+    X(m.xBaseLeft),
+    Y(m.yBackEnd + m.dustInsetTop),
+    X(m.xBaseLeft),
+    Y(m.yBaseTop - m.dustInsetTop)
+  );
+  addLine(
+    entities,
+    'CREASE',
+    X(m.xBaseRight),
+    Y(m.yBackEnd + m.dustInsetTop),
+    X(m.xBaseRight),
+    Y(m.yBaseTop - m.dustInsetTop)
+  );
+  addLine(
+    entities,
+    'CREASE',
+    X(m.xBaseLeft),
+    Y(m.yLidEnd + earFrontClear),
+    X(m.xBaseLeft),
+    Y(m.yBackEnd - earBackClear)
+  );
+  addLine(
+    entities,
+    'CREASE',
+    X(m.xBaseRight),
+    Y(m.yLidEnd + earFrontClear),
+    X(m.xBaseRight),
+    Y(m.yBackEnd - earBackClear)
+  );
+
+  // 4. Optional Preview Window Cutout on Top Lid or Front Wall
+  if (params.windowEnabled) {
+    const activePanel = params.windowPanel ?? getDefaultWindowPanel(params.style);
+    if (activePanel === 'top') {
+      addPreviewWindowEntity(
+        entities,
+        'CUT',
+        params,
+        cx,
+        Y((m.yLidEnd + m.yBackEnd) / 2),
+        m.baseW,
+        m.lidDepth,
+        false,
+        true
+      );
+    } else {
+      addPreviewWindowEntity(
+        entities,
+        'CUT',
+        params,
+        cx,
+        Y((m.yBaseBot + m.yFrontEnd) / 2),
+        m.baseW,
+        m.wallH,
+        false,
+        true
+      );
+    }
+  }
+
+  const sampledRightEar = sampleFilletedPolylinePoints(rightEarPts, rightEarRadii, false, 7);
+  const sampledLeftEar = sampleFilletedPolylinePoints(leftEarPts, leftEarRadii, false, 7);
+
+  // Clean outer silhouette envelope (skips narrow hairline relief slits for clean Bleed & Wrap contours)
+  const bleedEnvelope: Array<[number, number]> = [
+    ...bleedTuck,
+    [X(m.xBaseRight + m.earW), Y(m.yLidEnd + earFrontClear + m.earTopDrop)],
+    [X(m.xBaseRight + m.earW), Y(m.yBackEnd - earBackClear - m.earShoulder)],
+    [X(m.xBaseRight + m.dustW), Y(m.yBackEnd + m.dustInsetTop)],
+    [X(m.xBaseRight + m.dustW), Y(m.yBaseTop - m.dustInsetTop)],
+    [X(m.xRInnerEnd), Y(innerWingTop)],
+    [X(m.xRTab), Y(tab1Y0)],
+    [X(m.xRTab), Y(tab2Y1)],
+    [X(m.xRInnerEnd), Y(innerWingBot)],
+    [X(m.xBaseRight + m.dustW), Y(m.yBaseBot + m.dustInsetTop)],
+    [X(m.xBaseRight + m.dustW), Y(m.yFrontEnd)],
+    [X(m.xBaseLeft - m.dustW), Y(m.yFrontEnd)],
+    [X(m.xBaseLeft - m.dustW), Y(m.yBaseBot + m.dustInsetTop)],
+    [X(m.xLInnerEnd), Y(innerWingBot)],
+    [X(m.xLTab), Y(tab2Y1)],
+    [X(m.xLTab), Y(tab1Y0)],
+    [X(m.xLInnerEnd), Y(innerWingTop)],
+    [X(m.xBaseLeft - m.dustW), Y(m.yBaseTop - m.dustInsetTop)],
+    [X(m.xBaseLeft - m.dustW), Y(m.yBackEnd + m.dustInsetTop)],
+    [X(m.xBaseLeft - m.earW), Y(m.yBackEnd - earBackClear - m.earShoulder)],
+    [X(m.xBaseLeft - m.earW), Y(m.yLidEnd + earFrontClear + m.earTopDrop)],
+  ];
+
+  // 5. Optional Bleed Contour (hugs the stepped REFT blank perimeter)
+  if (params.bleed > 0) {
+    const bleedPoly = offsetPolygonOutward(bleedEnvelope, params.bleed);
+    addPolyline(entities, 'BLEED', bleedPoly, true);
+  }
+
+  const leftBoundX = Math.min(
+    m.xLTab,
+    isCherry ? -(m.cherryHingeX + m.cherryLockW) : m.xLTab
+  );
+  const rightBoundX = Math.max(
+    m.xRTab,
+    isCherry ? m.cherryHingeX + m.cherryLockW : m.xRTab
+  );
+
+  // 6. Labels & Dimensions
+  addText(
+    entities,
+    'DIMENSIONS',
+    cx,
+    Y(m.yFrontLockEnd) - 24,
+    `REFT-01 · ROLL-END FRONT TUCK BOX (${isCherry ? 'CHERRY LOCKS · CBPB 036' : 'FEFCO 0427'}) · INNER ${formatDim(m.innerL, unit, 1)} × ${formatDim(m.innerW, unit, 1)} × ${formatDim(m.innerH, unit, 1)} ${unit}`,
+    3.8,
+    'center'
+  );
+  addDim(
+    entities,
+    X(leftBoundX),
+    Y(m.yFrontLockEnd),
+    X(rightBoundX),
+    Y(m.yFrontLockEnd),
+    -14,
+    `BLANK W: ${formatDim(m.totalW, unit, 1)} ${unit}`
+  );
+  addDim(
+    entities,
+    X(rightBoundX),
+    Y(m.yFrontLockEnd),
+    X(rightBoundX),
+    Y(m.yFrontEnd),
+    14,
+    `BLANK H: ${formatDim(m.totalH, unit, 1)} ${unit}`
+  );
+  addDim(
+    entities,
+    X(m.xBaseLeft),
+    Y(m.yFrontEnd),
+    X(m.xBaseRight),
+    Y(m.yFrontEnd),
+    8,
+    `FRONT: ${formatDim(m.baseW, unit, 1)} ${unit}`
+  );
+  addDim(
+    entities,
+    X(m.xBaseLeft),
+    Y(m.yBaseTop),
+    X(m.xBaseLeft),
+    Y(m.yBaseBot),
+    -6,
+    `DEPTH: ${formatDim(m.baseD, unit, 1)} ${unit}`
+  );
+
+  const clipPolygon: Array<[number, number]> = [
+    ...sampledTuck,
+    ...sampledRightEar.slice(1),
+    [X(m.xBaseRight + m.dustW), Y(m.yBackEnd + m.dustInsetTop)],
+    [X(m.xBaseRight + m.dustW), Y(m.yBaseTop - m.dustInsetTop)],
+    [X(m.xBaseRight), Y(outerWingTop)],
+    [X(m.xRRoll1), Y(outerWingTop)],
+    [X(m.xRRoll2), Y(innerWingTop)],
+    [X(m.xRInnerEnd), Y(innerWingTop)],
+    [X(m.xRTab), Y(tab1Y0)],
+    [X(m.xRTab), Y(tab2Y1)],
+    [X(m.xRInnerEnd), Y(innerWingBot)],
+    [X(m.xRRoll2), Y(innerWingBot)],
+    [X(m.xRRoll1), Y(outerWingBot)],
+    [X(m.xBaseRight), Y(outerWingBot)],
+    [X(m.xBaseRight + m.dustW), Y(m.yBaseBot + m.dustInsetTop)],
+    [X(m.xBaseRight + m.dustW), Y(m.yFrontEnd)],
+    [X(m.xBaseLeft - m.dustW), Y(m.yFrontEnd)],
+    [X(m.xBaseLeft - m.dustW), Y(m.yBaseBot + m.dustInsetTop)],
+    [X(m.xBaseLeft), Y(outerWingBot)],
+    [X(m.xLRoll1), Y(outerWingBot)],
+    [X(m.xLRoll2), Y(innerWingBot)],
+    [X(m.xLInnerEnd), Y(innerWingBot)],
+    [X(m.xLTab), Y(tab2Y1)],
+    [X(m.xLTab), Y(tab1Y0)],
+    [X(m.xLInnerEnd), Y(innerWingTop)],
+    [X(m.xLRoll2), Y(innerWingTop)],
+    [X(m.xLRoll1), Y(outerWingTop)],
+    [X(m.xBaseLeft), Y(outerWingTop)],
+    [X(m.xBaseLeft - m.dustW), Y(m.yBaseTop - m.dustInsetTop)],
+    [X(m.xBaseLeft - m.dustW), Y(m.yBackEnd + m.dustInsetTop)],
+    ...sampledLeftEar,
+  ];
+
+  const { cutLengthMm, creaseLengthMm } = measureLengths(entities);
+
+  return {
+    entities,
+    bounds: {
+      minX: X(leftBoundX) - params.bleed,
+      minY: Y(m.yFrontLockEnd) - params.bleed,
+      maxX: X(rightBoundX) + params.bleed,
+      maxY: Y(m.yFrontEnd) + params.bleed,
+    },
+    wrapPlacement: {
+      targetId: 'carton',
+      centerX: cx,
+      centerY: cy,
+      width: m.totalW,
+      height: m.totalH,
+      outline: clipPolygon,
+    },
+    summary: {
+      id: 'REFT-01',
+      code: 'REFT-01',
+      name: 'Roll-End Front Tuck Box',
+      innerDimensions: { l: m.innerL, w: m.innerW, h: m.innerH },
+      outerDimensions: { l: m.baseW, w: m.baseD, h: m.wallH + m.T },
+      flatBlankWidth: m.totalW,
+      flatBlankHeight: m.totalH,
+      creaseOffset: m.rollBridge,
+      vGrooveKerf: 0,
+      cutLengthMm,
+      creaseLengthMm,
+      areaSqM: (m.totalW * m.totalH) / 1_000_000,
+      notes: isCherry
+        ? `Roll-End Front Tuck (Cherry Locks) · T=${formatDim(m.T, unit, 2)}${unit} · 4 locked wall dust flaps, roll-end wings (4 base slots) & 2 curved side cherry locks (2 vertical front slots)`
+        : `FEFCO 0427 mailer · T=${formatDim(m.T, unit, 2)}${unit} · 4 locked wall dust flaps, roll-end wings (4 base slots) & 2 front locking tabs (2 front slots)`,
+    },
+  };
+}
+
+/**
+ * Generates a 1-piece Folding Gable Box (Carry Handle Top + Triangular Lock Ends + Crash/Snap Base)
+ * with optional Front or Sloped-Roof Die-Cut Preview Window.
+ */
+function buildGableBox(
+  originX: number,
+  originY: number,
+  params: BoxParams
+): {
+  entities: CadEntity[];
+  summary: ComponentSummary;
+  bounds: { minX: number; minY: number; maxX: number; maxY: number };
+  wrapPlacement: WrapPlacement;
+} {
+  const entities: CadEntity[] = [];
+  const m = computeGableMetrics(params);
+  const unit = params.unit;
+  const cx = originX + m.totalW / 2;
+  const cy = originY + m.totalH / 2;
+  const X = (v: number) => cx + v;
+  const Y = (v: number) => cy + v;
+
+  const frontMidX = (m.x1 + m.x2) / 2;
+  const rightMidX = (m.x2 + m.x3) / 2;
+  const backMidX = (m.x3 + m.x4) / 2;
+  const leftMidX = (m.x4 + m.x5) / 2;
+
+  const addMainTopLoop = (panelL: number, panelR: number): Array<[number, number]> => {
+    const ridgeL = panelL + m.roofTaper;
+    const ridgeR = panelR - m.roofTaper;
+    const hornBaseY = m.yRidgeTop - m.hornShoulderH;
+    const pts: Array<[number, number]> = [
+      [X(panelL), Y(m.yEavesTop)],
+      [X(ridgeL), Y(m.yRidgeTop)],
+      [X(ridgeL), Y(hornBaseY)],
+      [X(ridgeL - m.earStepOut), Y(m.yHandleTop)],
+      [X(ridgeL + m.notchInset), Y(m.yHandleBar)],
+      [X(ridgeR - m.notchInset), Y(m.yHandleBar)],
+      [X(ridgeR + m.earStepOut), Y(m.yHandleTop)],
+      [X(ridgeR), Y(hornBaseY)],
+      [X(ridgeR), Y(m.yRidgeTop)],
+      [X(panelR), Y(m.yEavesTop)],
+    ];
+    const radii = [0, 0, 1.8, 3.8, 2.2, 2.2, 3.8, 1.8, 0, 0];
+    addFilletedPolyline(entities, 'CUT', pts, radii, false);
+    return sampleFilletedPolylinePoints(pts, radii, false, 6);
+  };
+
+  // 1. Top Roofs & Side Triangles (Front, Right, Back, Left)
+  const frontTopPts = addMainTopLoop(m.x1, m.x2);
+
+  const rightTriPts: Array<[number, number]> = [
+    [X(m.x2), Y(m.yEavesTop)],
+    [X(rightMidX), Y(m.yEavesTop - m.triApexH)],
+    [X(m.x3), Y(m.yEavesTop)],
+  ];
+  const triRadii = [0, m.triApexR, 0];
+  addFilletedPolyline(entities, 'CUT', rightTriPts, triRadii, false);
+  const sampledRightTri = sampleFilletedPolylinePoints(rightTriPts, triRadii, false, 7);
+
+  const backTopPts = addMainTopLoop(m.x3, m.x4);
+
+  const leftTriPts: Array<[number, number]> = [
+    [X(m.x4), Y(m.yEavesTop)],
+    [X(leftMidX), Y(m.yEavesTop - m.triApexH)],
+    [X(m.x5), Y(m.yEavesTop)],
+  ];
+  addFilletedPolyline(entities, 'CUT', leftTriPts, triRadii, false);
+  const sampledLeftTri = sampleFilletedPolylinePoints(leftTriPts, triRadii, false, 7);
+
+  // Far-right vertical cut edge of Left wall + bottom flaps right-to-left + far-left glue flap
+  const notchMid3 = m.x4 - m.botNotchApexOffsetFromRight;
+  const notchL3 = notchMid3 - m.botNotchSpan * 0.5;
+  const notchR3 = notchMid3 + m.botNotchSpan * 0.5;
+
+  const notchMid1 = m.x2 - m.botNotchApexOffsetFromRight;
+  const notchL1 = notchMid1 - m.botNotchSpan * 0.5;
+  const notchR1 = notchMid1 + m.botNotchSpan * 0.5;
+
+  const botOutlinePts: Array<[number, number]> = [
+    [X(m.x5), Y(m.yEavesTop)],
+    [X(m.x5), Y(m.yBotCrease)],
+    [X(m.x5 - m.botSideChamfer), Y(m.yBotSideEdge)],
+    [X(m.x4 + 0.8), Y(m.yBotSideEdge)],
+    [X(m.x4 + 0.4), Y(m.yBotCrease)],
+    [X(m.x4), Y(m.yBotCrease)],
+    [X(m.x4 - 0.3), Y(m.yBotMainEdge)],
+    [X(notchR3), Y(m.yBotMainEdge)],
+    [X(notchMid3), Y(m.yBotMainEdge - m.botNotchDepth)],
+    [X(notchL3), Y(m.yBotMainEdge)],
+    [X(m.x3 + 0.3), Y(m.yBotMainEdge)],
+    [X(m.x3), Y(m.yBotCrease)],
+    [X(m.x3 - m.botSideChamfer), Y(m.yBotSideEdge)],
+    [X(m.x2 + 0.8), Y(m.yBotSideEdge)],
+    [X(m.x2 + 0.4), Y(m.yBotCrease)],
+    [X(m.x2), Y(m.yBotCrease)],
+    [X(m.x2 - 0.3), Y(m.yBotMainEdge)],
+    [X(notchR1), Y(m.yBotMainEdge)],
+    [X(notchMid1), Y(m.yBotMainEdge - m.botNotchDepth)],
+    [X(notchL1), Y(m.yBotMainEdge)],
+    [X(m.x1 + 0.3), Y(m.yBotMainEdge)],
+    [X(m.x1), Y(m.yBotCrease)],
+    ...(m.glueLap > 0
+      ? ([
+          [X(m.x0), Y(m.yBotCrease - m.glueTaper)],
+          [X(m.x0), Y(m.yEavesTop + m.glueTaper)],
+        ] as Array<[number, number]>)
+      : []),
+    [X(m.x1), Y(m.yEavesTop)],
+  ];
+  addPolyline(entities, 'CUT', botOutlinePts, false);
+
+  // 2. Internal Cutouts: 2 Pill Handle Holes, 2 End Lock Slits, and optional Preview Window
+  for (const hCx of [frontMidX, backMidX]) {
+    const hw = m.handHoleW / 2;
+    const hh = m.handHoleH / 2;
+    const hCy = m.yRidgeTop - m.handHoleCenterOffset;
+    addFilletedPolyline(
+      entities,
+      'CUT',
+      [
+        [X(hCx - hw), Y(hCy - hh)],
+        [X(hCx + hw), Y(hCy - hh)],
+        [X(hCx + hw), Y(hCy + hh)],
+        [X(hCx - hw), Y(hCy + hh)],
+      ],
+      [m.handHoleR, m.handHoleR, m.handHoleR, m.handHoleR],
+      true
+    );
+  }
+
+  for (const sCx of [rightMidX, leftMidX]) {
+    const slotY = m.yEavesTop - m.triSlotDistFromEaves - m.triSlotH / 2;
+    addRect(entities, 'CUT', X(sCx - m.triSlotW / 2), Y(slotY), m.triSlotW, m.triSlotH);
+  }
+
+  if (params.windowEnabled) {
+    const activePanel = params.windowPanel ?? getDefaultWindowPanel(params.style);
+    if (activePanel === 'top') {
+      addPreviewWindowEntity(
+        entities,
+        'CUT',
+        params,
+        X(frontMidX),
+        Y((m.yRidgeTop + m.yEavesTop) / 2),
+        m.ridgeW,
+        m.gableSlant,
+        false,
+        true
+      );
+    } else {
+      addPreviewWindowEntity(
+        entities,
+        'CUT',
+        params,
+        X(frontMidX),
+        Y((m.yEavesTop + m.yBotCrease) / 2),
+        m.pMain,
+        m.bodyH,
+        false,
+        true
+      );
+    }
+  }
+
+  // 3. CREASE Lines
+  // Vertical body panel creases
+  if (m.glueLap > 0) {
+    addLine(entities, 'CREASE', X(m.x1), Y(m.yEavesTop), X(m.x1), Y(m.yBotCrease));
+  }
+  addLine(entities, 'CREASE', X(m.x2), Y(m.yEavesTop), X(m.x2), Y(m.yBotCrease));
+  addLine(entities, 'CREASE', X(m.x3), Y(m.yEavesTop), X(m.x3), Y(m.yBotCrease));
+  addLine(entities, 'CREASE', X(m.x4), Y(m.yEavesTop), X(m.x4), Y(m.yBotCrease));
+
+  // Horizontal eaves & bottom creases
+  addLine(entities, 'CREASE', X(m.x1), Y(m.yEavesTop), X(m.x5), Y(m.yEavesTop));
+  addLine(entities, 'CREASE', X(m.x1), Y(m.yBotCrease), X(m.x5), Y(m.yBotCrease));
+
+  // Horizontal ridge handle creases
+  addLine(
+    entities,
+    'CREASE',
+    X(m.x1 + m.roofTaper),
+    Y(m.yRidgeTop),
+    X(m.x2 - m.roofTaper),
+    Y(m.yRidgeTop)
+  );
+  addLine(
+    entities,
+    'CREASE',
+    X(m.x3 + m.roofTaper),
+    Y(m.yRidgeTop),
+    X(m.x4 - m.roofTaper),
+    Y(m.yRidgeTop)
+  );
+
+  // Diagonal 45° crash-lock bottom creases on Main Panels 1 & 3 (matching reference dieline)
+  addLine(
+    entities,
+    'CREASE',
+    X(m.x2),
+    Y(m.yBotCrease),
+    X(notchMid1),
+    Y(m.yBotMainEdge - m.botNotchDepth)
+  );
+  addLine(
+    entities,
+    'CREASE',
+    X(m.x4),
+    Y(m.yBotCrease),
+    X(notchMid3),
+    Y(m.yBotMainEdge - m.botNotchDepth)
+  );
+
+  // 4. Outer Bleed Contour
+  const clipPolygon: Array<[number, number]> = [
+    ...frontTopPts,
+    ...sampledRightTri.slice(1),
+    ...backTopPts.slice(1),
+    ...sampledLeftTri.slice(1),
+    ...botOutlinePts.slice(1),
+  ];
+
+  if (params.bleed > 0) {
+    const bleedPoly = offsetPolygonOutward(clipPolygon, params.bleed);
+    addPolyline(entities, 'BLEED', bleedPoly, true);
+  }
+
+  // 5. Dimensions & Header
+  const sheetTopY = Math.min(m.yHandleTop, m.yEavesTop - m.triApexH);
+  addText(
+    entities,
+    'DIMENSIONS',
+    cx,
+    Y(sheetTopY) - 24,
+    `GABLE-01 · FOLDING GABLE CARRY BOX · INNER ${formatDim(m.innerL, unit, 1)} × ${formatDim(m.innerW, unit, 1)} × ${formatDim(m.innerH, unit, 1)} ${unit}`,
+    3.8,
+    'center'
+  );
+  addDim(
+    entities,
+    X(m.x0),
+    Y(sheetTopY),
+    X(m.x5),
+    Y(sheetTopY),
+    -14,
+    `BLANK W: ${formatDim(m.totalW, unit, 1)} ${unit}`
+  );
+  addDim(
+    entities,
+    X(m.x5),
+    Y(sheetTopY),
+    X(m.x5),
+    Y(m.yBotMainEdge),
+    14,
+    `BLANK H: ${formatDim(m.totalH, unit, 1)} ${unit}`
+  );
+  addDim(
+    entities,
+    X(m.x1),
+    Y(m.yEavesTop),
+    X(m.x2),
+    Y(m.yEavesTop),
+    6,
+    `FRONT: ${formatDim(m.pMain, unit, 1)} ${unit}`
+  );
+  addDim(
+    entities,
+    X(m.x2),
+    Y(m.yEavesTop),
+    X(m.x3),
+    Y(m.yEavesTop),
+    6,
+    `SIDE: ${formatDim(m.pSide, unit, 1)} ${unit}`
+  );
+  addDim(
+    entities,
+    X(m.x0),
+    Y(m.yEavesTop),
+    X(m.x0),
+    Y(m.yBotCrease),
+    -12,
+    `WALL H: ${formatDim(m.bodyH, unit, 1)} ${unit}`
+  );
+
+  const { cutLengthMm, creaseLengthMm } = measureLengths(entities);
+
+  return {
+    entities,
+    bounds: {
+      minX: X(m.x0) - params.bleed,
+      minY: Y(sheetTopY) - params.bleed,
+      maxX: X(m.x5) + params.bleed,
+      maxY: Y(m.yBotMainEdge) + params.bleed,
+    },
+    wrapPlacement: {
+      targetId: 'carton',
+      centerX: cx,
+      centerY: cy,
+      width: m.totalW,
+      height: m.totalH,
+      outline: clipPolygon,
+    },
+    summary: {
+      id: 'GABLE-01',
+      code: 'GABLE-01',
+      name: 'Gable Carry Box',
+      innerDimensions: { l: m.innerL, w: m.innerW, h: m.innerH },
+      outerDimensions: {
+        l: m.innerL + 2 * m.T,
+        w: m.innerW + 2 * m.T,
+        h: m.innerH + m.gableRise + m.handleH,
+      },
+      flatBlankWidth: m.totalW,
+      flatBlankHeight: m.totalH,
+      creaseOffset: m.T,
+      vGrooveKerf: 0,
+      cutLengthMm,
+      creaseLengthMm,
+      areaSqM: (m.totalW * m.totalH) / 1_000_000,
+      notes: `1-piece folding gable box · T=${formatDim(m.T, unit, 2)}${unit} · pill carry handle with notched locking ears, end-wall lock slits & crash-lock base`,
     },
   };
 }
@@ -2415,13 +3699,27 @@ export function generateRigidBoxDieline(params: BoxParams, scope: PartScope = 'a
     entities.push(...bag.entities);
     components.push(bag.summary);
     wrapPlacements.push(bag.wrapPlacement);
+  } else if (params.style === 'reft') {
+    const reft = buildRollEndFrontTuckBox(cursorX, 0, params);
+    entities.push(...reft.entities);
+    components.push(reft.summary);
+    wrapPlacements.push(reft.wrapPlacement);
+  } else if (params.style === 'gable') {
+    const gable = buildGableBox(cursorX, 0, params);
+    entities.push(...gable.entities);
+    components.push(gable.summary);
+    wrapPlacements.push(gable.wrapPlacement);
   }
 
   const geomBounds = computeEntityBounds(entities);
   const { entities: titleEntities, sheetBounds } = buildTitleBlock(geomBounds, params, components);
   entities.push(...titleEntities);
 
-  const isSheetStock = params.style === 'rte' || params.style === 'bag';
+  const isSheetStock =
+    params.style === 'rte' ||
+    params.style === 'bag' ||
+    params.style === 'reft' ||
+    params.style === 'gable';
 
   return {
     entities,

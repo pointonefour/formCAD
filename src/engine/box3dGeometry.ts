@@ -1,5 +1,13 @@
 import { BoxParams, WrapTargetId } from '../types/dieline';
-import { computeBagMetrics, computeDrawerMetrics, computeRteMetrics } from './presets';
+import {
+  computeBagMetrics,
+  computeDrawerMetrics,
+  computeGableMetrics,
+  computePanelWindowCutout,
+  computeReftMetrics,
+  computeRteMetrics,
+  getDefaultWindowPanel,
+} from './presets';
 
 export interface Vec3 {
   x: number;
@@ -105,6 +113,10 @@ export interface SlabSpec {
   uvFaces?: Partial<Record<0 | 1 | 2 | 3 | 4 | 5, FaceUvSpec>>;
   /** Optional circular punch holes in local slab XZ coordinates (through Y thickness) */
   holes?: Array<{ x: number; z: number; r: number }>;
+  /** Optional rounded-rectangle cutout holes in local slab XZ coordinates (through Y thickness) */
+  rectHoles?: Array<{ x: number; z: number; w: number; d: number; r?: number }>;
+  /** Renders a subtle clear PET window pane inside punched holes/rectHoles */
+  windowFilm?: boolean;
   /** Optional exact 3D polygon/triangle prism (in slab.m space) for seamless origami fold-flatten facets */
   poly3D?: Poly3DSpec;
 }
@@ -132,6 +144,65 @@ export function clamp01(v: number): number {
 export function easeInOut(t: number): number {
   const c = clamp01(t);
   return c < 0.5 ? 2 * c * c : 1 - Math.pow(-2 * c + 2, 2) / 2;
+}
+
+function attachWindowCutoutToSlab(
+  slab: SlabSpec,
+  params: BoxParams,
+  panelW: number,
+  panelH: number,
+  opts?: {
+    cx?: number;
+    cz?: number;
+    swapXZ?: boolean;
+    invertX?: boolean;
+    invertZ?: boolean;
+  }
+) {
+  const cutout = computePanelWindowCutout(params, panelW, panelH);
+  if (!cutout) return;
+
+  const baseX = opts?.cx ?? (slab.x0 + slab.x1) * 0.5;
+  const baseZ = opts?.cz ?? (slab.z0 + slab.z1) * 0.5;
+  const sx = opts?.invertX ? -1 : 1;
+  const sz = opts?.invertZ ? -1 : 1;
+
+  const hx = opts?.swapXZ ? baseX + sx * cutout.offsetY : baseX + sx * cutout.offsetX;
+  const hz = opts?.swapXZ ? baseZ + sz * cutout.offsetX : baseZ + sz * cutout.offsetY;
+  const hw = opts?.swapXZ ? cutout.width : cutout.length;
+  const hd = opts?.swapXZ ? cutout.length : cutout.width;
+
+  const slabMinX = Math.min(slab.x0, slab.x1);
+  const slabMaxX = Math.max(slab.x0, slab.x1);
+  const slabMinZ = Math.min(slab.z0, slab.z1);
+  const slabMaxZ = Math.max(slab.z0, slab.z1);
+
+  if (cutout.shape === 'circle') {
+    const maxRx = Math.min(hx - slabMinX, slabMaxX - hx) - 0.5;
+    const maxRz = Math.min(hz - slabMinZ, slabMaxZ - hz) - 0.5;
+    const rEff = Math.min(cutout.r, maxRx, maxRz);
+    if (rEff < 1.5) return;
+    slab.holes = [...(slab.holes ?? []), { x: hx, z: hz, r: rEff }];
+  } else {
+    const xLeft = Math.max(slabMinX + 0.5, hx - hw / 2);
+    const xRight = Math.min(slabMaxX - 0.5, hx + hw / 2);
+    const zTop = Math.max(slabMinZ + 0.5, hz - hd / 2);
+    const zBot = Math.min(slabMaxZ - 0.5, hz + hd / 2);
+    const wEff = xRight - xLeft;
+    const dEff = zBot - zTop;
+    if (wEff < 2 || dEff < 2) return;
+    slab.rectHoles = [
+      ...(slab.rectHoles ?? []),
+      {
+        x: (xLeft + xRight) / 2,
+        z: (zTop + zBot) / 2,
+        w: wEff,
+        d: dEff,
+        r: Math.min(cutout.cornerRadius, wEff * 0.45, dEff * 0.45),
+      },
+    ];
+  }
+  slab.windowFilm = params.windowFilm !== false;
 }
 
 /**
@@ -731,7 +802,7 @@ export function buildBox3DScene(
     });
 
     // 1. Front Panel
-    allSlabs.push({
+    const frontPanelSlab: SlabSpec = {
       x0: -m.pMain / 2,
       x1: m.pMain / 2,
       y0: -T,
@@ -744,7 +815,14 @@ export function buildBox3DScene(
       partGroup: 'base',
       objectName: 'CARTON_01_Body',
       uvFaces: makeCartonUv(m.x2, m.x3, m.y0, m.y1),
-    });
+    };
+    if (params.windowEnabled && (params.windowPanel ?? getDefaultWindowPanel(params.style)) === 'front') {
+      attachWindowCutoutToSlab(frontPanelSlab, params, m.pMain, m.bodyH, {
+        cx: 0,
+        cz: 0,
+      });
+    }
+    allSlabs.push(frontPanelSlab);
 
     // 2. Left Side Panel
     const leftMat = matMul(
@@ -933,7 +1011,7 @@ export function buildBox3DScene(
       backMat,
       matMul(matTranslate(0, 0, bodyZ0), matRotX(-topCoverRad))
     );
-    allSlabs.push({
+    const topCoverSlab: SlabSpec = {
       x0: 0,
       x1: m.pMain,
       y0: -T,
@@ -946,7 +1024,16 @@ export function buildBox3DScene(
       partGroup: 'lid',
       objectName: 'CARTON_01_TopTuck',
       uvFaces: makeCartonUv(m.x4, m.x5, m.yTopCover, m.y0),
-    });
+    };
+    if (params.windowEnabled && (params.windowPanel ?? getDefaultWindowPanel(params.style)) === 'top') {
+      attachWindowCutoutToSlab(topCoverSlab, params, m.pMain, m.tuckCoverH, {
+        cx: m.pMain / 2,
+        cz: -m.tuckCoverH / 2,
+        invertX: true,
+        invertZ: true,
+      });
+    }
+    allSlabs.push(topCoverSlab);
     allHinges.push({
       a: { x: 0, y: 0, z: bodyZ0 },
       b: { x: m.pMain, y: 0, z: bodyZ0 },
@@ -1267,7 +1354,7 @@ export function buildBox3DScene(
     const useOrigamiLower = pFlat > 0.0005;
 
     // 1. Front Upper Panel
-    allSlabs.push({
+    const bagFrontUpper: SlabSpec = {
       x0: -m.pFront / 2,
       x1: m.pFront / 2,
       y0: 0,
@@ -1281,7 +1368,16 @@ export function buildBox3DScene(
       objectName: 'BAG_01_Front',
       uvFaces: makeBagUv(m.x1, m.x2, m.yTopCrease, yFlatCrease),
       holes: frontHoles,
-    });
+    };
+    if (params.windowEnabled) {
+      const bodySpanH = m.bodyH - m.cuffH * 0.25;
+      const winPanelCz = bodyZ0 + m.cuffH * 0.25 + bodySpanH / 2;
+      attachWindowCutoutToSlab(bagFrontUpper, params, m.pFront, bodySpanH, {
+        cx: 0,
+        cz: winPanelCz,
+      });
+    }
+    allSlabs.push(bagFrontUpper);
     pushPaperLine('fold', rootTransform, -m.pFront / 2, zFlat, m.pFront / 2, zFlat);
 
     // Front Top Turnover Cuff (folds 180 deg inward around top rim z = bodyZ0)
@@ -2234,6 +2330,1409 @@ export function buildBox3DScene(
     };
   }
 
+  if (params.style === 'reft') {
+    const m = computeReftMetrics(params);
+    // Stage 1 (0..14%): Front & Back walls stand up 90 deg
+    const pFB = easeInOut(simProgress / 14);
+    // Stage 2 (15..27%): All 4 wall dust flaps fold 90 deg inward cleanly after walls are up
+    const pDust = easeInOut((simProgress - 15) / 12);
+    // Stage 3 (28..52%): Left/Right roll-end wings lift, bridge over dust flaps, and click 4 tabs into base slots
+    const pSideOuter = easeInOut((simProgress - 28) / 8);
+    const pSideBridge = easeInOut((simProgress - 36) / 8);
+    const pSideInner = easeInOut((simProgress - 44) / 8);
+    // Stage 4 (52..63%): Compartment seats cleanly behind Front Lock pocket
+    // Stage 5 (64..73%): Cherry Locks / Front Locking Tabs fold 90 deg inward FIRST while lid is open
+    const pFrontLock = easeInOut((simProgress - 64) / 9);
+    // Stage 6 (73..82%): Lid Side Dust Flaps fold 90 deg inward AFTER locks are folded
+    const pEar = easeInOut((simProgress - 73) / 9);
+    // Stage 7 (82..91%): Top Lid closes 90 deg down over walls, sliding Lid Dust Flaps inside rolled side walls
+    const pLid = easeInOut((simProgress - 82) / 9);
+    // Stage 8 (91..100%): Front Tuck Panel folds 90 deg down OVER Front Wall exterior, seating locks into slots
+    const pFrontFlap = easeInOut((simProgress - 91) / 9);
+
+    const fbRad = pFB * (Math.PI / 2);
+    const dustRad = pDust * (Math.PI / 2);
+    const sideOuterRad = pSideOuter * (Math.PI / 2);
+    const sideBridgeRad = pSideBridge * (Math.PI / 2);
+    const sideInnerRad = pSideInner * (Math.PI / 2);
+    const earRad = pEar * (Math.PI / 2);
+    const lidRad = pLid * (Math.PI / 2);
+    const frontFlapRad = pFrontFlap * (Math.PI / 2);
+    const frontLockRad = pFrontLock * (Math.PI / 2);
+
+    const boardCol = '#F1F5F9';
+    const boardEdge = '#475569';
+    const lidCol = '#DBEAFE';
+    const lidEdge = '#1D4ED8';
+    const innerCol = '#E2E8F0';
+
+    const toReftUv = (xMm: number, yMm: number): [number, number] => [
+      (xMm + m.totalW / 2) / m.totalW,
+      (yMm + m.totalH / 2) / m.totalH,
+    ];
+    const makeReftUv = (
+      u0: number,
+      u1: number,
+      v0: number,
+      v1: number
+    ): Partial<Record<0, FaceUvSpec>> => ({
+      0: {
+        target: 'carton',
+        corners: [
+          toReftUv(u0, v0),
+          toReftUv(u1, v0),
+          toReftUv(u1, v1),
+          toReftUv(u0, v1),
+        ],
+      },
+    });
+
+    // Helper: sample clockwise XZ polygon with circular corner fillets for curved 3D flaps
+    const sampleXZFillet = (
+      pts: Array<[number, number]>,
+      radii: number[],
+      arcSteps = 6
+    ): Array<[number, number]> => {
+      const n = pts.length;
+      const out: Array<[number, number]> = [];
+      for (let i = 0; i < n; i++) {
+        const p = pts[i];
+        const r = radii[i] ?? 0;
+        if (r <= 0.05) {
+          out.push(p);
+          continue;
+        }
+        const prev = pts[(i - 1 + n) % n];
+        const next = pts[(i + 1) % n];
+        const v1x = prev[0] - p[0];
+        const v1y = prev[1] - p[1];
+        const v2x = next[0] - p[0];
+        const v2y = next[1] - p[1];
+        const l1 = Math.hypot(v1x, v1y);
+        const l2 = Math.hypot(v2x, v2y);
+        if (l1 < 1e-4 || l2 < 1e-4) {
+          out.push(p);
+          continue;
+        }
+        const u1x = v1x / l1;
+        const u1y = v1y / l1;
+        const u2x = v2x / l2;
+        const u2y = v2y / l2;
+        const theta = Math.acos(Math.max(-1, Math.min(1, u1x * u2x + u1y * u2y)));
+        if (theta < 0.02 || theta > Math.PI - 0.02) {
+          out.push(p);
+          continue;
+        }
+        const halfTan = Math.tan(theta / 2);
+        const d = Math.min(0.45 * Math.min(l1, l2), r / halfTan);
+        const rEff = d * halfTan;
+        const t1x = p[0] + u1x * d;
+        const t1y = p[1] + u1y * d;
+        const t2x = p[0] + u2x * d;
+        const t2y = p[1] + u2y * d;
+        const bx = u1x + u2x;
+        const by = u1y + u2y;
+        const bLen = Math.hypot(bx, by) || 1;
+        const distC = rEff / Math.sin(theta / 2);
+        const fcx = p[0] + (bx / bLen) * distC;
+        const fcy = p[1] + (by / bLen) * distC;
+        const a1 = Math.atan2(t1y - fcy, t1x - fcx);
+        let diff = Math.atan2(t2y - fcy, t2x - fcx) - a1;
+        while (diff <= -Math.PI) diff += 2 * Math.PI;
+        while (diff > Math.PI) diff -= 2 * Math.PI;
+        for (let s = 0; s <= arcSteps; s++) {
+          const ang = a1 + (diff * s) / arcSteps;
+          out.push([fcx + Math.cos(ang) * rEff, fcy + Math.sin(ang) * rEff]);
+        }
+      }
+      return out;
+    };
+
+    const makeCwPolySlab = (opts: {
+      ptsXZ: Array<[number, number]>;
+      m: Mat4;
+      color: string;
+      edgeColor: string;
+      partGroup: SlabSpec['partGroup'];
+      objectName: string;
+      uvTop?: Array<[number, number]>;
+      wrapTarget?: WrapTargetId;
+    }): SlabSpec => {
+      const topPts = opts.ptsXZ.map(([x, z]) => ({ x, y: 0, z }));
+      const botPts = opts.ptsXZ.map(([x, z]) => ({ x, y: m.T, z }));
+      let x0 = Infinity;
+      let z0 = Infinity;
+      let x1 = -Infinity;
+      let z1 = -Infinity;
+      for (const [x, z] of opts.ptsXZ) {
+        if (x < x0) x0 = x;
+        if (z < z0) z0 = z;
+        if (x > x1) x1 = x;
+        if (z > z1) z1 = z;
+      }
+      return {
+        x0,
+        x1,
+        y0: 0,
+        y1: m.T,
+        z0,
+        z1,
+        m: opts.m,
+        color: opts.color,
+        edgeColor: opts.edgeColor,
+        partGroup: opts.partGroup,
+        objectName: opts.objectName,
+        poly3D: {
+          bot: botPts,
+          top: topPts,
+          uvTop: opts.uvTop,
+          wrapTarget: opts.wrapTarget,
+        },
+      };
+    };
+
+    // 1. Base Panel with 4 aligned Lock Slots
+    allSlabs.push({
+      x0: -m.baseHalfW,
+      x1: m.baseHalfW,
+      y0: 0,
+      y1: m.T,
+      z0: -m.baseHalfD,
+      z1: m.baseHalfD,
+      m: matIdentity(),
+      color: boardCol,
+      edgeColor: boardEdge,
+      partGroup: 'base',
+      objectName: 'REFT_01_Base',
+      uvFaces: makeReftUv(m.xBaseLeft, m.xBaseRight, m.yBaseTop, m.yBaseBot),
+      rectHoles: [
+        {
+          x: -m.baseHalfW + m.slotOffsetFromEdge + m.slotW / 2,
+          z: (m.slot1Z0 + m.slot1Z1) / 2,
+          w: m.slotW,
+          d: m.slotLen,
+        },
+        {
+          x: -m.baseHalfW + m.slotOffsetFromEdge + m.slotW / 2,
+          z: (m.slot2Z0 + m.slot2Z1) / 2,
+          w: m.slotW,
+          d: m.slotLen,
+        },
+        {
+          x: m.baseHalfW - m.slotOffsetFromEdge - m.slotW / 2,
+          z: (m.slot1Z0 + m.slot1Z1) / 2,
+          w: m.slotW,
+          d: m.slotLen,
+        },
+        {
+          x: m.baseHalfW - m.slotOffsetFromEdge - m.slotW / 2,
+          z: (m.slot2Z0 + m.slot2Z1) / 2,
+          w: m.slotW,
+          d: m.slotLen,
+        },
+      ],
+    });
+
+    // 2. Front Wall (+Z) with 2 Front Lock Slots (vertical corner slots for Cherry Locks or horizontal lower slots for Tabs) & Inward-Folding Front Dust Flaps
+    const isCherry = m.lockType === 'cherry';
+    const frontMat = matMul(matTranslate(0, 0, m.baseHalfD), matRotX(-fbRad));
+    const frontWallSlab: SlabSpec = {
+      x0: -m.baseHalfW,
+      x1: m.baseHalfW,
+      y0: 0,
+      y1: m.T,
+      z0: m.T * pFB,
+      z1: m.wallH,
+      m: frontMat,
+      color: boardCol,
+      edgeColor: boardEdge,
+      partGroup: 'base',
+      objectName: 'REFT_01_FrontWall',
+      uvFaces: makeReftUv(m.xBaseLeft, m.xBaseRight, m.yBaseBot, m.yFrontEnd),
+      rectHoles: isCherry
+        ? [
+            {
+              x: -m.cherryHingeX + m.T / 2,
+              z: m.cherrySlotCenterZ,
+              w: m.cherrySlotW,
+              d: m.cherrySlotH,
+            },
+            {
+              x: m.cherryHingeX - m.T / 2,
+              z: m.cherrySlotCenterZ,
+              w: m.cherrySlotW,
+              d: m.cherrySlotH,
+            },
+          ]
+        : [
+            {
+              x: -m.frontSlotCenterX,
+              z: m.frontSlotDistFromBottom + m.T / 2,
+              w: m.frontSlotW,
+              d: m.frontSlotH,
+            },
+            {
+              x: m.frontSlotCenterX,
+              z: m.frontSlotDistFromBottom + m.T / 2,
+              w: m.frontSlotW,
+              d: m.frontSlotH,
+            },
+          ],
+    };
+    const activeWindowPanel = params.windowPanel ?? getDefaultWindowPanel(params.style);
+    if (params.windowEnabled && activeWindowPanel === 'front') {
+      attachWindowCutoutToSlab(frontWallSlab, params, m.baseW, m.wallH, {
+        cx: 0,
+        cz: m.wallH / 2,
+        invertZ: false,
+      });
+    }
+    allSlabs.push(frontWallSlab);
+    allHinges.push({
+      a: { x: -m.baseHalfW, y: m.T, z: m.baseHalfD },
+      b: { x: m.baseHalfW, y: m.T, z: m.baseHalfD },
+      m: matIdentity(),
+      color: '#2563EB',
+    });
+
+    const pDustLift = easeInOut(Math.min(1, pDust / 0.35));
+    const pDustSlide = easeInOut((pDust - 0.38) / 0.62);
+    const dustShiftY = (m.T + 0.15) * pDustLift;
+    const dustShiftX =
+      -m.T * Math.sin(dustRad) * (1 - pDustSlide) + (m.T + 0.15) * pDustSlide;
+    const dustBotTrim = Math.max(m.dustInsetTop, m.T * pFB + 0.15);
+
+    const frontDustLMat = matMul(
+      frontMat,
+      matMul(
+        matTranslate(-m.baseHalfW + dustShiftX, dustShiftY, 0),
+        matRotZ(-dustRad)
+      )
+    );
+    allSlabs.push({
+      x0: -m.dustW,
+      x1: 0,
+      y0: 0,
+      y1: m.T,
+      z0: dustBotTrim,
+      z1: m.wallH - (m.T + 0.15) * pDust,
+      m: frontDustLMat,
+      color: flapCol,
+      edgeColor: '#B45309',
+      partGroup: 'flap',
+      objectName: 'REFT_01_DustFlaps',
+      uvFaces: makeReftUv(m.xBaseLeft - m.dustW, m.xBaseLeft, m.yBaseBot + m.dustInsetTop, m.yFrontEnd),
+    });
+    const frontDustRMat = matMul(
+      frontMat,
+      matMul(
+        matTranslate(m.baseHalfW - dustShiftX, dustShiftY, 0),
+        matRotZ(dustRad)
+      )
+    );
+    allSlabs.push({
+      x0: 0,
+      x1: m.dustW,
+      y0: 0,
+      y1: m.T,
+      z0: dustBotTrim,
+      z1: m.wallH - (m.T + 0.15) * pDust,
+      m: frontDustRMat,
+      color: flapCol,
+      edgeColor: '#B45309',
+      partGroup: 'flap',
+      objectName: 'REFT_01_DustFlaps',
+      uvFaces: makeReftUv(m.xBaseRight, m.xBaseRight + m.dustW, m.yBaseBot + m.dustInsetTop, m.yFrontEnd),
+    });
+
+    // 3. Back Wall (-Z) & Inward-Folding Back Dust Flaps
+    const backMat = matMul(matTranslate(0, 0, -m.baseHalfD), matRotX(fbRad));
+    allSlabs.push({
+      x0: -m.baseHalfW,
+      x1: m.baseHalfW,
+      y0: 0,
+      y1: m.T,
+      z0: -m.wallH,
+      z1: -m.T * pFB,
+      m: backMat,
+      color: boardCol,
+      edgeColor: boardEdge,
+      partGroup: 'base',
+      objectName: 'REFT_01_BackWall',
+      uvFaces: makeReftUv(m.xBaseLeft, m.xBaseRight, m.yBackEnd, m.yBaseTop),
+    });
+    allHinges.push({
+      a: { x: -m.baseHalfW, y: m.T, z: -m.baseHalfD },
+      b: { x: m.baseHalfW, y: m.T, z: -m.baseHalfD },
+      m: matIdentity(),
+      color: '#2563EB',
+    });
+
+    const backDustLMat = matMul(
+      backMat,
+      matMul(
+        matTranslate(-m.baseHalfW + dustShiftX, dustShiftY, 0),
+        matRotZ(-dustRad)
+      )
+    );
+    allSlabs.push({
+      x0: -m.dustW,
+      x1: 0,
+      y0: 0,
+      y1: m.T,
+      z0: -m.wallH + (m.T + 0.15) * pDust,
+      z1: -dustBotTrim,
+      m: backDustLMat,
+      color: flapCol,
+      edgeColor: '#B45309',
+      partGroup: 'flap',
+      objectName: 'REFT_01_DustFlaps',
+      uvFaces: makeReftUv(m.xBaseLeft - m.dustW, m.xBaseLeft, m.yBackEnd + m.dustInsetTop, m.yBaseTop - m.dustInsetTop),
+    });
+    const backDustRMat = matMul(
+      backMat,
+      matMul(
+        matTranslate(m.baseHalfW - dustShiftX, dustShiftY, 0),
+        matRotZ(dustRad)
+      )
+    );
+    allSlabs.push({
+      x0: 0,
+      x1: m.dustW,
+      y0: 0,
+      y1: m.T,
+      z0: -m.wallH + (m.T + 0.15) * pDust,
+      z1: -dustBotTrim,
+      m: backDustRMat,
+      color: flapCol,
+      edgeColor: '#B45309',
+      partGroup: 'flap',
+      objectName: 'REFT_01_DustFlaps',
+      uvFaces: makeReftUv(m.xBaseRight, m.xBaseRight + m.dustW, m.yBackEnd + m.dustInsetTop, m.yBaseTop - m.dustInsetTop),
+    });
+
+    // 4. Left & Right Roll-End Side Wings (trap & lock the 4 folded Dust Flaps inside double walls via 4 Base Slots)
+    const wingZ0 = -m.baseHalfD + m.wallTrimZ;
+    const wingZ1 = m.baseHalfD - m.wallTrimZ;
+    const innerWingZ0 = -m.baseHalfD + m.innerWingTrimZ;
+    const innerWingZ1 = m.baseHalfD - m.innerWingTrimZ;
+    const tabTrim = 0.6;
+    const tabSeatRetract = easeInOut((pSideInner - 0.85) / 0.15);
+    const activeTabDepth =
+      m.tabDepth - Math.max(0, m.tabDepth - (m.T + 0.35)) * tabSeatRetract;
+
+    const buildRollWing = (side: -1 | 1) => {
+      const outerHingeX = side * m.baseHalfW;
+      const outerMat = matMul(matTranslate(outerHingeX, 0, 0), matRotZ(side * sideOuterRad));
+      allSlabs.push({
+        x0: side < 0 ? -m.wallH : m.T * pSideOuter,
+        x1: side < 0 ? -m.T * pSideOuter : m.wallH,
+        y0: 0,
+        y1: m.T,
+        z0: wingZ0,
+        z1: wingZ1,
+        m: outerMat,
+        color: boardCol,
+        edgeColor: boardEdge,
+        partGroup: 'base',
+        objectName: side < 0 ? 'REFT_01_LeftWing' : 'REFT_01_RightWing',
+        uvFaces:
+          side < 0
+            ? makeReftUv(m.xLRoll1, m.xBaseLeft, m.yBaseTop + m.wallTrimZ, m.yBaseBot - m.wallTrimZ)
+            : makeReftUv(m.xBaseRight, m.xRRoll1, m.yBaseTop + m.wallTrimZ, m.yBaseBot - m.wallTrimZ),
+      });
+      allHinges.push({
+        a: { x: outerHingeX, y: m.T, z: wingZ0 },
+        b: { x: outerHingeX, y: m.T, z: wingZ1 },
+        m: matIdentity(),
+        color: '#2563EB',
+      });
+
+      const bridgeHingeX = side * m.wallH;
+      const bridgeMat = matMul(
+        outerMat,
+        matMul(matTranslate(bridgeHingeX, 0, 0), matRotZ(side * sideBridgeRad))
+      );
+      const bridgePtsXZ: Array<[number, number]> =
+        side < 0
+          ? [
+              [-m.rollBridge, innerWingZ0],
+              [0, wingZ0],
+              [0, wingZ1],
+              [-m.rollBridge, innerWingZ1],
+            ]
+          : [
+              [0, wingZ0],
+              [m.rollBridge, innerWingZ0],
+              [m.rollBridge, innerWingZ1],
+              [0, wingZ1],
+            ];
+      allSlabs.push(
+        makeCwPolySlab({
+          ptsXZ: bridgePtsXZ,
+          m: bridgeMat,
+          color: innerCol,
+          edgeColor: boardEdge,
+          partGroup: 'base',
+          objectName: side < 0 ? 'REFT_01_LeftWing' : 'REFT_01_RightWing',
+        })
+      );
+
+      const innerHingeX = side * m.rollBridge;
+      const innerMat = matMul(
+        bridgeMat,
+        matMul(matTranslate(innerHingeX, 0, 0), matRotZ(side * sideInnerRad))
+      );
+      allSlabs.push({
+        x0: side < 0 ? -m.innerSideH : m.T * pSideInner,
+        x1: side < 0 ? -m.T * pSideInner : m.innerSideH,
+        y0: 0,
+        y1: m.T,
+        z0: innerWingZ0,
+        z1: innerWingZ1,
+        m: innerMat,
+        color: innerCol,
+        edgeColor: boardEdge,
+        partGroup: 'base',
+        objectName: side < 0 ? 'REFT_01_LeftWing' : 'REFT_01_RightWing',
+      });
+
+      // 2 Locking Tabs aligned 1:1 with the 2 Base Slots on each side
+      for (const [sz0, sz1] of [
+        [m.slot1Z0 + tabTrim, m.slot1Z1 - tabTrim],
+        [m.slot2Z0 + tabTrim, m.slot2Z1 - tabTrim],
+      ]) {
+        allSlabs.push({
+          x0: side < 0 ? -m.innerSideH - activeTabDepth : m.innerSideH,
+          x1: side < 0 ? -m.innerSideH : m.innerSideH + activeTabDepth,
+          y0: 0,
+          y1: m.T,
+          z0: sz0,
+          z1: sz1,
+          m: innerMat,
+          color: flapCol,
+          edgeColor: '#B45309',
+          partGroup: 'flap',
+          objectName: 'REFT_01_LockTabs',
+        });
+      }
+    };
+    buildRollWing(-1);
+    buildRollWing(1);
+
+    // 5. Top Lid (spans over Front Wall: lidDepth = baseD + T), Lid Side Dust Flaps, Front Tuck Panel & 2 Front Locking Tabs
+    const lidMat = matMul(
+      backMat,
+      matMul(matTranslate(0, 0, -m.wallH - m.T * pLid), matRotX(lidRad))
+    );
+    const lidSlab: SlabSpec = {
+      x0: -m.baseHalfW,
+      x1: m.baseHalfW,
+      y0: 0,
+      y1: m.T,
+      z0: -m.lidDepth,
+      z1: 0,
+      m: lidMat,
+      color: lidCol,
+      edgeColor: lidEdge,
+      partGroup: 'lid',
+      objectName: 'REFT_01_TopLid',
+      uvFaces: makeReftUv(m.xBaseLeft, m.xBaseRight, m.yLidEnd, m.yBackEnd),
+    };
+    if (params.windowEnabled && activeWindowPanel === 'top') {
+      attachWindowCutoutToSlab(lidSlab, params, m.baseW, m.lidDepth, {
+        cx: 0,
+        cz: -m.lidDepth / 2,
+        invertZ: false,
+      });
+    }
+    allSlabs.push(lidSlab);
+    allHinges.push({
+      a: { x: -m.baseHalfW, y: 0, z: -m.wallH },
+      b: { x: m.baseHalfW, y: 0, z: -m.wallH },
+      m: backMat,
+      color: '#2563EB',
+    });
+
+    // Lid Side Dust Flaps: fold 90 deg inward AFTER Cherry/Front Locks fold, then slide inside rolled side walls when lid closes
+    const earFrontClear = 2 * m.T + 0.5;
+    const earBackClear = m.T + 0.5;
+    const earTopCornerR = Math.min(4.5, m.earW * 0.28);
+    const earBotCornerR = Math.min(12, m.earW * 0.6, m.lidDepth * 0.14);
+    const pEarLift = easeInOut(Math.min(1, pEar / 0.35));
+    const pEarSlide = easeInOut((pEar - 0.38) / 0.62);
+    const earShiftY = m.T * pEarLift;
+    const earShiftX =
+      -m.T * Math.sin(earRad) * (1 - pEarSlide) + (m.rollBridge + 0.35) * pEarSlide;
+
+    const leftEarPolyXZ = sampleXZFillet(
+      [
+        [0, -earBackClear],
+        [-m.earW, -earBackClear - m.earShoulder],
+        [-m.earW, -m.lidDepth + earFrontClear + m.earTopDrop],
+        [0, -m.lidDepth + earFrontClear],
+      ],
+      [0, earBotCornerR, earTopCornerR, 0],
+      6
+    );
+    const leftEarMat = matMul(
+      lidMat,
+      matMul(
+        matTranslate(-m.baseHalfW + earShiftX, earShiftY, 0),
+        matRotZ(-earRad)
+      )
+    );
+    allSlabs.push(
+      makeCwPolySlab({
+        ptsXZ: leftEarPolyXZ,
+        m: leftEarMat,
+        color: flapCol,
+        edgeColor: lidEdge,
+        partGroup: 'lid',
+        objectName: 'REFT_01_LidDustFlaps',
+        uvTop: leftEarPolyXZ.map(([x, z]) => toReftUv(m.xBaseLeft + x, m.yBackEnd + z)),
+        wrapTarget: 'carton',
+      })
+    );
+
+    const rightEarPolyXZ = sampleXZFillet(
+      [
+        [0, -m.lidDepth + earFrontClear],
+        [m.earW, -m.lidDepth + earFrontClear + m.earTopDrop],
+        [m.earW, -earBackClear - m.earShoulder],
+        [0, -earBackClear],
+      ],
+      [0, earTopCornerR, earBotCornerR, 0],
+      6
+    );
+    const rightEarMat = matMul(
+      lidMat,
+      matMul(
+        matTranslate(m.baseHalfW - earShiftX, earShiftY, 0),
+        matRotZ(earRad)
+      )
+    );
+    allSlabs.push(
+      makeCwPolySlab({
+        ptsXZ: rightEarPolyXZ,
+        m: rightEarMat,
+        color: flapCol,
+        edgeColor: lidEdge,
+        partGroup: 'lid',
+        objectName: 'REFT_01_LidDustFlaps',
+        uvTop: rightEarPolyXZ.map(([x, z]) => toReftUv(m.xBaseRight + x, m.yBackEnd + z)),
+        wrapTarget: 'carton',
+      })
+    );
+
+    // Front Tuck Panel: folds 90 deg down OVER the Front Wall exterior (World Z in [baseHalfD, baseHalfD + T])
+    const flapL = isCherry ? -m.cherryHingeX : -m.baseHalfW + m.frontFlapInset;
+    const flapR = isCherry ? m.cherryHingeX : m.baseHalfW - m.frontFlapInset;
+    const frontFlapMat = matMul(
+      lidMat,
+      matMul(matTranslate(0, 0, -m.lidDepth), matRotX(frontFlapRad))
+    );
+    const frontFlapSlab: SlabSpec = {
+      x0: flapL,
+      x1: flapR,
+      y0: 0,
+      y1: m.T,
+      z0: -m.frontFlapH,
+      z1: -m.T * easeInOut(Math.min(1, pFrontFlap / 0.35)),
+      m: frontFlapMat,
+      color: lidCol,
+      edgeColor: lidEdge,
+      partGroup: 'lid',
+      objectName: 'REFT_01_FrontFlap',
+      uvFaces: makeReftUv(flapL, flapR, m.yFrontFlapEnd, m.yLidEnd),
+    };
+    if (params.windowEnabled && activeWindowPanel === 'front') {
+      attachWindowCutoutToSlab(frontFlapSlab, params, m.baseW, m.wallH, {
+        cx: 0,
+        cz: -(m.wallH / 2 + m.T),
+        invertZ: false,
+      });
+    }
+    allSlabs.push(frontFlapSlab);
+    allHinges.push({
+      a: { x: flapL, y: 0, z: -m.lidDepth },
+      b: { x: flapR, y: 0, z: -m.lidDepth },
+      m: lidMat,
+      color: '#2563EB',
+    });
+
+    // 2 Cherry Lock Side Wings OR 2 Front Locking Tabs: fold 90 deg inward cleanly BEFORE Lid Dust Flaps
+    const pLockLift = easeInOut(Math.min(1, pFrontLock / 0.35));
+    const pLockSlide = easeInOut((pFrontLock - 0.38) / 0.62);
+    const lockShiftY = m.T * pLockLift;
+    const lockOutwardClear = -m.T * Math.sin(frontLockRad) * (1 - pLockSlide);
+    if (isCherry) {
+      const yCherryTop = m.yLidEnd - m.cherryTopClear;
+      const cherryShR = Math.min(
+        3.5,
+        m.cherryLockW * 0.22,
+        Math.max(2.0, (yCherryTop - m.yFrontFlapEnd) * 0.22)
+      );
+      const cherryArcH = Math.max(2, m.frontFlapH - m.cherryTopClear - cherryShR);
+
+      const leftCherryPolyXZ: Array<[number, number]> = [
+        [0, -m.cherryTopClear],
+        [-m.cherryLockW + cherryShR, -m.cherryTopClear],
+      ];
+      for (let i = 1; i <= 4; i++) {
+        const ang = Math.PI / 2 + (Math.PI / 2) * (i / 4);
+        leftCherryPolyXZ.push([
+          -m.cherryLockW + cherryShR + cherryShR * Math.cos(ang),
+          -m.cherryTopClear - cherryShR + cherryShR * Math.sin(ang),
+        ]);
+      }
+      for (let i = 1; i <= 10; i++) {
+        const t = (Math.PI / 2) * (i / 10);
+        leftCherryPolyXZ.push([
+          -m.cherryLockW * Math.cos(t),
+          -m.cherryTopClear - cherryShR - cherryArcH * Math.sin(t),
+        ]);
+      }
+      const leftCherryMat = matMul(
+        frontFlapMat,
+        matMul(
+          matTranslate(-m.cherryHingeX + lockOutwardClear, lockShiftY, 0),
+          matRotZ(-frontLockRad)
+        )
+      );
+      allSlabs.push(
+        makeCwPolySlab({
+          ptsXZ: leftCherryPolyXZ,
+          m: leftCherryMat,
+          color: flapCol,
+          edgeColor: lidEdge,
+          partGroup: 'flap',
+          objectName: 'REFT_01_CherryLocks',
+          uvTop: leftCherryPolyXZ.map(([x, z]) => toReftUv(-m.cherryHingeX + x, m.yLidEnd + z)),
+          wrapTarget: 'carton',
+        })
+      );
+      allHinges.push({
+        a: { x: -m.cherryHingeX, y: m.T, z: -m.frontFlapH },
+        b: { x: -m.cherryHingeX, y: m.T, z: -m.cherryTopClear },
+        m: frontFlapMat,
+        color: '#2563EB',
+      });
+
+      const rightCherryPolyXZ: Array<[number, number]> = [[0, -m.frontFlapH]];
+      for (let i = 1; i <= 10; i++) {
+        const t = (Math.PI / 2) * (1 - i / 10);
+        rightCherryPolyXZ.push([
+          m.cherryLockW * Math.cos(t),
+          -m.cherryTopClear - cherryShR - cherryArcH * Math.sin(t),
+        ]);
+      }
+      for (let i = 1; i <= 4; i++) {
+        const ang = (Math.PI / 2) * (i / 4);
+        rightCherryPolyXZ.push([
+          m.cherryLockW - cherryShR + cherryShR * Math.cos(ang),
+          -m.cherryTopClear - cherryShR + cherryShR * Math.sin(ang),
+        ]);
+      }
+      rightCherryPolyXZ.push([0, -m.cherryTopClear]);
+      const rightCherryMat = matMul(
+        frontFlapMat,
+        matMul(
+          matTranslate(m.cherryHingeX - lockOutwardClear, lockShiftY, 0),
+          matRotZ(frontLockRad)
+        )
+      );
+      allSlabs.push(
+        makeCwPolySlab({
+          ptsXZ: rightCherryPolyXZ,
+          m: rightCherryMat,
+          color: flapCol,
+          edgeColor: lidEdge,
+          partGroup: 'flap',
+          objectName: 'REFT_01_CherryLocks',
+          uvTop: rightCherryPolyXZ.map(([x, z]) => toReftUv(m.cherryHingeX + x, m.yLidEnd + z)),
+          wrapTarget: 'carton',
+        })
+      );
+      allHinges.push({
+        a: { x: m.cherryHingeX, y: m.T, z: -m.frontFlapH },
+        b: { x: m.cherryHingeX, y: m.T, z: -m.cherryTopClear },
+        m: frontFlapMat,
+        color: '#2563EB',
+      });
+    } else {
+      const frontLockMat = matMul(
+        frontFlapMat,
+        matMul(
+          matTranslate(0, lockShiftY, -m.frontFlapH + lockOutwardClear),
+          matRotX(frontLockRad)
+        )
+      );
+      const tabTipR = Math.min(3.5, m.frontLockTabDepth * 0.55, m.frontLockTabW * 0.2);
+      for (const slotCenterX of [-m.frontSlotCenterX, m.frontSlotCenterX]) {
+        const tabL = slotCenterX - m.frontLockTabW / 2;
+        const tabR = slotCenterX + m.frontLockTabW / 2;
+        const tabPolyXZ = sampleXZFillet(
+          [
+            [tabL, 0],
+            [tabL + 0.8, -m.frontLockTabDepth],
+            [tabR - 0.8, -m.frontLockTabDepth],
+            [tabR, 0],
+          ],
+          [0, tabTipR, tabTipR, 0],
+          5
+        );
+        allSlabs.push(
+          makeCwPolySlab({
+            ptsXZ: tabPolyXZ,
+            m: frontLockMat,
+            color: flapCol,
+            edgeColor: lidEdge,
+            partGroup: 'flap',
+            objectName: 'REFT_01_FrontLockTabs',
+            uvTop: tabPolyXZ.map(([x, z]) => toReftUv(x, m.yFrontFlapEnd + z)),
+            wrapTarget: 'carton',
+          })
+        );
+        allHinges.push({
+          a: { x: tabL, y: m.T, z: -m.frontFlapH },
+          b: { x: tabR, y: m.T, z: -m.frontFlapH },
+          m: frontFlapMat,
+          color: '#2563EB',
+        });
+      }
+    }
+
+    // Compartment seats cleanly behind Front Lock pocket (52..63%)
+    const compPadX = -(m.totalW * 0.5 + params.length * 0.5 + 32);
+    const compPos = stagedPickPlace(
+      simProgress,
+      52,
+      55,
+      60,
+      63,
+      { x: compPadX, y: 0, z: -m.frontLockClear / 2 },
+      { x: 0, y: m.T, z: -m.frontLockClear / 2 },
+      m.wallH + 30
+    );
+
+    return {
+      slabs: allSlabs,
+      hinges: allHinges,
+      sceneScaleRef: Math.max(m.totalW * 0.88, m.totalH * 0.72, 260),
+      wallFoldRad: sideOuterRad,
+      flapFoldRad: dustRad,
+      cavityRootTransform: matTranslate(compPos.x, compPos.y, compPos.z),
+      compartmentSeatProgress: compPos.pDown,
+    };
+  }
+
+  if (params.style === 'gable') {
+    const m = computeGableMetrics(params);
+    const gT = m.T;
+
+    // Clash-free sequential fold hierarchy (0..100%):
+    // 1. Glue flap tucks inward first (0..8%) before Left wall sweeps cleanly over it (16..24%)
+    // 2. Box stands upright (22..32%)
+    // 3. Bottom flaps close strictly layered: Side flaps (32..38%) -> Back main (38..43%) -> Front main (43..48%)
+    // 4. Compartment seats into open top (48..60%)
+    // 5. Front & Back sloped roofs meet at ridge (60..76%) while handle panels stand upright back-to-back (62..78%)
+    // 6. Side end triangles fold inward LAST (78..98%), sliding tall vertical slits cleanly over BOTH lock horns
+    const pGlue = easeInOut(simProgress / 8);
+    const pRight = easeInOut((simProgress - 2) / 8);
+    const pBack = easeInOut((simProgress - 8) / 8);
+    const pLeft = easeInOut((simProgress - 16) / 8);
+    const pStand = easeInOut((simProgress - 22) / 10);
+    const pBotSide = easeInOut((simProgress - 32) / 6);
+    const pBotMainBack = easeInOut((simProgress - 38) / 5);
+    const pBotMainFront = easeInOut((simProgress - 43) / 5);
+    const pRoof = easeInOut((simProgress - 60) / 16);
+    const pHandle = easeInOut((simProgress - 62) / 16);
+    const pEndTri = easeInOut((simProgress - 78) / 20);
+
+    const rightRad = pRight * (Math.PI / 2);
+    const backRad = pBack * (Math.PI / 2);
+    const leftRad = pLeft * (Math.PI / 2);
+    const glueRad = pGlue * (Math.PI / 2);
+    const standRad = pStand * (Math.PI / 2);
+    const botSideRad = pBotSide * (Math.PI / 2);
+    const botMainBackRad = pBotMainBack * (Math.PI / 2);
+    const botMainFrontRad = pBotMainFront * (Math.PI / 2);
+
+    // Roof inward run leaves >= 2*T + 0.24mm clearance between Front & Back handle inner faces
+    const effHalfRun = Math.max(4, m.pSide / 2 - gT - 0.12);
+    const effRoofTiltRad = Math.asin(Math.min(0.99, effHalfRun / Math.max(1, m.gableSlant)));
+    const effEndTiltRad = Math.atan2(Math.max(2, m.roofTaper - 0.15), m.gableRise);
+    const roofFoldRad = effRoofTiltRad * pRoof;
+    const handleFoldRad = effRoofTiltRad * pHandle;
+    const endTriFoldRad = effEndTiltRad * pEndTri;
+
+    const bodyZ0 = -m.bodyH / 2;
+    const bodyZ1 = m.bodyH / 2;
+
+    const cartonCol = '#F1F5F9';
+    const cartonEdge = '#475569';
+    const roofCol = '#E2E8F0';
+    const handleCol = '#DBEAFE';
+    const handleEdge = '#1D4ED8';
+    const rootTransform = matMul(matTranslate(0, 0, (m.pSide / 2) * pStand), matRotX(standRad));
+
+    const toGableUv = (xMm: number, yMm: number): [number, number] => [
+      (xMm + m.totalW / 2) / m.totalW,
+      (yMm + m.totalH / 2) / m.totalH,
+    ];
+    const makeGableUv = (
+      u0: number,
+      u1: number,
+      v0: number,
+      v1: number
+    ): Partial<Record<1, FaceUvSpec>> => ({
+      1: {
+        target: 'carton',
+        corners: [
+          toGableUv(u0, v0),
+          toGableUv(u0, v1),
+          toGableUv(u1, v1),
+          toGableUv(u1, v0),
+        ],
+      },
+    });
+
+    const sampleGableFillet = (
+      pts: Array<[number, number]>,
+      radii: number[],
+      closed: boolean,
+      arcSteps = 6
+    ): Array<[number, number]> => {
+      const n = pts.length;
+      if (n < 3) return pts;
+      const out: Array<[number, number]> = [];
+      for (let i = 0; i < n; i++) {
+        const p = pts[i];
+        const r = radii[i] ?? 0;
+        if (r <= 0.05 || (!closed && (i === 0 || i === n - 1))) {
+          out.push(p);
+          continue;
+        }
+        const prev = pts[(i - 1 + n) % n];
+        const next = pts[(i + 1) % n];
+        const v1x = prev[0] - p[0];
+        const v1y = prev[1] - p[1];
+        const v2x = next[0] - p[0];
+        const v2y = next[1] - p[1];
+        const l1 = Math.hypot(v1x, v1y);
+        const l2 = Math.hypot(v2x, v2y);
+        if (l1 < 1e-4 || l2 < 1e-4) {
+          out.push(p);
+          continue;
+        }
+        const u1x = v1x / l1;
+        const u1y = v1y / l1;
+        const u2x = v2x / l2;
+        const u2y = v2y / l2;
+        const theta = Math.acos(Math.max(-1, Math.min(1, u1x * u2x + u1y * u2y)));
+        if (theta < 0.02 || theta > Math.PI - 0.02) {
+          out.push(p);
+          continue;
+        }
+        const halfTan = Math.tan(theta / 2);
+        const d = Math.min(0.45 * Math.min(l1, l2), r / halfTan);
+        const rEff = d * halfTan;
+        const t1x = p[0] + u1x * d;
+        const t1y = p[1] + u1y * d;
+        const bx = u1x + u2x;
+        const by = u1y + u2y;
+        const bLen = Math.hypot(bx, by) || 1;
+        const distC = rEff / Math.sin(theta / 2);
+        const fcx = p[0] + (bx / bLen) * distC;
+        const fcy = p[1] + (by / bLen) * distC;
+        const a1 = Math.atan2(t1y - fcy, t1x - fcx);
+        let diff = Math.atan2(p[1] + u2y * d - fcy, p[0] + u2x * d - fcx) - a1;
+        while (diff <= -Math.PI) diff += 2 * Math.PI;
+        while (diff > Math.PI) diff -= 2 * Math.PI;
+        for (let s = 0; s <= arcSteps; s++) {
+          const ang = a1 + (diff * s) / arcSteps;
+          out.push([fcx + Math.cos(ang) * rEff, fcy + Math.sin(ang) * rEff]);
+        }
+      }
+      return out;
+    };
+
+    // Builds an XZ-planar polygon slab extruded downward (top=0 outer/+Y face, bot=-T inner face) directly from sheet pts
+    const makeSheetPolySlab = (opts: {
+      sheetPts: Array<[number, number]>;
+      xRef: number;
+      yRef: number;
+      m: Mat4;
+      color: string;
+      edgeColor: string;
+      partGroup: SlabSpec['partGroup'];
+      objectName: string;
+    }): SlabSpec => {
+      let ring = opts.sheetPts.map(([sx, sy]) => ({
+        xz: [sx - opts.xRef, sy - opts.yRef] as [number, number],
+        uv: toGableUv(sx, sy),
+      }));
+      // Ensure CCW in (x, z) so (p1-p0)x(p2-p0) points +Y outward on top(y=0)
+      let area2 = 0;
+      for (let i = 0; i < ring.length; i++) {
+        const a = ring[i].xz;
+        const b = ring[(i + 1) % ring.length].xz;
+        area2 += a[0] * b[1] - b[0] * a[1];
+      }
+      if (area2 > 0) {
+        ring = [...ring].reverse();
+      }
+      const topPts = ring.map((r) => ({ x: r.xz[0], y: 0, z: r.xz[1] }));
+      const botPts = ring.map((r) => ({ x: r.xz[0], y: -gT, z: r.xz[1] }));
+      const uvTop = ring.map((r) => r.uv);
+      let x0 = Infinity;
+      let z0 = Infinity;
+      let x1 = -Infinity;
+      let z1 = -Infinity;
+      for (const p of topPts) {
+        if (p.x < x0) x0 = p.x;
+        if (p.z < z0) z0 = p.z;
+        if (p.x > x1) x1 = p.x;
+        if (p.z > z1) z1 = p.z;
+      }
+      return {
+        x0,
+        x1,
+        y0: -gT,
+        y1: 0,
+        z0,
+        z1,
+        m: opts.m,
+        color: opts.color,
+        edgeColor: opts.edgeColor,
+        partGroup: opts.partGroup,
+        objectName: opts.objectName,
+        poly3D: {
+          bot: botPts,
+          top: topPts,
+          uvTop,
+          wrapTarget: 'carton',
+        },
+      };
+    };
+
+    const frontMidSheetX = (m.x1 + m.x2) / 2;
+    const sheetMidBodyY = (m.yEavesTop + m.yBotCrease) / 2;
+
+    // 1. Front Wall Panel (with optional front preview window)
+    const frontWallSlab: SlabSpec = {
+      x0: -m.pMain / 2,
+      x1: m.pMain / 2,
+      y0: -gT,
+      y1: 0,
+      z0: bodyZ0,
+      z1: bodyZ1,
+      m: rootTransform,
+      color: cartonCol,
+      edgeColor: cartonEdge,
+      partGroup: 'base',
+      objectName: 'GABLE_01_Front',
+      uvFaces: makeGableUv(m.x1, m.x2, m.yEavesTop, m.yBotCrease),
+    };
+    if (params.windowEnabled && (params.windowPanel ?? getDefaultWindowPanel(params.style)) === 'front') {
+      attachWindowCutoutToSlab(frontWallSlab, params, m.pMain, m.bodyH, {
+        cx: 0,
+        cz: 0,
+      });
+    }
+    allSlabs.push(frontWallSlab);
+
+    // 2. Side Glue Flap (Left edge of Front, folds inside Left Wall)
+    if (m.glueLap > 0) {
+      const glueMat = matMul(
+        rootTransform,
+        matMul(
+          matTranslate(-m.pMain / 2 + (gT + 0.05) * pGlue, -gT * pGlue, 0),
+          matRotZ(glueRad)
+        )
+      );
+      allSlabs.push(
+        makeSheetPolySlab({
+          sheetPts: [
+            [m.x1, m.yEavesTop],
+            [m.x0, m.yEavesTop + m.glueTaper],
+            [m.x0, m.yBotCrease - m.glueTaper],
+            [m.x1, m.yBotCrease],
+          ],
+          xRef: m.x1,
+          yRef: sheetMidBodyY,
+          m: glueMat,
+          color: flapCol,
+          edgeColor: '#B45309',
+          partGroup: 'flap',
+          objectName: 'GABLE_01_GlueFlap',
+        })
+      );
+      allHinges.push({
+        a: { x: -m.pMain / 2, y: 0, z: bodyZ0 },
+        b: { x: -m.pMain / 2, y: 0, z: bodyZ1 },
+        m: rootTransform,
+        color: '#2563EB',
+      });
+    }
+
+    // 3. Right Side Panel
+    const rightMat = matMul(
+      rootTransform,
+      matMul(matTranslate(m.pMain / 2, 0, 0), matRotZ(-rightRad))
+    );
+    allSlabs.push({
+      x0: 0,
+      x1: m.pSide,
+      y0: -gT,
+      y1: 0,
+      z0: bodyZ0,
+      z1: bodyZ1,
+      m: rightMat,
+      color: cartonCol,
+      edgeColor: cartonEdge,
+      partGroup: 'base',
+      objectName: 'GABLE_01_Right',
+      uvFaces: makeGableUv(m.x2, m.x3, m.yEavesTop, m.yBotCrease),
+    });
+    allHinges.push({
+      a: { x: m.pMain / 2, y: 0, z: bodyZ0 },
+      b: { x: m.pMain / 2, y: 0, z: bodyZ1 },
+      m: rootTransform,
+      color: '#2563EB',
+    });
+
+    // 4. Back Wall Panel
+    const backMat = matMul(
+      rightMat,
+      matMul(matTranslate(m.pSide, 0, 0), matRotZ(-backRad))
+    );
+    allSlabs.push({
+      x0: 0,
+      x1: m.pMain,
+      y0: -gT,
+      y1: 0,
+      z0: bodyZ0,
+      z1: bodyZ1,
+      m: backMat,
+      color: cartonCol,
+      edgeColor: cartonEdge,
+      partGroup: 'base',
+      objectName: 'GABLE_01_Back',
+      uvFaces: makeGableUv(m.x3, m.x4, m.yEavesTop, m.yBotCrease),
+    });
+    allHinges.push({
+      a: { x: m.pSide, y: 0, z: bodyZ0 },
+      b: { x: m.pSide, y: 0, z: bodyZ1 },
+      m: rightMat,
+      color: '#2563EB',
+    });
+
+    // 5. Left Side Panel
+    const leftMat = matMul(
+      backMat,
+      matMul(matTranslate(m.pMain, 0, 0), matRotZ(-leftRad))
+    );
+    allSlabs.push({
+      x0: 0,
+      x1: m.pSide,
+      y0: -gT,
+      y1: 0,
+      z0: bodyZ0,
+      z1: bodyZ1,
+      m: leftMat,
+      color: cartonCol,
+      edgeColor: cartonEdge,
+      partGroup: 'base',
+      objectName: 'GABLE_01_Left',
+      uvFaces: makeGableUv(m.x4, m.x5, m.yEavesTop, m.yBotCrease),
+    });
+    allHinges.push({
+      a: { x: m.pMain, y: 0, z: bodyZ0 },
+      b: { x: m.pMain, y: 0, z: bodyZ1 },
+      m: backMat,
+      color: '#2563EB',
+    });
+
+    // 6. Crash-Lock Bottom Flaps (Front outer face sits flush at y=-bodyH/2; Back & Side tuck cleanly inside)
+    const rightBotMat = matMul(
+      rightMat,
+      matMul(matTranslate(0, 0, bodyZ1 - (2 * gT + 0.04) * pBotSide), matRotX(botSideRad))
+    );
+    allSlabs.push(
+      makeSheetPolySlab({
+        sheetPts: [
+          [m.x2 + 0.4, m.yBotCrease],
+          [m.x3, m.yBotCrease],
+          [m.x3 - m.botSideChamfer, m.yBotSideEdge],
+          [m.x2 + 0.8, m.yBotSideEdge],
+        ],
+        xRef: m.x2,
+        yRef: m.yBotCrease,
+        m: rightBotMat,
+        color: flapCol,
+        edgeColor: '#B45309',
+        partGroup: 'flap',
+        objectName: 'GABLE_01_BottomFlaps',
+      })
+    );
+
+    const leftBotMat = matMul(
+      leftMat,
+      matMul(matTranslate(0, 0, bodyZ1 - (2 * gT + 0.04) * pBotSide), matRotX(botSideRad))
+    );
+    allSlabs.push(
+      makeSheetPolySlab({
+        sheetPts: [
+          [m.x4 + 0.4, m.yBotCrease],
+          [m.x5, m.yBotCrease],
+          [m.x5 - m.botSideChamfer, m.yBotSideEdge],
+          [m.x4 + 0.8, m.yBotSideEdge],
+        ],
+        xRef: m.x4,
+        yRef: m.yBotCrease,
+        m: leftBotMat,
+        color: flapCol,
+        edgeColor: '#B45309',
+        partGroup: 'flap',
+        objectName: 'GABLE_01_BottomFlaps',
+      })
+    );
+
+    const notchMid3 = m.x4 - m.botNotchApexOffsetFromRight;
+    const backBotMat = matMul(
+      backMat,
+      matMul(matTranslate(0, 0, bodyZ1 - (gT + 0.02) * pBotMainBack), matRotX(botMainBackRad))
+    );
+    allSlabs.push(
+      makeSheetPolySlab({
+        sheetPts: [
+          [m.x3, m.yBotCrease],
+          [m.x4, m.yBotCrease],
+          [m.x4 - 0.3, m.yBotMainEdge],
+          [notchMid3 + m.botNotchSpan * 0.5, m.yBotMainEdge],
+          [notchMid3, m.yBotMainEdge - m.botNotchDepth],
+          [notchMid3 - m.botNotchSpan * 0.5, m.yBotMainEdge],
+          [m.x3 + 0.3, m.yBotMainEdge],
+        ],
+        xRef: m.x3,
+        yRef: m.yBotCrease,
+        m: backBotMat,
+        color: roofCol,
+        edgeColor: cartonEdge,
+        partGroup: 'base',
+        objectName: 'GABLE_01_BottomLock',
+      })
+    );
+    allHinges.push({
+      a: { x: m.pMain, y: 0.1, z: 0 },
+      b: { x: notchMid3 - m.x3, y: 0.1, z: m.botMainH - m.botNotchDepth },
+      m: backBotMat,
+      color: '#2563EB',
+    });
+
+    const notchMid1 = m.x2 - m.botNotchApexOffsetFromRight;
+    const frontBotMat = matMul(
+      rootTransform,
+      matMul(matTranslate(0, 0, bodyZ1), matRotX(botMainFrontRad))
+    );
+    allSlabs.push(
+      makeSheetPolySlab({
+        sheetPts: [
+          [m.x1, m.yBotCrease],
+          [m.x2, m.yBotCrease],
+          [m.x2 - 0.3, m.yBotMainEdge],
+          [notchMid1 + m.botNotchSpan * 0.5, m.yBotMainEdge],
+          [notchMid1, m.yBotMainEdge - m.botNotchDepth],
+          [notchMid1 - m.botNotchSpan * 0.5, m.yBotMainEdge],
+          [m.x1 + 0.3, m.yBotMainEdge],
+        ],
+        xRef: frontMidSheetX,
+        yRef: m.yBotCrease,
+        m: frontBotMat,
+        color: roofCol,
+        edgeColor: cartonEdge,
+        partGroup: 'base',
+        objectName: 'GABLE_01_BottomLock',
+      })
+    );
+    allHinges.push({
+      a: { x: m.pMain / 2, y: 0.1, z: 0 },
+      b: { x: notchMid1 - frontMidSheetX, y: 0.1, z: m.botMainH - m.botNotchDepth },
+      m: frontBotMat,
+      color: '#2563EB',
+    });
+
+    // 7. Left & Right Rounded Triangular End Roofs (with vertical handle-locking slits)
+    const buildEndTriangle = (
+      wallMat: Mat4,
+      sheetLeftX: number,
+      sheetRightX: number,
+      objName: string
+    ) => {
+      const triMat = matMul(
+        wallMat,
+        matMul(matTranslate(0, 0, bodyZ0), matRotX(-endTriFoldRad))
+      );
+      const midSheetX = (sheetLeftX + sheetRightX) / 2;
+      const triRaw: Array<[number, number]> = [
+        [sheetLeftX, m.yEavesTop],
+        [sheetRightX, m.yEavesTop],
+        [midSheetX, m.yEavesTop - m.triApexH],
+      ];
+      const triFilleted = sampleGableFillet(triRaw, [0, 0, m.triApexR], true, 6);
+      const triSlab = makeSheetPolySlab({
+        sheetPts: triFilleted,
+        xRef: sheetLeftX,
+        yRef: m.yEavesTop,
+        m: triMat,
+        color: flapCol,
+        edgeColor: '#B45309',
+        partGroup: 'flap',
+        objectName: objName,
+      });
+      triSlab.rectHoles = [
+        {
+          x: m.pSide / 2,
+          z: -m.triSlotDistFromEaves - m.triSlotH / 2,
+          w: m.triSlotW,
+          d: m.triSlotH,
+        },
+      ];
+      allSlabs.push(triSlab);
+      allHinges.push({
+        a: { x: 0, y: 0, z: bodyZ0 },
+        b: { x: m.pSide, y: 0, z: bodyZ0 },
+        m: wallMat,
+        color: '#2563EB',
+      });
+    };
+
+    buildEndTriangle(rightMat, m.x2, m.x3, 'GABLE_01_EndTriangleR');
+    buildEndTriangle(leftMat, m.x4, m.x5, 'GABLE_01_EndTriangleL');
+
+    // 8. Front & Back Sloped Roofs + Handle Panels (with Pill Cutout & Locking Ears)
+    const buildRoofAndHandle = (
+      wallMat: Mat4,
+      panelL: number,
+      panelR: number,
+      xRef: number,
+      isFront: boolean
+    ) => {
+      const roofMat = matMul(
+        wallMat,
+        matMul(matTranslate(0, 0, bodyZ0), matRotX(-roofFoldRad))
+      );
+      const ridgeL = panelL + m.roofTaper;
+      const ridgeR = panelR - m.roofTaper;
+      const roofSlab = makeSheetPolySlab({
+        sheetPts: [
+          [panelL, m.yEavesTop],
+          [panelR, m.yEavesTop],
+          [ridgeR, m.yRidgeTop],
+          [ridgeL, m.yRidgeTop],
+        ],
+        xRef,
+        yRef: m.yEavesTop,
+        m: roofMat,
+        color: roofCol,
+        edgeColor: cartonEdge,
+        partGroup: 'lid',
+        objectName: isFront ? 'GABLE_01_FrontRoof' : 'GABLE_01_BackRoof',
+      });
+
+      if (
+        isFront &&
+        params.windowEnabled &&
+        (params.windowPanel ?? getDefaultWindowPanel(params.style)) === 'top'
+      ) {
+        attachWindowCutoutToSlab(roofSlab, params, m.ridgeW, m.gableSlant, {
+          cx: 0,
+          cz: -m.gableSlant / 2,
+        });
+      }
+      allSlabs.push(roofSlab);
+      allHinges.push({
+        a: { x: panelL - xRef, y: 0, z: bodyZ0 },
+        b: { x: panelR - xRef, y: 0, z: bodyZ0 },
+        m: wallMat,
+        color: '#2563EB',
+      });
+
+      // Carry Handle Panel hinged at Ridge (bold rounded lock horns match reference dieline)
+      const handleMat = matMul(
+        roofMat,
+        matMul(matTranslate(0, 0, -m.gableSlant), matRotX(handleFoldRad))
+      );
+      const hornBaseY = m.yRidgeTop - m.hornShoulderH;
+      const handleRaw: Array<[number, number]> = [
+        [ridgeL, m.yRidgeTop],
+        [ridgeR, m.yRidgeTop],
+        [ridgeR, hornBaseY],
+        [ridgeR + m.earStepOut, m.yHandleTop],
+        [ridgeR - m.notchInset, m.yHandleBar],
+        [ridgeL + m.notchInset, m.yHandleBar],
+        [ridgeL - m.earStepOut, m.yHandleTop],
+        [ridgeL, hornBaseY],
+      ];
+      const handleRadii = [0, 0, 1.8, 3.8, 2.2, 2.2, 3.8, 1.8];
+      const handleFilleted = sampleGableFillet(handleRaw, handleRadii, true, 6);
+      const handleSlab = makeSheetPolySlab({
+        sheetPts: handleFilleted,
+        xRef,
+        yRef: m.yRidgeTop,
+        m: handleMat,
+        color: handleCol,
+        edgeColor: handleEdge,
+        partGroup: 'lid',
+        objectName: isFront ? 'GABLE_01_FrontHandle' : 'GABLE_01_BackHandle',
+      });
+      handleSlab.rectHoles = [
+        {
+          x: (panelL + panelR) / 2 - xRef,
+          z: -m.handHoleCenterOffset,
+          w: m.handHoleW,
+          d: m.handHoleH,
+          r: m.handHoleR,
+        },
+      ];
+      allSlabs.push(handleSlab);
+      allHinges.push({
+        a: { x: ridgeL - xRef, y: 0, z: -m.gableSlant },
+        b: { x: ridgeR - xRef, y: 0, z: -m.gableSlant },
+        m: roofMat,
+        color: '#2563EB',
+      });
+    };
+
+    buildRoofAndHandle(rootTransform, m.x1, m.x2, frontMidSheetX, true);
+    buildRoofAndHandle(backMat, m.x3, m.x4, m.x3, false);
+
+    // 9. Compartment Insert Pick & Place (seats cleanly while roof is open: 48..60%)
+    const compPadX = -(m.totalW * 0.5 + params.length * 0.5 + 32);
+    const compPos = stagedPickPlace(
+      simProgress,
+      48,
+      52,
+      56,
+      60,
+      { x: compPadX, y: -m.bodyH / 2 + 3 * gT + 0.12, z: 0 },
+      { x: 0, y: -m.bodyH / 2 + 3 * gT + 0.12, z: 0 },
+      m.bodyH / 2 + 28
+    );
+
+    return {
+      slabs: allSlabs,
+      hinges: allHinges,
+      sceneScaleRef: Math.max(m.totalW * 0.72, m.bodyH + m.gableRise + m.handleH + 80, 260),
+      wallFoldRad: Math.max(rightRad, leftRad),
+      flapFoldRad: roofFoldRad,
+      cavityRootTransform: matTranslate(compPos.x, compPos.y, compPos.z),
+      compartmentSeatProgress: compPos.pDown,
+    };
+  }
+
   if (params.style === 'telescoping') {
     const baseOuterL = params.length + 2 * T;
     const baseOuterW = params.width + 2 * T;
@@ -2333,6 +3832,27 @@ export function buildBox3DScene(
       wrapTurnIn: params.wrapTurnIn,
       isFlippedLid: true,
     });
+    if (params.windowEnabled) {
+      const lidOuterL = lidInnerL + 2 * T;
+      const lidOuterW = lidInnerW + 2 * T;
+      const lidWallH = params.lidHeight + T;
+      const activeWinPanel = params.windowPanel ?? getDefaultWindowPanel(params.style);
+      const targetSlab = lidTray.slabs.find((_, i) => i === (activeWinPanel === 'top' ? 0 : 2));
+      if (targetSlab) {
+        if (activeWinPanel === 'top') {
+          attachWindowCutoutToSlab(targetSlab, params, lidOuterL, lidOuterW, {
+            cx: 0,
+            cz: 0,
+            invertZ: true,
+          });
+        } else {
+          attachWindowCutoutToSlab(targetSlab, params, lidOuterL, lidWallH, {
+            cx: 0,
+            cz: lidWallH / 2,
+          });
+        }
+      }
+    }
     allSlabs.push(...lidTray.slabs);
     allHinges.push(...lidTray.hinges);
 
@@ -2485,6 +4005,27 @@ export function buildBox3DScene(
       wrapTurnIn: params.wrapTurnIn,
       isFlippedLid: true,
     });
+    if (params.windowEnabled) {
+      const shOuterL = baseInnerL + 2 * T;
+      const shOuterW = baseInnerW + 2 * T;
+      const shLidWallH = params.lidHeight + T;
+      const activeWinPanel = params.windowPanel ?? getDefaultWindowPanel(params.style);
+      const targetSlab = lidTray.slabs.find((_, i) => i === (activeWinPanel === 'top' ? 0 : 2));
+      if (targetSlab) {
+        if (activeWinPanel === 'top') {
+          attachWindowCutoutToSlab(targetSlab, params, shOuterL, shOuterW, {
+            cx: 0,
+            cz: 0,
+            invertZ: true,
+          });
+        } else {
+          attachWindowCutoutToSlab(targetSlab, params, shOuterL, shLidWallH, {
+            cx: 0,
+            cz: shLidWallH / 2,
+          });
+        }
+      }
+    }
     allSlabs.push(...lidTray.slabs);
     allHinges.push(...lidTray.hinges);
 
@@ -2657,7 +4198,7 @@ export function buildBox3DScene(
       caseRoot,
       matMul(matTranslate(0, 0, -coverW / 2 - hinge1Span), matRotX(spineAngle))
     );
-    allSlabs.push({
+    const spineSlab: SlabSpec = {
       x0: -coverL / 2,
       x1: coverL / 2,
       y0: 0,
@@ -2680,7 +4221,15 @@ export function buildBox3DScene(
           ],
         },
       },
-    });
+    };
+    if (params.windowEnabled && (params.windowPanel ?? getDefaultWindowPanel(params.style)) === 'front') {
+      attachWindowCutoutToSlab(spineSlab, params, coverL, spineW, {
+        cx: 0,
+        cz: -spineW / 2,
+        invertZ: true,
+      });
+    }
+    allSlabs.push(spineSlab);
 
     // Joined Hinge Liner #2 (Spine <-> FrontCover): tracks exact vector from Spine outer edge to FrontCover hinge
     const frontAngle = pFrontCover * (Math.PI / 2);
@@ -2719,7 +4268,7 @@ export function buildBox3DScene(
       spineMat,
       matMul(matTranslate(0, h2Dy, -spineW - h2Dz), matRotX(frontAngle))
     );
-    allSlabs.push({
+    const magFrontLidSlab: SlabSpec = {
       x0: -coverL / 2,
       x1: coverL / 2,
       y0: 0,
@@ -2742,7 +4291,15 @@ export function buildBox3DScene(
           ],
         },
       },
-    });
+    };
+    if (params.windowEnabled && (params.windowPanel ?? getDefaultWindowPanel(params.style)) === 'top') {
+      attachWindowCutoutToSlab(magFrontLidSlab, params, coverL, coverW, {
+        cx: 0,
+        cz: -coverW / 2,
+        invertZ: true,
+      });
+    }
+    allSlabs.push(magFrontLidSlab);
 
     // Joined Hinge Liner #3 (FrontCover <-> MagneticFlap)
     const flapAngle = pMagFlap * (Math.PI / 2);
@@ -3092,7 +4649,7 @@ export function buildBox3DScene(
 
   // Right wall: hinged at inner bottom-right corner (+halfInnerL, T), sits strictly between Y = T+eps and Y = T+sleeveInnerH-eps
   const rMat = matMul(sleeveRoot, matMul(matTranslate(halfInnerL, T, 0), matRotZ(sleeveRightFold)));
-  allSlabs.push({
+  const sleeveRightSlab: SlabSpec = {
     x0: sleeveEps * tRight,
     x1: sleeveInnerH - sleeveEps * tTop,
     y0: -T,
@@ -3115,11 +4672,19 @@ export function buildBox3DScene(
         ],
       },
     },
-  });
+  };
+  if (params.windowEnabled && (params.windowPanel ?? getDefaultWindowPanel(params.style)) === 'front') {
+    attachWindowCutoutToSlab(sleeveRightSlab, params, sSideW, sleeveLength, {
+      cx: sleeveInnerH / 2,
+      cz: 0,
+      invertX: true,
+    });
+  }
+  allSlabs.push(sleeveRightSlab);
 
   // Top panel: hinged at Right wall inner top-right corner, expands ±T along X when closed to cap both walls cleanly
   const tMat = matMul(rMat, matMul(matTranslate(sleeveInnerH, 0, 0), matRotZ(sleeveTopFold)));
-  allSlabs.push({
+  const sleeveTopSlab: SlabSpec = {
     x0: -T * tTop,
     x1: sleeveInnerL + T * tTop,
     y0: -T,
@@ -3142,7 +4707,15 @@ export function buildBox3DScene(
         ],
       },
     },
-  });
+  };
+  if (params.windowEnabled && (params.windowPanel ?? getDefaultWindowPanel(params.style)) === 'top') {
+    attachWindowCutoutToSlab(sleeveTopSlab, params, sTopW, sleeveLength, {
+      cx: sleeveInnerL / 2,
+      cz: 0,
+      invertX: true,
+    });
+  }
+  allSlabs.push(sleeveTopSlab);
 
   // Left wall: hinged at inner bottom-left corner (-halfInnerL, T), sits strictly between Y = T+eps and Y = T+sleeveInnerH-eps
   const lMat = matMul(sleeveRoot, matMul(matTranslate(-halfInnerL, T, 0), matRotZ(-sleeveLeftFold)));

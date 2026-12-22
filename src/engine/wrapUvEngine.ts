@@ -7,7 +7,15 @@ import {
   WrapTargetId,
 } from '../types/dieline';
 import { getAdjustedImageCanvas, hasActiveImageAdjustments } from './imageAdjustments';
-import { computeBagMetrics, computeDrawerMetrics, computeRteMetrics } from './presets';
+import {
+  computeBagMetrics,
+  computeDrawerMetrics,
+  computeGableMetrics,
+  computePanelWindowCutout,
+  computeReftMetrics,
+  computeRteMetrics,
+  getDefaultWindowPanel,
+} from './presets';
 
 export interface WrapUvPanel {
   id: string;
@@ -93,6 +101,12 @@ export function getAvailableWrapTargets(
 ): Array<{ id: WrapTargetId; label: string; partCode: string }> {
   if (style === 'rte') {
     return [{ id: 'carton', label: 'Carton Print Sheet', partCode: 'CARTON-01' }];
+  }
+  if (style === 'reft') {
+    return [{ id: 'carton', label: 'Roll-End Print Sheet', partCode: 'REFT-01' }];
+  }
+  if (style === 'gable') {
+    return [{ id: 'carton', label: 'Gable Box Print Sheet', partCode: 'GABLE-01' }];
   }
   if (style === 'bag') {
     return [{ id: 'bag', label: 'Paper Bag Sheet', partCode: 'BAG-01' }];
@@ -635,6 +649,396 @@ export function getWrapTemplateLayout(
                 w: m.glueLap,
                 h: m.bodyH,
                 advertInset: 2,
+                uprightRotation: 0,
+              },
+            ]
+          : []),
+      ],
+    };
+  }
+
+  if (params.style === 'reft') {
+    const m = computeReftMetrics(params);
+    const outerWingTop = m.yBaseTop + m.wallTrimZ;
+    const outerWingBot = m.yBaseBot - m.wallTrimZ;
+    const innerWingTop = m.yBaseTop + m.innerWingTrimZ;
+    const innerWingBot = m.yBaseBot - m.innerWingTrimZ;
+    const earFrontClear = 2 * m.T + 0.5;
+    const earBackClear = m.T + 0.5;
+    const isCherry = m.lockType === 'cherry';
+    const flapL = isCherry ? -m.cherryHingeX : m.xBaseLeft + m.frontFlapInset;
+    const flapR = isCherry ? m.cherryHingeX : m.xBaseRight - m.frontFlapInset;
+    const tabL0 = -m.frontSlotCenterX - m.frontLockTabW / 2;
+    const tabL1 = -m.frontSlotCenterX + m.frontLockTabW / 2;
+    const tabR0 = m.frontSlotCenterX - m.frontLockTabW / 2;
+    const tabR1 = m.frontSlotCenterX + m.frontLockTabW / 2;
+    const yCherryTop = m.yLidEnd - m.cherryTopClear;
+    const cherryShR = Math.min(
+      3.5,
+      m.cherryLockW * 0.22,
+      Math.max(2.0, (yCherryTop - m.yFrontFlapEnd) * 0.22)
+    );
+
+    const tuckOutline: Array<[number, number]> = [];
+    if (isCherry) {
+      tuckOutline.push([m.xBaseLeft, m.yLidEnd], [flapL, m.yLidEnd], [flapL, yCherryTop]);
+      tuckOutline.push([flapL - m.cherryLockW + cherryShR, yCherryTop]);
+      for (let i = 1; i <= 4; i++) {
+        const ang = Math.PI / 2 + (Math.PI / 2) * (i / 4);
+        tuckOutline.push([
+          flapL - m.cherryLockW + cherryShR + cherryShR * Math.cos(ang),
+          yCherryTop - cherryShR + cherryShR * Math.sin(ang),
+        ]);
+      }
+      const cherryArcH = Math.max(2, yCherryTop - cherryShR - m.yFrontFlapEnd);
+      for (let i = 1; i <= 10; i++) {
+        const t = (Math.PI / 2) * (i / 10);
+        tuckOutline.push([
+          flapL - m.cherryLockW * Math.cos(t),
+          yCherryTop - cherryShR - cherryArcH * Math.sin(t),
+        ]);
+      }
+      for (let i = 1; i <= 10; i++) {
+        const t = (Math.PI / 2) * (1 - i / 10);
+        tuckOutline.push([
+          flapR + m.cherryLockW * Math.cos(t),
+          yCherryTop - cherryShR - cherryArcH * Math.sin(t),
+        ]);
+      }
+      for (let i = 1; i <= 4; i++) {
+        const ang = (Math.PI / 2) * (i / 4);
+        tuckOutline.push([
+          flapR + m.cherryLockW - cherryShR + cherryShR * Math.cos(ang),
+          yCherryTop - cherryShR + cherryShR * Math.sin(ang),
+        ]);
+      }
+      tuckOutline.push([flapR, yCherryTop], [flapR, m.yLidEnd], [m.xBaseRight, m.yLidEnd]);
+    } else {
+      tuckOutline.push(
+        [m.xBaseLeft, m.yLidEnd],
+        [flapL, m.yLidEnd],
+        [flapL, m.yFrontFlapEnd],
+        [tabL0, m.yFrontFlapEnd],
+        [tabL0 + 0.8, m.yFrontLockEnd],
+        [tabL1 - 0.8, m.yFrontLockEnd],
+        [tabL1, m.yFrontFlapEnd],
+        [tabR0, m.yFrontFlapEnd],
+        [tabR0 + 0.8, m.yFrontLockEnd],
+        [tabR1 - 0.8, m.yFrontLockEnd],
+        [tabR1, m.yFrontFlapEnd],
+        [flapR, m.yFrontFlapEnd],
+        [flapR, m.yLidEnd],
+        [m.xBaseRight, m.yLidEnd]
+      );
+    }
+
+    const outline: Array<[number, number]> = [
+      ...tuckOutline,
+      [m.xBaseRight, m.yLidEnd + earFrontClear],
+      [m.xBaseRight + m.earW, m.yLidEnd + earFrontClear + m.earTopDrop],
+      [m.xBaseRight + m.earW, m.yBackEnd - earBackClear - m.earShoulder],
+      [m.xBaseRight, m.yBackEnd - earBackClear],
+      [m.xBaseRight, m.yBackEnd],
+      [m.xBaseRight + m.dustW, m.yBackEnd + m.dustInsetTop],
+      [m.xBaseRight + m.dustW, m.yBaseTop - m.dustInsetTop],
+      [m.xBaseRight, outerWingTop],
+      [m.xRRoll1, outerWingTop],
+      [m.xRRoll2, innerWingTop],
+      [m.xRTab, innerWingTop],
+      [m.xRTab, innerWingBot],
+      [m.xRRoll2, innerWingBot],
+      [m.xRRoll1, outerWingBot],
+      [m.xBaseRight, outerWingBot],
+      [m.xBaseRight + m.dustW, m.yBaseBot + m.dustInsetTop],
+      [m.xBaseRight + m.dustW, m.yFrontEnd],
+      [m.xBaseLeft - m.dustW, m.yFrontEnd],
+      [m.xBaseLeft - m.dustW, m.yBaseBot + m.dustInsetTop],
+      [m.xBaseLeft, outerWingBot],
+      [m.xLRoll1, outerWingBot],
+      [m.xLRoll2, innerWingBot],
+      [m.xLTab, innerWingBot],
+      [m.xLTab, innerWingTop],
+      [m.xLRoll2, innerWingTop],
+      [m.xLRoll1, outerWingTop],
+      [m.xBaseLeft, outerWingTop],
+      [m.xBaseLeft - m.dustW, m.yBaseTop - m.dustInsetTop],
+      [m.xBaseLeft - m.dustW, m.yBackEnd + m.dustInsetTop],
+      [m.xBaseLeft, m.yBackEnd],
+      [m.xBaseLeft, m.yBackEnd - earBackClear],
+      [m.xBaseLeft - m.earW, m.yBackEnd - earBackClear - m.earShoulder],
+      [m.xBaseLeft - m.earW, m.yLidEnd + earFrontClear + m.earTopDrop],
+      [m.xBaseLeft, m.yLidEnd + earFrontClear],
+    ];
+
+    return {
+      targetId: 'carton',
+      title: 'Roll-End Front Tuck (REFT) Print Sheet',
+      partCode: 'REFT-01',
+      sheetWidth: m.totalW,
+      sheetHeight: m.totalH,
+      bleed: params.bleed,
+      turnIn: 0,
+      wrapOutline: outline,
+      foldLines: [
+        [m.xBaseLeft, m.yBaseBot, m.xBaseRight, m.yBaseBot],
+        [m.xBaseLeft, m.yBaseTop, m.xBaseRight, m.yBaseTop],
+        [m.xBaseLeft, m.yBackEnd, m.xBaseRight, m.yBackEnd],
+        [flapL, m.yLidEnd, flapR, m.yLidEnd],
+        ...(isCherry
+          ? ([
+              [flapL, yCherryTop, flapL, m.yFrontFlapEnd],
+              [flapR, yCherryTop, flapR, m.yFrontFlapEnd],
+            ] as Array<[number, number, number, number]>)
+          : ([
+              [tabL0, m.yFrontFlapEnd, tabL1, m.yFrontFlapEnd],
+              [tabR0, m.yFrontFlapEnd, tabR1, m.yFrontFlapEnd],
+            ] as Array<[number, number, number, number]>)),
+        [m.xBaseLeft, outerWingTop, m.xBaseLeft, outerWingBot],
+        [m.xBaseRight, outerWingTop, m.xBaseRight, outerWingBot],
+        [m.xLRoll1, outerWingTop, m.xLRoll1, outerWingBot],
+        [m.xLRoll2, innerWingTop, m.xLRoll2, innerWingBot],
+        [m.xRRoll1, outerWingTop, m.xRRoll1, outerWingBot],
+        [m.xRRoll2, innerWingTop, m.xRRoll2, innerWingBot],
+        [m.xBaseLeft, m.yBaseBot + m.dustInsetTop, m.xBaseLeft, m.yFrontEnd],
+        [m.xBaseRight, m.yBaseBot + m.dustInsetTop, m.xBaseRight, m.yFrontEnd],
+        [m.xBaseLeft, m.yBackEnd + m.dustInsetTop, m.xBaseLeft, m.yBaseTop - m.dustInsetTop],
+        [m.xBaseRight, m.yBackEnd + m.dustInsetTop, m.xBaseRight, m.yBaseTop - m.dustInsetTop],
+        [m.xBaseLeft, m.yLidEnd + earFrontClear, m.xBaseLeft, m.yBackEnd - earBackClear],
+        [m.xBaseRight, m.yLidEnd + earFrontClear, m.xBaseRight, m.yBackEnd - earBackClear],
+      ],
+      panels: [
+        {
+          id: 'top',
+          label: 'Top Lid',
+          role: 'top',
+          x: m.xBaseLeft,
+          y: m.yLidEnd,
+          w: m.baseW,
+          h: m.lidDepth,
+          advertInset: 4,
+          uprightRotation: 180,
+        },
+        {
+          id: 'front',
+          label: 'Front Wall',
+          role: 'front',
+          x: m.xBaseLeft,
+          y: m.yBaseBot,
+          w: m.baseW,
+          h: m.wallH,
+          advertInset: 3,
+          uprightRotation: 180,
+        },
+        {
+          id: 'back',
+          label: 'Back Wall',
+          role: 'back',
+          x: m.xBaseLeft,
+          y: m.yBackEnd,
+          w: m.baseW,
+          h: m.wallH,
+          advertInset: 3,
+          uprightRotation: 0,
+        },
+        {
+          id: 'left',
+          label: 'Left Side Wall',
+          role: 'left',
+          x: m.xLRoll1,
+          y: outerWingTop,
+          w: m.wallH,
+          h: outerWingBot - outerWingTop,
+          advertInset: 3,
+          uprightRotation: -90,
+        },
+        {
+          id: 'right',
+          label: 'Right Side Wall',
+          role: 'right',
+          x: m.xBaseRight,
+          y: outerWingTop,
+          w: m.wallH,
+          h: outerWingBot - outerWingTop,
+          advertInset: 3,
+          uprightRotation: 90,
+        },
+        {
+          id: 'bottom',
+          label: 'Box Base',
+          role: 'bottom',
+          x: m.xBaseLeft,
+          y: m.yBaseTop,
+          w: m.baseW,
+          h: m.baseD,
+          advertInset: 4,
+          uprightRotation: 0,
+        },
+        {
+          id: 'tuck',
+          label: 'Front Tuck Flap',
+          role: 'flap',
+          x: flapL,
+          y: m.yFrontFlapEnd,
+          w: flapR - flapL,
+          h: m.frontFlapH,
+          advertInset: 2,
+          uprightRotation: 180,
+        },
+      ],
+    };
+  }
+
+  if (params.style === 'gable') {
+    const m = computeGableMetrics(params);
+    const hornBaseY = m.yRidgeTop - m.hornShoulderH;
+    const topLoop = (panelL: number, panelR: number): Array<[number, number]> => {
+      const ridgeL = panelL + m.roofTaper;
+      const ridgeR = panelR - m.roofTaper;
+      return [
+        [panelL, m.yEavesTop],
+        [ridgeL, m.yRidgeTop],
+        [ridgeL, hornBaseY],
+        [ridgeL - m.earStepOut, m.yHandleTop],
+        [ridgeL + m.notchInset, m.yHandleBar],
+        [ridgeR - m.notchInset, m.yHandleBar],
+        [ridgeR + m.earStepOut, m.yHandleTop],
+        [ridgeR, hornBaseY],
+        [ridgeR, m.yRidgeTop],
+        [panelR, m.yEavesTop],
+      ];
+    };
+    const rightMidX = (m.x2 + m.x3) / 2;
+    const leftMidX = (m.x4 + m.x5) / 2;
+    const notchMid3 = m.x4 - m.botNotchApexOffsetFromRight;
+    const notchL3 = notchMid3 - m.botNotchSpan * 0.5;
+    const notchR3 = notchMid3 + m.botNotchSpan * 0.5;
+    const notchMid1 = m.x2 - m.botNotchApexOffsetFromRight;
+    const notchL1 = notchMid1 - m.botNotchSpan * 0.5;
+    const notchR1 = notchMid1 + m.botNotchSpan * 0.5;
+
+    const wrapOutline: Array<[number, number]> = [
+      ...topLoop(m.x1, m.x2),
+      [rightMidX, m.yEavesTop - m.triApexH],
+      ...topLoop(m.x3, m.x4),
+      [leftMidX, m.yEavesTop - m.triApexH],
+      [m.x5, m.yEavesTop],
+      [m.x5, m.yBotCrease],
+      [m.x5 - m.botSideChamfer, m.yBotSideEdge],
+      [m.x4 + 0.8, m.yBotSideEdge],
+      [m.x4 + 0.4, m.yBotCrease],
+      [m.x4, m.yBotCrease],
+      [m.x4 - 0.3, m.yBotMainEdge],
+      [notchR3, m.yBotMainEdge],
+      [notchMid3, m.yBotMainEdge - m.botNotchDepth],
+      [notchL3, m.yBotMainEdge],
+      [m.x3 + 0.3, m.yBotMainEdge],
+      [m.x3, m.yBotCrease],
+      [m.x3 - m.botSideChamfer, m.yBotSideEdge],
+      [m.x2 + 0.8, m.yBotSideEdge],
+      [m.x2 + 0.4, m.yBotCrease],
+      [m.x2, m.yBotCrease],
+      [m.x2 - 0.3, m.yBotMainEdge],
+      [notchR1, m.yBotMainEdge],
+      [notchMid1, m.yBotMainEdge - m.botNotchDepth],
+      [notchL1, m.yBotMainEdge],
+      [m.x1 + 0.3, m.yBotMainEdge],
+      [m.x1, m.yBotCrease],
+      ...(m.glueLap > 0
+        ? ([
+            [m.x0, m.yBotCrease - m.glueTaper],
+            [m.x0, m.yEavesTop + m.glueTaper],
+          ] as Array<[number, number]>)
+        : []),
+    ];
+
+    return {
+      targetId: 'carton',
+      title: 'Gable Box Direct Print Sheet',
+      partCode: 'GABLE-01',
+      sheetWidth: m.totalW,
+      sheetHeight: m.totalH,
+      bleed: params.bleed,
+      turnIn: 0,
+      wrapOutline,
+      foldLines: [
+        ...(m.glueLap > 0 ? [[m.x1, m.yEavesTop, m.x1, m.yBotCrease] as [number, number, number, number]] : []),
+        [m.x2, m.yEavesTop, m.x2, m.yBotCrease],
+        [m.x3, m.yEavesTop, m.x3, m.yBotCrease],
+        [m.x4, m.yEavesTop, m.x4, m.yBotCrease],
+        [m.x1, m.yEavesTop, m.x5, m.yEavesTop],
+        [m.x1, m.yBotCrease, m.x5, m.yBotCrease],
+        [m.x1 + m.roofTaper, m.yRidgeTop, m.x2 - m.roofTaper, m.yRidgeTop],
+        [m.x3 + m.roofTaper, m.yRidgeTop, m.x4 - m.roofTaper, m.yRidgeTop],
+        [m.x2, m.yBotCrease, notchMid1, m.yBotMainEdge - m.botNotchDepth],
+        [m.x4, m.yBotCrease, notchMid3, m.yBotMainEdge - m.botNotchDepth],
+      ],
+      panels: [
+        {
+          id: 'front',
+          label: 'Front Panel',
+          role: 'front',
+          x: m.x1,
+          y: m.yEavesTop,
+          w: m.pMain,
+          h: m.bodyH,
+          advertInset: 3,
+          uprightRotation: 0,
+        },
+        {
+          id: 'front-roof',
+          label: 'Front Gable Roof',
+          role: 'top',
+          x: m.x1 + m.roofTaper,
+          y: m.yRidgeTop,
+          w: m.ridgeW,
+          h: m.gableSlant,
+          advertInset: 3,
+          uprightRotation: 0,
+        },
+        {
+          id: 'right',
+          label: 'Right End Panel',
+          role: 'right',
+          x: m.x2,
+          y: m.yEavesTop,
+          w: m.pSide,
+          h: m.bodyH,
+          advertInset: 2.5,
+          uprightRotation: 0,
+        },
+        {
+          id: 'back',
+          label: 'Back Panel',
+          role: 'back',
+          x: m.x3,
+          y: m.yEavesTop,
+          w: m.pMain,
+          h: m.bodyH,
+          advertInset: 3,
+          uprightRotation: 0,
+        },
+        {
+          id: 'left',
+          label: 'Left End Panel',
+          role: 'left',
+          x: m.x4,
+          y: m.yEavesTop,
+          w: m.pSide,
+          h: m.bodyH,
+          advertInset: 2.5,
+          uprightRotation: 0,
+        },
+        ...(m.glueLap > 0
+          ? [
+              {
+                id: 'glue',
+                label: 'Side Glue Flap',
+                role: 'flap' as const,
+                x: m.x0,
+                y: m.yEavesTop,
+                w: m.glueLap,
+                h: m.bodyH,
+                advertInset: 1.5,
                 uprightRotation: 0,
               },
             ]
@@ -1398,3 +1802,132 @@ export function hasCustomWrapDesign(
     design.paperFinish !== 'matte'
   );
 }
+
+export interface WrapWindowCutoutGuide {
+  shape: 'rect' | 'circle';
+  cx: number;
+  cy: number;
+  w: number;
+  h: number;
+  r: number;
+  cornerRadius: number;
+}
+
+/**
+ * Returns the preview window cutout position and dimensions in sheet coordinates
+ * (centered at 0,0) for Wrap Studio overlay visualization.
+ */
+export function getWrapWindowCutoutInSheet(
+  params: BoxParams,
+  targetId: WrapTargetId,
+  layout: WrapTemplateLayout
+): WrapWindowCutoutGuide | null {
+  if (!params.windowEnabled) return null;
+
+  const activePanel =
+    params.style === 'bag'
+      ? 'front'
+      : params.windowPanel ?? getDefaultWindowPanel(params.style);
+
+  let panelCx = 0;
+  let panelCy = 0;
+  let panelW = 0;
+  let panelH = 0;
+  let rotate90 = false;
+
+  if (params.style === 'reft' || params.style === 'rte' || params.style === 'gable') {
+    if (targetId !== 'carton') return null;
+    if (params.style === 'gable') {
+      const m = computeGableMetrics(params);
+      if (activePanel === 'top') {
+        panelCx = (m.x1 + m.x2) / 2;
+        panelCy = (m.yRidgeTop + m.yEavesTop) / 2;
+        panelW = m.ridgeW;
+        panelH = m.gableSlant;
+      } else {
+        panelCx = (m.x1 + m.x2) / 2;
+        panelCy = (m.yEavesTop + m.yBotCrease) / 2;
+        panelW = m.pMain;
+        panelH = m.bodyH;
+      }
+    } else if (params.style === 'reft') {
+      const m = computeReftMetrics(params);
+      if (activePanel === 'top') {
+        panelCx = m.xBaseLeft + m.baseW / 2;
+        panelCy = m.yLidEnd + m.lidDepth / 2;
+        panelW = m.baseW;
+        panelH = m.lidDepth;
+      } else {
+        panelCx = m.xBaseLeft + m.baseW / 2;
+        panelCy = m.yBaseBot + m.wallH / 2;
+        panelW = m.baseW;
+        panelH = m.wallH;
+      }
+    } else {
+      const m = computeRteMetrics(params);
+      if (activePanel === 'top') {
+        panelCx = (m.x4 + m.x5) / 2;
+        panelCy = (m.yTopCover + m.y0) / 2;
+        panelW = m.pMain;
+        panelH = m.tuckCoverH;
+      } else {
+        panelCx = (m.x2 + m.x3) / 2;
+        panelCy = (m.y0 + m.y1) / 2;
+        panelW = m.pMain;
+        panelH = m.bodyH;
+      }
+    }
+  } else if (params.style === 'bag') {
+    if (targetId !== 'bag') return null;
+    const m = computeBagMetrics(params);
+    const bodySpanH = m.bodyH - m.cuffH * 0.25;
+    panelCx = (m.x1 + m.x2) / 2;
+    panelCy = m.yTopCrease + m.cuffH * 0.25 + bodySpanH / 2;
+    panelW = m.pFront;
+    panelH = bodySpanH;
+  } else if (params.style === 'telescoping' || params.style === 'shoulder') {
+    if (targetId !== 'lid') return null;
+    const p = layout.panels.find((item) => item.role === (activePanel === 'top' ? 'top' : 'front'));
+    if (!p) return null;
+    panelCx = p.x + p.w / 2;
+    panelCy = p.y + p.h / 2;
+    panelW = p.w;
+    panelH = p.h;
+  } else if (params.style === 'magnetic') {
+    if (targetId !== 'case') return null;
+    const p = layout.panels.find((item) => item.role === (activePanel === 'top' ? 'top' : 'spine'));
+    if (!p) return null;
+    panelCx = p.x + p.w / 2;
+    panelCy = p.y + p.h / 2;
+    panelW = p.w;
+    panelH = p.h;
+  } else if (params.style === 'drawer') {
+    if (targetId !== 'sleeve') return null;
+    const p = layout.panels.find((item) => item.role === (activePanel === 'top' ? 'top' : 'right'));
+    if (!p) return null;
+    panelCx = p.x + p.w / 2;
+    panelCy = p.y + p.h / 2;
+    panelW = p.w;
+    panelH = p.h;
+  }
+
+  if (panelW <= 0 || panelH <= 0) return null;
+  const cutout = computePanelWindowCutout(params, panelW, panelH);
+  if (!cutout) return null;
+
+  const cx = rotate90 ? panelCx + cutout.offsetY : panelCx + cutout.offsetX;
+  const cy = rotate90 ? panelCy - cutout.offsetX : panelCy + cutout.offsetY;
+  const w = rotate90 ? cutout.width : cutout.length;
+  const h = rotate90 ? cutout.length : cutout.width;
+
+  return {
+    shape: cutout.shape,
+    cx,
+    cy,
+    w,
+    h,
+    r: cutout.r,
+    cornerRadius: cutout.cornerRadius,
+  };
+}
+

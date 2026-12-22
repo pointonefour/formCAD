@@ -333,14 +333,23 @@ export function parseProjectJson(
     'magnetic',
     'drawer',
     'rte',
+    'reft',
     'bag',
+    'gable',
   ];
+  const rawStyle = rawParams.style as string | undefined;
+  const migratedStyle: BoxParams['style'] =
+    rawStyle === 'tuck-top'
+      ? 'reft'
+      : validStyles.includes(rawStyle as BoxParams['style'])
+        ? (rawStyle as BoxParams['style'])
+        : DEFAULT_BOX_PARAMS.style;
   const mergedParams: BoxParams = {
     ...DEFAULT_BOX_PARAMS,
     ...rawParams,
-    style: validStyles.includes(rawParams.style as BoxParams['style'])
-      ? (rawParams.style as BoxParams['style'])
-      : DEFAULT_BOX_PARAMS.style,
+    style: migratedStyle,
+    reftLockType:
+      rawStyle === 'tuck-top' ? rawParams.reftLockType ?? 'cherry' : rawParams.reftLockType,
   };
 
   const validScopes: PartScope[] = ['all', 'primary', 'secondary', 'tertiary'];
@@ -410,7 +419,16 @@ export function loadStoredWorkspace(): StoredWorkspaceState {
     const validProjects: ProjectDocument[] = parsed.projects
       .filter((p) => p && typeof p === 'object' && p.params)
       .map((p) => {
-        const mergedParams: BoxParams = { ...DEFAULT_BOX_PARAMS, ...p.params };
+        const legacyStyle = p.params.style as string | undefined;
+        const mergedParams: BoxParams = {
+          ...DEFAULT_BOX_PARAMS,
+          ...p.params,
+          style: legacyStyle === 'tuck-top' ? 'reft' : p.params.style,
+          reftLockType:
+            legacyStyle === 'tuck-top'
+              ? p.params.reftLockType ?? 'cherry'
+              : p.params.reftLockType,
+        };
         return {
           id: typeof p.id === 'string' ? p.id : createProjectId(),
           fileName: ensureJsonExtension(
@@ -495,8 +513,12 @@ export function getBoxStyleDisplayLabel(style: BoxParams['style']): string {
       return 'Drawer Sleeve';
     case 'rte':
       return 'Reverse Tuck';
+    case 'reft':
+      return 'Roll-End Front Tuck';
     case 'bag':
       return 'Paper Bag';
+    case 'gable':
+      return 'Gable Box';
     default:
       return style;
   }

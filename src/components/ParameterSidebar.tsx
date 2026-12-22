@@ -1,7 +1,18 @@
 import { useState } from 'react';
 import { Save, SaveAll } from 'lucide-react';
 import { BoxParams, BoxStyle, CreaseMethod, PartScope, Unit } from '../types/dieline';
-import { BAG_GRADES, BOARD_GRADES, CARTON_GRADES, formatDim, fromUnit, toUnit } from '../engine/presets';
+import {
+  BAG_GRADES,
+  BOARD_GRADES,
+  CARTON_GRADES,
+  MAILER_GRADES,
+  computeGableMetrics,
+  formatDim,
+  fromUnit,
+  getDefaultWindowPanel,
+  getEffectiveWindowPanelSize,
+  toUnit,
+} from '../engine/presets';
 import { PROJECT_LOGO_URL } from '../engine/projectFile';
 import { CollapsiblePanel } from './ui/CollapsiblePanel';
 
@@ -31,6 +42,16 @@ const BOX_STYLES: Array<{ id: BoxStyle; label: string; subtitle: string; fullWid
   { id: 'drawer', label: 'Drawer Sleeve', subtitle: 'Slide tray & sleeve' },
   { id: 'rte', label: 'Reverse Tuck (RTE)', subtitle: 'Folding carton · 0.35–0.65mm' },
   { id: 'bag', label: 'Paper Bag', subtitle: 'Gusseted tote · Cord handles' },
+  {
+    id: 'reft',
+    label: 'Roll-End Front Tuck',
+    subtitle: 'Mailer · Tabs or Cherry Locks',
+  },
+  {
+    id: 'gable',
+    label: 'Gable Box',
+    subtitle: 'Handle carry · Bakery & gift',
+  },
 ];
 
 const BAG_CORD_SWATCHES = ['#7c2d12', '#1c1917', '#d4af37', '#f5f2eb', '#1e3a5f', '#1f4839'];
@@ -136,43 +157,67 @@ export function ParameterSidebar({
     onChangeParams({ ...params, [key]: val });
   };
 
-  const isCarton = params.style === 'rte';
+  const isCarton = params.style === 'rte' || params.style === 'gable';
   const isBag = params.style === 'bag';
-  const isSheetStock = isCarton || isBag;
-  const activeGrades = isBag ? BAG_GRADES : isCarton ? CARTON_GRADES : BOARD_GRADES;
+  const isMailer = params.style === 'reft';
+  const isSheetStock = isCarton || isBag || isMailer;
+  const activeGrades = isBag
+    ? BAG_GRADES
+    : isCarton
+      ? CARTON_GRADES
+      : isMailer
+        ? MAILER_GRADES
+        : BOARD_GRADES;
 
   const scopeOptions: Array<{ id: PartScope; label: string }> =
     params.style === 'bag'
       ? [{ id: 'all', label: 'Full Bag Sheet' }]
       : params.style === 'rte'
         ? [{ id: 'all', label: 'Full Carton Sheet' }]
-        : params.style === 'telescoping'
-          ? [
-              { id: 'all', label: 'All Parts' },
-              { id: 'primary', label: 'Base Tray' },
-              { id: 'secondary', label: 'Lid' },
-            ]
-          : params.style === 'shoulder'
+        : params.style === 'gable'
+          ? [{ id: 'all', label: 'Full Gable Sheet' }]
+          : params.style === 'reft'
+            ? [{ id: 'all', label: 'Full Mailer Sheet' }]
+          : params.style === 'telescoping'
             ? [
                 { id: 'all', label: 'All Parts' },
-                { id: 'primary', label: 'Base' },
+                { id: 'primary', label: 'Base Tray' },
                 { id: 'secondary', label: 'Lid' },
-                { id: 'tertiary', label: 'Neck' },
               ]
-            : params.style === 'magnetic'
+            : params.style === 'shoulder'
               ? [
                   { id: 'all', label: 'All Parts' },
-                  { id: 'primary', label: 'Inner Tray' },
-                  { id: 'secondary', label: 'Book Case' },
+                  { id: 'primary', label: 'Base' },
+                  { id: 'secondary', label: 'Lid' },
+                  { id: 'tertiary', label: 'Neck' },
                 ]
-              : [
-                  { id: 'all', label: 'All Parts' },
-                  { id: 'primary', label: 'Drawer' },
-                  { id: 'secondary', label: 'Sleeve' },
-                ];
+              : params.style === 'magnetic'
+                ? [
+                    { id: 'all', label: 'All Parts' },
+                    { id: 'primary', label: 'Inner Tray' },
+                    { id: 'secondary', label: 'Book Case' },
+                  ]
+                : [
+                    { id: 'all', label: 'All Parts' },
+                    { id: 'primary', label: 'Drawer' },
+                    { id: 'secondary', label: 'Sleeve' },
+                  ];
 
   const activeStyleLabel =
     BOX_STYLES.find((s) => s.id === params.style)?.label ?? params.style;
+
+  const windowBounds = getEffectiveWindowPanelSize(params);
+  const winEffMargin = Math.min(5, windowBounds.panelW * 0.18, windowBounds.panelH * 0.18);
+  const winMaxL = Math.max(6, windowBounds.panelW - winEffMargin * 2);
+  const winMaxW = Math.max(6, windowBounds.panelH - winEffMargin * 2);
+  const activeWinShape = params.windowShape ?? 'rect';
+  const curWinL = Math.min(winMaxL, Math.max(6, params.windowLength ?? Math.round(winMaxL * 0.55)));
+  const curWinW = Math.min(winMaxW, Math.max(6, params.windowWidth ?? Math.round(winMaxW * 0.55)));
+  const winCircleDia = Math.min(curWinL, curWinW, winMaxL, winMaxW);
+  const winSpanX = activeWinShape === 'circle' ? winCircleDia : curWinL;
+  const winSpanY = activeWinShape === 'circle' ? winCircleDia : curWinW;
+  const winMaxOffX = Math.max(0, (windowBounds.panelW - winSpanX) / 2 - winEffMargin);
+  const winMaxOffY = Math.max(0, (windowBounds.panelH - winSpanY) / 2 - winEffMargin);
 
   return (
     <aside className="w-full lg:w-[316px] xl:w-[336px] shrink-0 pdf-panel border rounded-[6px] flex flex-col min-h-0 lg:h-full overflow-y-auto">
@@ -307,6 +352,7 @@ export function ParameterSidebar({
                     onChangeParams({
                       ...params,
                       style: 'bag',
+                      windowPanel: 'front',
                       boardThickness: nextT,
                       wrapTurnIn: params.wrapTurnIn < 20 ? 42 : params.wrapTurnIn,
                       glueFlapLength: Math.max(16, Math.min(35, params.glueFlapLength || 24)),
@@ -324,13 +370,54 @@ export function ParameterSidebar({
                     onChangeParams({
                       ...params,
                       style: 'rte',
+                      windowPanel: params.windowPanel ?? 'front',
                       boardThickness: nextT,
                       wrapTurnIn: Math.min(35, params.wrapTurnIn),
                       creaseMethod: 'double-crease',
                       includeWrap: false,
                       materialLabel: '350gsm FBB Folding Carton (0.45mm) · Direct Print',
                     });
-                  } else if (st.id !== 'rte' && st.id !== 'bag' && isSheetStock) {
+                  } else if (st.id === 'reft' && params.style !== 'reft') {
+                    const nextT =
+                      params.boardThickness < 0.4 || params.boardThickness > 3.2
+                        ? 1.5
+                        : params.boardThickness;
+                    onChangeParams({
+                      ...params,
+                      style: 'reft',
+                      windowPanel: params.windowPanel ?? 'top',
+                      boardThickness: nextT,
+                      wrapTurnIn: Math.min(35, params.wrapTurnIn),
+                      creaseMethod: 'double-crease',
+                      includeWrap: false,
+                      materialLabel: '1.5mm E-Flute Corrugated Board · Direct Print',
+                    });
+                  } else if (st.id === 'gable' && params.style !== 'gable') {
+                    const nextT =
+                      params.boardThickness >= 0.9 ? 0.45 : Math.max(0.25, params.boardThickness);
+                    onChangeParams({
+                      ...params,
+                      style: 'gable',
+                      gablePeakHeight:
+                        params.gablePeakHeight ??
+                        Math.round(Math.max(24, Math.min(params.width * 0.52, 65))),
+                      gableHandleHeight: params.gableHandleHeight ?? 52,
+                      gableHandleHoleWidth: params.gableHandleHoleWidth ?? 92,
+                      gableHandleHoleHeight: params.gableHandleHoleHeight ?? 24,
+                      windowPanel: 'front',
+                      boardThickness: nextT,
+                      wrapTurnIn: Math.min(35, params.wrapTurnIn),
+                      creaseMethod: 'double-crease',
+                      includeWrap: false,
+                      materialLabel: '350gsm FBB Folding Carton (0.45mm) + Clear PET Window',
+                    });
+                  } else if (
+                    st.id !== 'rte' &&
+                    st.id !== 'bag' &&
+                    st.id !== 'reft' &&
+                    st.id !== 'gable' &&
+                    isSheetStock
+                  ) {
                     const nextT = params.boardThickness < 0.8 ? 2.0 : params.boardThickness;
                     onChangeParams({
                       ...params,
@@ -667,6 +754,95 @@ export function ParameterSidebar({
           </div>
         )}
 
+        {params.style === 'reft' && (
+          <div className="mt-3 pt-3 border-t border-[#478433]/25 space-y-2.5">
+            <div>
+              <span className="text-[11px] font-medium text-[#2d4a32] block mb-1">
+                Front Tuck Lock Style
+              </span>
+              <div className="grid grid-cols-2 gap-1 p-0.5 bg-[#cde0c4] border border-[#478433]/40 rounded-lg">
+                {[
+                  { id: 'tabs' as const, label: '2 Front Lock Tabs' },
+                  { id: 'cherry' as const, label: 'Cherry Locks' },
+                ].map((opt) => {
+                  const active = (params.reftLockType ?? 'tabs') === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => update('reftLockType', opt.id)}
+                      className={`py-1 text-[11px] font-medium rounded-md transition-colors cursor-pointer ${
+                        active
+                          ? 'bg-[#b2ea95] text-[#162a18] shadow-xs'
+                          : 'text-[#48664d] hover:text-[#162a18]'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+            <p className="text-[11px] text-[#2d4a32] bg-[#e6f0e1]/90 border border-[#478433]/40 rounded-lg px-2.5 py-1.5 leading-snug">
+              {(params.reftLockType ?? 'tabs') === 'cherry'
+                ? 'Curved side cherry-lock ears on the front tuck panel fold 90° inward into vertical front-wall lock slots.'
+                : 'Two locking tabs on the bottom edge of the front tuck panel fold 90° inward into horizontal front-wall slots.'}
+            </p>
+          </div>
+        )}
+
+        {params.style === 'gable' && (() => {
+          const gm = computeGableMetrics(params);
+          return (
+            <div className="mt-3 pt-3 border-t border-[#478433]/25 space-y-2.5">
+              <div className="grid grid-cols-2 gap-2.5 items-end">
+                <NumericField
+                  label="Gable Peak Height"
+                  valueMm={
+                    params.gablePeakHeight ??
+                    Math.round(Math.max(24, Math.min(params.width * 0.52, 65)))
+                  }
+                  unit={params.unit}
+                  minMm={18}
+                  maxMm={Math.min(130, Math.max(48, Math.round(params.width * 1.1)))}
+                  stepMm={2}
+                  onChangeMm={(v) => update('gablePeakHeight', v)}
+                />
+                <NumericField
+                  label="Handle Height"
+                  valueMm={Math.round(gm.handleH * 10) / 10}
+                  unit={params.unit}
+                  minMm={26}
+                  maxMm={90}
+                  stepMm={2}
+                  onChangeMm={(v) => update('gableHandleHeight', v)}
+                />
+                <NumericField
+                  label="Grip Opening W"
+                  valueMm={Math.round(gm.handHoleW * 10) / 10}
+                  unit={params.unit}
+                  minMm={18}
+                  maxMm={gm.maxHandHoleW}
+                  stepMm={2}
+                  onChangeMm={(v) => update('gableHandleHoleWidth', v)}
+                />
+                <NumericField
+                  label="Grip Opening H"
+                  valueMm={Math.round(gm.handHoleH * 10) / 10}
+                  unit={params.unit}
+                  minMm={10}
+                  maxMm={gm.maxHandHoleH}
+                  stepMm={1}
+                  onChangeMm={(v) => update('gableHandleHoleHeight', v)}
+                />
+              </div>
+              <p className="text-[11px] text-[#2d4a32] bg-[#e6f0e1]/90 border border-[#478433]/40 rounded-lg px-2.5 py-1.5 leading-snug">
+                Ergonomic grip: {formatDim(gm.handHoleW, params.unit, 0)} × {formatDim(gm.handHoleH, params.unit, 0)} {params.unit} opening · {formatDim(gm.handleTopStrap, params.unit, 1)} {params.unit} top carry strap. End triangles and lock slits auto-adjust to fit.
+              </p>
+            </div>
+          );
+        })()}
+
         {params.style === 'bag' && (
           <div className="mt-3 pt-3 border-t border-[#478433]/25 space-y-2.5">
             <div className="grid grid-cols-2 gap-2.5">
@@ -752,6 +928,246 @@ export function ParameterSidebar({
         )}
       </CollapsiblePanel>
 
+      {/* Medium Priority: Optional Preview Window Cutout */}
+      <CollapsiblePanel
+        panelId="sidebar.windowCutout"
+        title="Preview Window Cutout"
+        priority="high"
+        summary={
+          params.windowEnabled
+            ? activeWinShape === 'circle'
+              ? `Circle Ø${formatDim(winCircleDia, params.unit, 0)} ${params.unit}`
+              : `${formatDim(curWinL, params.unit, 0)}×${formatDim(curWinW, params.unit, 0)} ${params.unit}`
+            : 'Off'
+        }
+      >
+        <div className="flex items-center justify-between gap-2">
+          <div>
+            <div className="text-xs font-medium text-[#2d4a32]">Die-Cut Window</div>
+            <div className="text-[11px] text-[#557359]">
+              {params.windowEnabled ? 'Punched into CAD, Wrap & 3D' : 'Solid opaque panel'}
+            </div>
+          </div>
+          <div
+            className="grid grid-cols-2 p-0.5 bg-[#cde0c4] rounded-lg border border-[#478433]/40 shrink-0"
+            role="group"
+            aria-label="Enable preview window cutout"
+          >
+            <button
+              type="button"
+              aria-pressed={!params.windowEnabled}
+              onClick={() => update('windowEnabled', false)}
+              className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors cursor-pointer ${
+                !params.windowEnabled
+                  ? 'bg-[#b2ea95] text-[#162a18] shadow-xs'
+                  : 'text-[#48664d] hover:text-[#162a18]'
+              }`}
+            >
+              Off
+            </button>
+            <button
+              type="button"
+              aria-pressed={Boolean(params.windowEnabled)}
+              onClick={() => {
+                const targetPanel = params.windowPanel ?? getDefaultWindowPanel(params.style);
+                const nextB = getEffectiveWindowPanelSize({ ...params, windowPanel: targetPanel });
+                const mrg = Math.min(5, nextB.panelW * 0.18, nextB.panelH * 0.18);
+                const mL = Math.max(8, nextB.panelW - mrg * 2);
+                const mW = Math.max(8, nextB.panelH - mrg * 2);
+                onChangeParams({
+                  ...params,
+                  windowEnabled: true,
+                  windowPanel: targetPanel,
+                  windowShape: params.windowShape ?? 'rect',
+                  windowLength: Math.min(mL, Math.max(8, params.windowLength ?? Math.round(mL * 0.55))),
+                  windowWidth: Math.min(mW, Math.max(8, params.windowWidth ?? Math.round(mW * 0.55))),
+                  windowOffsetX: params.windowOffsetX ?? 0,
+                  windowOffsetY: params.windowOffsetY ?? 0,
+                  windowFilm: params.windowFilm !== false,
+                });
+              }}
+              className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors cursor-pointer ${
+                params.windowEnabled
+                  ? 'bg-[#2b614e] text-[#f1f7ee] shadow-xs'
+                  : 'text-[#48664d] hover:text-[#162a18]'
+              }`}
+            >
+              On
+            </button>
+          </div>
+        </div>
+
+        {params.windowEnabled && (
+          <div className="mt-3 pt-3 border-t border-[#478433]/25 space-y-2.5">
+            <div className={`grid ${isBag ? 'grid-cols-1' : 'grid-cols-2'} gap-2`}>
+              <div>
+                <span className="text-[11px] font-medium text-[#2d4a32] block mb-1">
+                  Window Shape
+                </span>
+                <div className="grid grid-cols-2 gap-0.5 p-0.5 bg-[#cde0c4] border border-[#478433]/40 rounded-lg">
+                  {(
+                    [
+                      { id: 'rect' as const, label: 'Rect' },
+                      { id: 'circle' as const, label: 'Circle' },
+                    ]
+                  ).map((opt) => {
+                    const active = activeWinShape === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => update('windowShape', opt.id)}
+                        className={`py-1 text-[11px] font-medium rounded-md transition-colors cursor-pointer ${
+                          active
+                            ? 'bg-[#b2ea95] text-[#162a18] shadow-xs'
+                            : 'text-[#48664d] hover:text-[#162a18]'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {!isBag && (
+                <div>
+                  <span className="text-[11px] font-medium text-[#2d4a32] block mb-1">
+                    Target Panel
+                  </span>
+                  <div className="grid grid-cols-2 gap-0.5 p-0.5 bg-[#cde0c4] border border-[#478433]/40 rounded-lg">
+                    {(
+                      [
+                        {
+                          id: 'top' as const,
+                          label:
+                            params.style === 'drawer'
+                              ? 'Sleeve Top'
+                              : params.style === 'gable'
+                                ? 'Roof Slope'
+                                : 'Top Lid',
+                        },
+                        {
+                          id: 'front' as const,
+                          label: params.style === 'drawer' ? 'Side Wall' : 'Front',
+                        },
+                      ]
+                    ).map((opt) => {
+                      const active = windowBounds.panel === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() =>
+                            onChangeParams({
+                              ...params,
+                              windowPanel: opt.id,
+                            })
+                          }
+                          className={`py-1 text-[11px] font-medium rounded-md transition-colors cursor-pointer ${
+                            active
+                              ? 'bg-[#b2ea95] text-[#162a18] shadow-xs'
+                              : 'text-[#48664d] hover:text-[#162a18]'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5">
+              <NumericField
+                label={activeWinShape === 'circle' ? 'Length / Ø' : 'Window Length'}
+                valueMm={activeWinShape === 'circle' ? winCircleDia : curWinL}
+                unit={params.unit}
+                minMm={6}
+                maxMm={activeWinShape === 'circle' ? Math.min(winMaxL, winMaxW) : winMaxL}
+                stepMm={2}
+                decimals={params.unit === 'in' ? 3 : 1}
+                onChangeMm={(v) => {
+                  if (activeWinShape === 'circle') {
+                    onChangeParams({ ...params, windowLength: v, windowWidth: v });
+                  } else {
+                    update('windowLength', v);
+                  }
+                }}
+              />
+              <NumericField
+                label={activeWinShape === 'circle' ? 'Width / Ø' : 'Window Width'}
+                valueMm={activeWinShape === 'circle' ? winCircleDia : curWinW}
+                unit={params.unit}
+                minMm={6}
+                maxMm={activeWinShape === 'circle' ? Math.min(winMaxL, winMaxW) : winMaxW}
+                stepMm={2}
+                decimals={params.unit === 'in' ? 3 : 1}
+                onChangeMm={(v) => {
+                  if (activeWinShape === 'circle') {
+                    onChangeParams({ ...params, windowLength: v, windowWidth: v });
+                  } else {
+                    update('windowWidth', v);
+                  }
+                }}
+              />
+              <NumericField
+                label="Pos X Offset"
+                valueMm={Math.max(-winMaxOffX, Math.min(winMaxOffX, params.windowOffsetX ?? 0))}
+                unit={params.unit}
+                minMm={-winMaxOffX}
+                maxMm={winMaxOffX}
+                stepMm={1}
+                decimals={params.unit === 'in' ? 3 : 1}
+                disabled={winMaxOffX < 0.5}
+                onChangeMm={(v) => update('windowOffsetX', v)}
+              />
+              <NumericField
+                label="Pos Y Offset"
+                valueMm={Math.max(-winMaxOffY, Math.min(winMaxOffY, params.windowOffsetY ?? 0))}
+                unit={params.unit}
+                minMm={-winMaxOffY}
+                maxMm={winMaxOffY}
+                stepMm={1}
+                decimals={params.unit === 'in' ? 3 : 1}
+                disabled={winMaxOffY < 0.5}
+                onChangeMm={(v) => update('windowOffsetY', v)}
+              />
+            </div>
+
+            <div className="flex items-center justify-between gap-2 pt-0.5">
+              <label className="inline-flex items-center gap-2 text-xs text-[#2d4a32] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={params.windowFilm !== false}
+                  onChange={(e) => update('windowFilm', e.target.checked)}
+                  className="rounded border-[#478433]/50 accent-[#2b614e]"
+                />
+                <span>Clear PET Window Film</span>
+              </label>
+              <button
+                type="button"
+                onClick={() =>
+                  onChangeParams({
+                    ...params,
+                    windowOffsetX: 0,
+                    windowOffsetY: 0,
+                  })
+                }
+                className="text-[11px] font-medium text-[#2b614e] hover:underline cursor-pointer"
+              >
+                Center
+              </button>
+            </div>
+
+            <div className="text-[10px] font-mono text-[#48664d] bg-[#e6f0e1]/90 border border-[#478433]/30 rounded-md px-2 py-1 tabular-nums">
+              Max cutout on panel: {formatDim(winMaxL, params.unit, 1)} × {formatDim(winMaxW, params.unit, 1)} {params.unit}
+            </div>
+          </div>
+        )}
+      </CollapsiblePanel>
+
       {/* Low Priority: Material Thickness & Auto-Crease */}
       <CollapsiblePanel
         panelId="sidebar.material"
@@ -765,7 +1181,9 @@ export function ParameterSidebar({
               ? 'Paper Bag Stock Weight / Caliper'
               : isCarton
                 ? 'Folding Carton Paperboard Grade'
-                : 'Rigid Greyboard Grade'}
+                : isMailer
+                  ? 'Corrugated / Mailer Board Grade'
+                  : 'Rigid Greyboard Grade'}
           </span>
           <select
             value={
@@ -784,7 +1202,7 @@ export function ParameterSidebar({
                   materialLabel: grade
                     ? isBag
                       ? `${grade.label} + Twisted Cord Handles`
-                      : isCarton
+                      : isCarton || isMailer
                         ? `${grade.label} · Direct Print`
                         : `${grade.label} + Coated Art Wrap`
                     : params.materialLabel,
@@ -807,7 +1225,13 @@ export function ParameterSidebar({
         <div className="mb-3">
           <div className="flex items-center justify-between text-xs text-[#2d4a32] mb-1">
             <span>
-              {isBag ? 'Paper Stock Caliper (T)' : isCarton ? 'Carton Caliper (T)' : 'Board Thickness (T)'}
+              {isBag
+                ? 'Paper Stock Caliper (T)'
+                : isCarton
+                  ? 'Carton Caliper (T)'
+                  : isMailer
+                    ? 'Mailer Board Caliper (T)'
+                    : 'Board Thickness (T)'}
             </span>
             <span className="font-mono tabular-nums text-[#162a18] font-medium">
               {formatDim(params.boardThickness, params.unit, 2)} {params.unit}
@@ -815,8 +1239,8 @@ export function ParameterSidebar({
           </div>
           <input
             type="range"
-            min={isBag ? 0.15 : isCarton ? 0.25 : 0.8}
-            max={isBag ? 1.5 : isCarton ? 0.9 : 4.0}
+            min={isBag ? 0.15 : isCarton ? 0.25 : isMailer ? 0.4 : 0.8}
+            max={isBag ? 1.5 : isCarton ? 0.9 : isMailer ? 3.5 : 4.0}
             step={isSheetStock ? 0.05 : 0.1}
             value={params.boardThickness}
             onChange={(e) => update('boardThickness', parseFloat(e.target.value))}
@@ -830,7 +1254,9 @@ export function ParameterSidebar({
             <div className="text-[11px] text-[#48664d] mt-0.5">
               {isBag
                 ? 'Variable-thickness bag stock with 45° bottom gusset V-creases and top cuff fold.'
-                : 'Direct single-sheet carton fold rules (V-groove not used on paperboard).'}
+                : isMailer
+                  ? 'Single-sheet corrugated/heavy mailer fold rules with double-wall roll-end lock allowances.'
+                  : 'Direct single-sheet carton fold rules (V-groove not used on paperboard).'}
             </div>
           </div>
         ) : (
@@ -984,7 +1410,15 @@ export function ParameterSidebar({
       {/* Low Priority: Overwrap & Bleed */}
       <CollapsiblePanel
         panelId="sidebar.overwrap"
-        title={isBag ? 'Bag Print & Bleed' : isCarton ? 'Carton Print & Bleed' : 'Overwrap & Bleed'}
+        title={
+          isBag
+            ? 'Bag Print & Bleed'
+            : isCarton
+              ? 'Carton Print & Bleed'
+              : isMailer
+                ? 'Mailer Print & Bleed'
+                : 'Overwrap & Bleed'
+        }
         priority="low"
         summary={
           isSheetStock
@@ -1019,7 +1453,7 @@ export function ParameterSidebar({
               onChangeMm={(v) => update('bleed', v)}
             />
             <div className="text-[11px] text-[#48664d] leading-snug">
-              Graphics print directly on the {isBag ? 'bag' : 'carton'} sheet in Wrap Studio.
+              Graphics print directly on the {isBag ? 'bag' : isMailer ? 'mailer' : 'carton'} sheet in Wrap Studio.
             </div>
           </div>
         ) : (

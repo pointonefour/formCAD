@@ -5712,9 +5712,18 @@ export function CompartmentDesignView({
             Cavity · {fmtUnit(cavity.cavityL)} × {fmtUnit(cavity.cavityW)} × {fmtUnit(cavity.cavityH)}
           </span>
 
-          {(params.style === 'rte' || params.style === 'bag') && (
+          {(params.style === 'rte' ||
+            params.style === 'bag' ||
+            params.style === 'reft' ||
+            params.style === 'gable') && (
             <span className="text-[11px] text-[#6c4f13] bg-[#f5ecd1]/90 border border-[#b89543]/55 rounded-md px-2 py-0.5">
-              {params.style === 'bag' ? 'Paper Bag active' : 'RTE Carton active'}
+              {params.style === 'bag'
+                ? 'Paper Bag active'
+                : params.style === 'reft'
+                  ? 'Roll-End Front Tuck Mailer active'
+                  : params.style === 'gable'
+                    ? 'Gable Carry Box active'
+                    : 'RTE Carton active'}
             </span>
           )}
         </div>
