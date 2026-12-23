@@ -59,6 +59,11 @@ import {
   getSmallestEnclosingLoopIndex2D,
   isEdgeCoplanar,
 } from '../engine/compartmentMeshEngine';
+import {
+  buildSolidifiedFaceGeometry,
+  clipEdgeIntervalsOutsideCutouts3D,
+  computeSheetSolidifyOffsets,
+} from '../engine/compartmentSolidify';
 import { buildFoamBooleanTiers } from '../engine/foamBooleanEngine';
 import {
   getAvailableWrapTargets,
@@ -2652,10 +2657,13 @@ material.specularColorBlended = mix(material.specularColor, material.diffuseColo
 
           for (const body of activeBodies) {
             const bodyMesh = body.mesh;
+            const bodyIsSolid = Boolean(bodyMesh.isSolidified ?? bodyMesh.isConfirmed ?? false);
             const paperT = Math.max(
               0.2,
               Math.min(6.0, bodyMesh.paperThicknessMm ?? Math.min(params.boardThickness, 3.0))
             );
+            const useSolidify = bodyIsSolid && paperT >= 0.15;
+            const solidifyMap = useSolidify ? computeSheetSolidifyOffsets(bodyMesh, paperT) : null;
             const bodyMat = new THREE.MeshPhysicalMaterial({
               color: body.colorHex,
               roughness: 1.0,
@@ -2669,99 +2677,101 @@ material.specularColorBlended = mix(material.specularColor, material.diffuseColo
               sheenRoughness: 0.66,
               sheenColor: new THREE.Color('#f7f2e8'),
               envMapIntensity: studioRef.current.envIntensity,
-              side: paperT >= 0.35 ? THREE.FrontSide : THREE.DoubleSide,
+              side: useSolidify ? THREE.FrontSide : THREE.DoubleSide,
             });
             ctx.dynamicPaperMaterials.push(bodyMat);
 
             for (const face of Object.values(bodyMesh.faces)) {
-              const { basis, clipped } = getFaceCutoutsInLocal2D(bodyMesh, face);
+              const { basis, clipped } = getFaceCutoutsInLocal2D(bodyMesh, face, slot.bodies);
               const validLoops = clipped.outerLoops.filter((loop) => loop.length >= 3);
               if (validLoops.length === 0) continue;
 
-              const shapes: THREE.Shape[] = validLoops.map((loop) => {
-                const s = new THREE.Shape();
-                s.moveTo(loop[0].x, loop[0].y);
-                for (let i = 1; i < loop.length; i++) s.lineTo(loop[i].x, loop[i].y);
-                s.closePath();
-                return s;
-              });
-
-              for (const hole of clipped.holes) {
-                const ownerIdx = getSmallestEnclosingLoopIndex2D(hole.center, validLoops);
-                if (ownerIdx >= 0) {
-                  const p = new THREE.Path();
-                  p.absarc(hole.center.x, hole.center.y, hole.r, 0, Math.PI * 2, true);
-                  shapes[ownerIdx].holes.push(p);
-                }
-              }
-              for (const pHole of clipped.polyHoles) {
-                if (pHole.ring.length < 3) continue;
-                const ownerIdx = getSmallestEnclosingLoopIndex2D(pHole.ring[0], validLoops);
-                if (ownerIdx >= 0) {
-                  const p = new THREE.Path();
-                  p.moveTo(pHole.ring[0].x, pHole.ring[0].y);
-                  for (let i = 1; i < pHole.ring.length; i++) p.lineTo(pHole.ring[i].x, pHole.ring[i].y);
-                  p.closePath();
-                  shapes[ownerIdx].holes.push(p);
-                }
-              }
-
               if (!wireframe) {
-                const sheetGeo =
-                  paperT >= 0.35
-                    ? new THREE.ExtrudeGeometry(shapes, {
-                        depth: paperT,
-                        bevelEnabled: false,
-                        curveSegments: 16,
-                      })
-                    : new THREE.ShapeGeometry(shapes, 20);
-                if (paperT >= 0.35) {
-                  sheetGeo.translate(0, 0, -paperT * 0.5);
-                }
-                const posAttr = sheetGeo.getAttribute('position');
-                for (let i = 0; i < posAttr.count; i++) {
-                  const lx = posAttr.getX(i);
-                  const ly = posAttr.getY(i);
-                  const lz = posAttr.getZ(i);
-                  posAttr.setXYZ(
-                    i,
-                    basis.origin.x + basis.uAxis.x * lx + basis.vAxis.x * ly + basis.normal.x * lz,
-                    basis.origin.y + basis.uAxis.y * lx + basis.vAxis.y * ly + basis.normal.y * lz,
-                    basis.origin.z + basis.uAxis.z * lx + basis.vAxis.z * ly + basis.normal.z * lz
+                let sheetGeo: THREE.BufferGeometry | null = null;
+                if (useSolidify && solidifyMap) {
+                  sheetGeo = buildSolidifiedFaceGeometry(
+                    bodyMesh,
+                    face,
+                    solidifyMap,
+                    paperT,
+                    slot.bodies,
+                    true
                   );
-                }
-                posAttr.needsUpdate = true;
-                sheetGeo.computeVertexNormals();
-                const normAttr = sheetGeo.getAttribute('normal');
-                const uv1Arr = new Float32Array(posAttr.count * 2);
-                for (let i = 0; i < posAttr.count; i++) {
-                  const px = posAttr.getX(i);
-                  const py = posAttr.getY(i);
-                  const pz = posAttr.getZ(i);
-                  const nx = normAttr ? Math.abs(normAttr.getX(i)) : 0;
-                  const ny = normAttr ? Math.abs(normAttr.getY(i)) : 1;
-                  const nz = normAttr ? Math.abs(normAttr.getZ(i)) : 0;
-                  if (ny >= nx && ny >= nz) {
-                    uv1Arr[i * 2] = px / 32;
-                    uv1Arr[i * 2 + 1] = pz / 32;
-                  } else if (nx >= nz) {
-                    uv1Arr[i * 2] = pz / 32;
-                    uv1Arr[i * 2 + 1] = py / 32;
-                  } else {
-                    uv1Arr[i * 2] = px / 32;
-                    uv1Arr[i * 2 + 1] = py / 32;
+                } else {
+                  const shapes: THREE.Shape[] = validLoops.map((loop) => {
+                    const s = new THREE.Shape();
+                    s.moveTo(loop[0].x, loop[0].y);
+                    for (let i = 1; i < loop.length; i++) s.lineTo(loop[i].x, loop[i].y);
+                    s.closePath();
+                    return s;
+                  });
+                  for (const hole of clipped.holes) {
+                    const ownerIdx = getSmallestEnclosingLoopIndex2D(hole.center, validLoops);
+                    if (ownerIdx >= 0) {
+                      const p = new THREE.Path();
+                      p.absarc(hole.center.x, hole.center.y, hole.r, 0, Math.PI * 2, true);
+                      shapes[ownerIdx].holes.push(p);
+                    }
                   }
+                  for (const pHole of clipped.polyHoles) {
+                    if (pHole.ring.length < 3) continue;
+                    const ownerIdx = getSmallestEnclosingLoopIndex2D(pHole.ring[0], validLoops);
+                    if (ownerIdx >= 0) {
+                      const p = new THREE.Path();
+                      p.moveTo(pHole.ring[0].x, pHole.ring[0].y);
+                      for (let i = 1; i < pHole.ring.length; i++) p.lineTo(pHole.ring[i].x, pHole.ring[i].y);
+                      p.closePath();
+                      shapes[ownerIdx].holes.push(p);
+                    }
+                  }
+                  sheetGeo = new THREE.ShapeGeometry(shapes, 20);
+                  const posAttr = sheetGeo.getAttribute('position');
+                  for (let i = 0; i < posAttr.count; i++) {
+                    const lx = posAttr.getX(i);
+                    const ly = posAttr.getY(i);
+                    const lz = posAttr.getZ(i);
+                    posAttr.setXYZ(
+                      i,
+                      basis.origin.x + basis.uAxis.x * lx + basis.vAxis.x * ly + basis.normal.x * lz,
+                      basis.origin.y + basis.uAxis.y * lx + basis.vAxis.y * ly + basis.normal.y * lz,
+                      basis.origin.z + basis.uAxis.z * lx + basis.vAxis.z * ly + basis.normal.z * lz
+                    );
+                  }
+                  posAttr.needsUpdate = true;
+                  sheetGeo.computeVertexNormals();
+                  const normAttr = sheetGeo.getAttribute('normal');
+                  const uv1Arr = new Float32Array(posAttr.count * 2);
+                  for (let i = 0; i < posAttr.count; i++) {
+                    const px = posAttr.getX(i);
+                    const py = posAttr.getY(i);
+                    const pz = posAttr.getZ(i);
+                    const nx = normAttr ? Math.abs(normAttr.getX(i)) : 0;
+                    const ny = normAttr ? Math.abs(normAttr.getY(i)) : 1;
+                    const nz = normAttr ? Math.abs(normAttr.getZ(i)) : 0;
+                    if (ny >= nx && ny >= nz) {
+                      uv1Arr[i * 2] = px / 32;
+                      uv1Arr[i * 2 + 1] = pz / 32;
+                    } else if (nx >= nz) {
+                      uv1Arr[i * 2] = pz / 32;
+                      uv1Arr[i * 2 + 1] = py / 32;
+                    } else {
+                      uv1Arr[i * 2] = px / 32;
+                      uv1Arr[i * 2 + 1] = py / 32;
+                    }
+                  }
+                  sheetGeo.setAttribute('uv1', new THREE.BufferAttribute(uv1Arr, 2));
                 }
-                sheetGeo.setAttribute('uv1', new THREE.BufferAttribute(uv1Arr, 2));
-                const fMesh = new THREE.Mesh(sheetGeo, bodyMat);
-                fMesh.castShadow = true;
-                fMesh.receiveShadow = true;
-                slotGroup.add(fMesh);
+                if (sheetGeo) {
+                  const fMesh = new THREE.Mesh(sheetGeo, bodyMat);
+                  fMesh.castShadow = true;
+                  fMesh.receiveShadow = true;
+                  slotGroup.add(fMesh);
+                }
               }
 
-              const halfT = paperT >= 0.35 ? paperT * 0.5 : 0;
+              const halfT = useSolidify ? paperT * 0.5 : 0;
               const nLift = halfT + 0.14;
-              const liftSigns = paperT >= 0.35 ? [1, -1] : [1];
+              const liftSigns = useSolidify ? [1, -1] : [1];
               const local2DTo3D = (lx: number, ly: number, sign = 1): [number, number, number] => [
                 basis.origin.x + basis.uAxis.x * lx + basis.vAxis.x * ly + basis.normal.x * (nLift * sign),
                 basis.origin.y + basis.uAxis.y * lx + basis.vAxis.y * ly + basis.normal.y * (nLift * sign),
@@ -2794,12 +2804,15 @@ material.specularColorBlended = mix(material.specularColor, material.diffuseColo
             }
 
             if (wireframe || outlineMode !== 'off') {
-              const halfT = paperT >= 0.35 ? paperT * 0.5 : 0;
-              const liftSigns = paperT >= 0.35 ? [1, -1] : [1];
+              const halfT = useSolidify ? paperT * 0.5 : 0;
+              const liftSigns = useSolidify ? [1, -1] : [1];
               for (const edge of Object.values(bodyMesh.edges)) {
                 const va = bodyMesh.vertices[edge.v0];
                 const vb = bodyMesh.vertices[edge.v1];
                 if (!va || !vb) continue;
+
+                const intervals = clipEdgeIntervalsOutsideCutouts3D(bodyMesh, va, vb, slot.bodies);
+                if (intervals.length === 0) continue;
 
                 let nx = 0;
                 let ny = 0;
@@ -2830,21 +2843,29 @@ material.specularColorBlended = mix(material.specularColor, material.diffuseColo
                   const d = Math.abs(nx * b.normal.x + ny * b.normal.y + nz * b.normal.z);
                   if (d > 0.25 && d < minDot) minDot = d;
                 }
-                const cornerLift = paperT >= 0.35 ? halfT / minDot + 0.14 : 0.14;
+                const cornerLift = useSolidify ? halfT / minDot + 0.14 : 0.14;
                 const isCoplanarJoin =
                   !edge.isCut && edge.faceIds.length === 2 && isEdgeCoplanar(bodyMesh, edge);
                 if (!isCoplanarJoin) {
                   const target = edge.isCut ? cutSegs : creaseSegs;
-                  for (const sign of liftSigns) {
-                    const l = sign * cornerLift;
-                    target.push(
-                      va.x + nx * l,
-                      va.y + ny * l,
-                      va.z + nz * l,
-                      vb.x + nx * l,
-                      vb.y + ny * l,
-                      vb.z + nz * l
-                    );
+                  for (const [t0, t1] of intervals) {
+                    const paX = va.x + (vb.x - va.x) * t0;
+                    const paY = va.y + (vb.y - va.y) * t0;
+                    const paZ = va.z + (vb.z - va.z) * t0;
+                    const pbX = va.x + (vb.x - va.x) * t1;
+                    const pbY = va.y + (vb.y - va.y) * t1;
+                    const pbZ = va.z + (vb.z - va.z) * t1;
+                    for (const sign of liftSigns) {
+                      const l = sign * cornerLift;
+                      target.push(
+                        paX + nx * l,
+                        paY + ny * l,
+                        paZ + nz * l,
+                        pbX + nx * l,
+                        pbY + ny * l,
+                        pbZ + nz * l
+                      );
+                    }
                   }
                 }
               }

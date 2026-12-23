@@ -106,6 +106,9 @@ function sanitizeRestoredSelection(
   if (sel.kind === 'rect') {
     return (body.mesh.rectCutouts ?? []).some((r) => r.id === sel.id) ? { ...sel } : null;
   }
+  if (sel.kind === 'slot') {
+    return (body.mesh.slots ?? []).some((s) => s.id === sel.id) ? { ...sel } : null;
+  }
   if (sel.kind === 'mesh') {
     return snap.importedMeshes.some((m) => m.id === sel.id) ? { ...sel } : null;
   }
@@ -992,6 +995,7 @@ export default function App() {
           Object.keys(slot.paperBodies[0].mesh.faces).length === 1 &&
           slot.paperBodies[0].mesh.cutouts.length === 0 &&
           (slot.paperBodies[0].mesh.rectCutouts?.length ?? 0) === 0 &&
+          (slot.paperBodies[0].mesh.slots?.length ?? 0) === 0 &&
           (slot.paperBodies[0].mesh.meshCutouts?.length ?? 0) === 0 &&
           !slot.paperBodies[0].mesh.isConfirmed;
         const nextFoamHeight = Math.min(slot.foamState.foamHeight, Math.max(6, nextParams.height - 1));
@@ -1047,7 +1051,7 @@ export default function App() {
     () =>
       paperBodies.map((body) => ({
         body,
-        unfold: unfoldCompartmentToDieline(body.mesh, params),
+        unfold: unfoldCompartmentToDieline(body.mesh, params, paperBodies),
       })),
     [paperBodies, params]
   );

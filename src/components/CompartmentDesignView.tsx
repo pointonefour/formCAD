@@ -7,6 +7,7 @@ import { OBJLoader } from 'three/examples/jsm/loaders/OBJLoader.js';
 import { STLLoader } from 'three/examples/jsm/loaders/STLLoader.js';
 import {
   AlertTriangle,
+  BetweenHorizontalStart,
   Box as BoxIcon,
   CheckCircle2,
   ChevronDown,
@@ -18,11 +19,13 @@ import {
   Eye,
   EyeOff,
   FlipHorizontal2,
+  Grid2x2,
   Grid3X3,
   GripHorizontal,
   Layers,
   Lock,
   Maximize2,
+  Minimize2,
   MousePointer,
   Move,
   Plus,
@@ -30,6 +33,7 @@ import {
   RotateCcw,
   Scissors,
   SlidersHorizontal,
+  Spline,
   Square,
   Sun,
   Trash2,
@@ -37,6 +41,8 @@ import {
   Unlock,
   Upload,
   X,
+  ZoomIn,
+  ZoomOut,
 } from 'lucide-react';
 import {
   isLightHexColor,
@@ -64,28 +70,39 @@ import {
   ImportedMeshMeta,
   MeshPolygonCutout,
   PaperCompartmentBody,
+  PaperEdgeSlot,
   PaperRectCutout,
 } from '../types/dieline';
 import {
   addCircleCutout,
   addCornerRelief,
+  addEdgeSlot,
   addPaperRectCutout,
+  applyChasmCut,
   applyMultiLoopCut,
+  applyValleyGrid,
   buildOrthonormalFrameFromNormal,
   buildRoundedRectLoop2D,
   cloneCompartmentState,
   clonePaperBody,
   COMPARTMENT_BODY_PALETTE,
+  computeChasmPreviewData,
   computeFaceBasis3D,
   computeLoopCutPreviewSegments,
   computePaperSeamSpec,
+  computeVertexFilletPreview,
+  computeWedgeEdgeFilletPreview,
   convertRectCutoutToEditableHole,
+  CornerFilletMode,
   createInitialCompartmentMesh,
   CutoutProjectionFrameInput,
   deleteEdgesBatch,
   deleteFacesBatch,
   extrudeEdgesBatch,
   extrudeFacesBatch,
+  filletOrChamferSelection,
+  filletOrChamferVertex,
+  filletOrChamferWedgeEdge,
   getActualDeckY,
   getCavityInteriorBounds,
   getFaceCutoutsInLocal2D,
@@ -101,9 +118,12 @@ import {
   moveSelectionVertices,
   removeCircleCutout,
   removeCornerRelief,
+  removeEdgeSlot,
   removeMeshPolygonCutout,
   removePaperRectCutout,
   repeatEdgesArray,
+  resolveEdgeSlotGeometry3D,
+  resolveSlotThicknessMm,
   resolveUncutLoops,
   scaleSelectionVertices,
   setCompartmentConfirmed,
@@ -115,9 +135,15 @@ import {
   toggleCutEdgesBatch,
   updateCircleCutout,
   updateCornerRelief,
+  updateEdgeSlot,
   updatePaperRectCutout,
   upsertMeshPolygonCutout,
 } from '../engine/compartmentMeshEngine';
+import {
+  buildSolidifiedFaceGeometry,
+  clipEdgeIntervalsOutsideCutouts3D,
+  computeSheetSolidifyOffsets,
+} from '../engine/compartmentSolidify';
 import {
   AxisViewDirection,
   CameraOrientationGizmo,
@@ -238,6 +264,9 @@ const PAPER_TOOLS: Array<{
   { id: 'circle-cut', label: 'Circle Cut (Proj)', shortHint: 'Click any face or fold crease edge to project circular cut across faces' },
   { id: 'rect-cut', label: 'Rect Cut (Hole)', shortHint: 'Click any face to imprint editable rectangular hole edges (extrudable, movable, scalable) or project across fold edges' },
   { id: 'corner-relief', label: 'Corner Relief', shortHint: 'Click any corner vertex to punch a circular relief notch for cleaner folding' },
+  { id: 'slot-cut', label: 'Create Slot', shortHint: 'Step 1: Click target edge · Step 2: Associate slot width to native or another body caliper' },
+  { id: 'chasm', label: 'Chasm / Grid', shortHint: 'Click flat facet to carve 3-edge V-valley or X/Z valley grid with circular crossings' },
+  { id: 'corner-fillet', label: 'Round / Chamfer', shortHint: 'Click any corner or folded edge to round/chamfer · Shift+Click edges to multi-select and batch apply' },
   { id: 'symmetrize', label: 'Symmetrize', shortHint: 'Hover & click a highlighted +/- X or Z axis to clip, mirror & weld mesh' },
 ];
 
@@ -314,6 +343,25 @@ export function CompartmentDesignView({
   const [rectCutEditable, setRectCutEditable] = useState<boolean>(true);
   const [cornerReliefRadiusMm, setCornerReliefRadiusMm] = useState<number>(2.5);
   const [cutoutProjMode, setCutoutProjMode] = useState<'auto' | 'top' | 'camera'>('auto');
+  const [slotDepthMm, setSlotDepthMm] = useState<number>(12);
+  const [slotThicknessSourceBodyId, setSlotThicknessSourceBodyId] = useState<'self' | string>('self');
+  const [pendingSlotDraft, setPendingSlotDraft] = useState<{
+    edgeId: string;
+    faceId: string;
+    tAlongEdge: number;
+    depthMm: number;
+    thicknessSourceBodyId: 'self' | string;
+  } | null>(null);
+  const [chasmMode, setChasmMode] = useState<'single' | 'grid'>('single');
+  const [chasmAxis, setChasmAxis] = useState<'auto' | 'x' | 'z'>('auto');
+  const [chasmWidthMm, setChasmWidthMm] = useState<number>(8);
+  const [chasmDepthMm, setChasmDepthMm] = useState<number>(10);
+  const [chasmCircleRadiusMm, setChasmCircleRadiusMm] = useState<number>(6);
+  const [chasmGridCountX, setChasmGridCountX] = useState<number>(1);
+  const [chasmGridCountZ, setChasmGridCountZ] = useState<number>(1);
+  const [filletMode, setFilletMode] = useState<CornerFilletMode>('fillet');
+  const [filletRadiusMm, setFilletRadiusMm] = useState<number>(4);
+  const [filletSegments, setFilletSegments] = useState<number>(6);
   const [studio, setStudio] = useState<StudioSceneSettings>(loadInitialStudioSettings);
   const studioRef = useRef<StudioSceneSettings>(studio);
   studioRef.current = studio;
@@ -398,6 +446,7 @@ export function CompartmentDesignView({
   });
   const [dielinePreviewScope, setDielinePreviewScope] = useState<'active' | 'all' | string>('active');
   const [floatingDielineOpen, setFloatingDielineOpen] = useState<boolean>(true);
+  const [dielineInspectOpen, setDielineInspectOpen] = useState<boolean>(false);
   const [floatingDielinePos, setFloatingDielinePos] = useState<{ right: number; bottom: number }>({
     right: 12,
     bottom: 12,
@@ -458,7 +507,14 @@ export function CompartmentDesignView({
 
   useEffect(() => {
     setContextMenu(null);
+    setPendingSlotDraft(null);
   }, [activePaperBodyId]);
+
+  useEffect(() => {
+    if (tool !== 'slot-cut' || isConfirmed) {
+      setPendingSlotDraft(null);
+    }
+  }, [tool, isConfirmed]);
 
   const cavity = useMemo(() => getCavityInteriorBounds(params), [params]);
   const unitFactor = params.unit === 'in' ? 1 / 25.4 : 1;
@@ -515,6 +571,18 @@ export function CompartmentDesignView({
   const rectCutEditableRef = useRef(rectCutEditable);
   const cornerReliefRadiusRef = useRef(cornerReliefRadiusMm);
   const cutoutProjModeRef = useRef(cutoutProjMode);
+  const slotDepthMmRef = useRef(slotDepthMm);
+  const slotThicknessSourceBodyIdRef = useRef(slotThicknessSourceBodyId);
+  const chasmModeRef = useRef(chasmMode);
+  const chasmAxisRef = useRef(chasmAxis);
+  const chasmWidthMmRef = useRef(chasmWidthMm);
+  const chasmDepthMmRef = useRef(chasmDepthMm);
+  const chasmCircleRadiusMmRef = useRef(chasmCircleRadiusMm);
+  const chasmGridCountXRef = useRef(chasmGridCountX);
+  const chasmGridCountZRef = useRef(chasmGridCountZ);
+  const filletModeRef = useRef(filletMode);
+  const filletRadiusMmRef = useRef(filletRadiusMm);
+  const filletSegmentsRef = useRef(filletSegments);
   const cavityRef = useRef(cavity);
   const gizmoModeRef = useRef(gizmoMode);
   const loopAxisOverrideRef = useRef(loopAxisOverride);
@@ -583,6 +651,18 @@ export function CompartmentDesignView({
   rectCutEditableRef.current = rectCutEditable;
   cornerReliefRadiusRef.current = cornerReliefRadiusMm;
   cutoutProjModeRef.current = cutoutProjMode;
+  slotDepthMmRef.current = slotDepthMm;
+  slotThicknessSourceBodyIdRef.current = slotThicknessSourceBodyId;
+  chasmModeRef.current = chasmMode;
+  chasmAxisRef.current = chasmAxis;
+  chasmWidthMmRef.current = chasmWidthMm;
+  chasmDepthMmRef.current = chasmDepthMm;
+  chasmCircleRadiusMmRef.current = chasmCircleRadiusMm;
+  chasmGridCountXRef.current = chasmGridCountX;
+  chasmGridCountZRef.current = chasmGridCountZ;
+  filletModeRef.current = filletMode;
+  filletRadiusMmRef.current = filletRadiusMm;
+  filletSegmentsRef.current = filletSegments;
   cavityRef.current = cavity;
   gizmoModeRef.current = gizmoMode;
   loopAxisOverrideRef.current = loopAxisOverride;
@@ -762,6 +842,11 @@ export function CompartmentDesignView({
         }
         if (curSel.kind === 'rect') {
           commitPaperMeshRef.current(removePaperRectCutout(paperMeshRef.current, curSel.id));
+          setSelection(null);
+          return;
+        }
+        if (curSel.kind === 'slot') {
+          commitPaperMeshRef.current(removeEdgeSlot(paperMeshRef.current, curSel.id));
           setSelection(null);
           return;
         }
@@ -2109,7 +2194,7 @@ export function CompartmentDesignView({
           normal: [frame.normal.x, frame.normal.y, frame.normal.z],
           uAxis: [frame.uAxis.x, frame.uAxis.y, frame.uAxis.z],
           vAxis: [frame.vAxis.x, frame.vAxis.y, frame.vAxis.z],
-          throughAll: projMode === 'top',
+          throughAll: projMode === 'top' || (projMode === 'auto' && Math.abs(faceNormal.y) > 0.85),
         },
         isFoldEdge: false,
         targetDesc: `Face ${fid}`,
@@ -2119,7 +2204,8 @@ export function CompartmentDesignView({
     };
 
     const findNearestVertexHit = (
-      state: CompartmentMeshState
+      state: CompartmentMeshState,
+      filter?: (vertexId: string) => boolean
     ): {
       vertexId: string;
       pos: THREE.Vector3;
@@ -2135,8 +2221,9 @@ export function CompartmentDesignView({
         false
       );
       const refPt = faceHits[0]?.point ?? edgeHits[0]?.point ?? null;
-      const maxRayDistMm = 14;
-      const maxRefDistMm = 20;
+      const spanScale = getCameraSpanScale();
+      const maxRayDistMm = Math.max(4.5, Math.min(28, spanScale * 0.055));
+      const maxRefDistMm = Math.max(7.0, Math.min(36, spanScale * 0.08));
 
       let bestId: string | null = null;
       let bestScore = Infinity;
@@ -2144,6 +2231,7 @@ export function CompartmentDesignView({
       const tmp = new THREE.Vector3();
 
       for (const [vid, v] of Object.entries(state.vertices)) {
+        if (filter && !filter(vid)) continue;
         tmp.set(v.x, v.y, v.z);
         const rayDist = ray.distanceToPoint(tmp);
         if (rayDist > maxRayDistMm) continue;
@@ -2922,6 +3010,435 @@ export function CompartmentDesignView({
           return;
         }
 
+        if (currentTool === 'slot-cut') {
+          lastLoopPreviewRef.current = null;
+          const state = paperMeshRef.current;
+          const edgeHits = raycaster.intersectObjects(
+            paperGroup.children.filter((c) => c.userData.kind === 'edge'),
+            false
+          );
+          const faceHits = raycaster.intersectObjects(
+            paperGroup.children.filter((c) => c.userData.kind === 'face'),
+            false
+          );
+          let edgeId: string | null = null;
+          let faceId: string | null = null;
+          let rawPt: THREE.Vector3 | null = null;
+          if (edgeHits.length > 0 && (faceHits.length === 0 || edgeHits[0].distance <= faceHits[0].distance + 2.5)) {
+            edgeId = edgeHits[0].object.userData.id as string;
+            rawPt = edgeHits[0].point.clone();
+            const eObj = state.edges[edgeId];
+            if (eObj && eObj.faceIds.length > 0) {
+              const camPos = getActiveCam().position;
+              const toCam = camPos.clone().sub(rawPt).normalize();
+              let bestDot = -Infinity;
+              for (const fid of eObj.faceIds) {
+                const f = state.faces[fid];
+                if (!f) continue;
+                const b = computeFaceBasis3D(state, f);
+                const d = Math.abs(b.normal.x * toCam.x + b.normal.y * toCam.y + b.normal.z * toCam.z);
+                if (d > bestDot) {
+                  bestDot = d;
+                  faceId = fid;
+                }
+              }
+            }
+          } else if (faceHits.length > 0) {
+            faceId = faceHits[0].object.userData.id as string;
+            const face = state.faces[faceId];
+            const hitPt = faceHits[0].point;
+            if (face) {
+              let bestD = 14;
+              for (let i = 0; i < face.vertexIds.length; i++) {
+                const aId = face.vertexIds[i];
+                const bId = face.vertexIds[(i + 1) % face.vertexIds.length];
+                const va = state.vertices[aId];
+                const vb = state.vertices[bId];
+                if (!va || !vb) continue;
+                const d = distPointToSeg3D(hitPt.x, hitPt.y, hitPt.z, va.x, va.y, va.z, vb.x, vb.y, vb.z);
+                if (d < bestD) {
+                  bestD = d;
+                  edgeId = `e_${aId < bId ? aId : bId}_${aId < bId ? bId : aId}`;
+                  rawPt = hitPt.clone();
+                }
+              }
+            }
+          }
+
+          if (edgeId && faceId && rawPt && state.edges[edgeId] && state.faces[faceId]) {
+            const eObj = state.edges[edgeId];
+            const va = state.vertices[eObj.v0];
+            const vb = state.vertices[eObj.v1];
+            if (va && vb) {
+              const aV = new THREE.Vector3(va.x, va.y, va.z);
+              const bV = new THREE.Vector3(vb.x, vb.y, vb.z);
+              const eVec = bV.clone().sub(aV);
+              const eLen = eVec.length() || 1;
+              const edgeSnap = resolveSnapCandidate3D(rawPt, state, { edgeOnlyId: edgeId });
+              const projPt = edgeSnap && edgeSnap.kind !== 'grid' ? edgeSnap.point : rawPt;
+              renderSnapMarker3D(edgeSnap);
+              setActiveSnapLabelSafe(edgeSnap?.label ?? '');
+              let tAlong = projPt.clone().sub(aV).dot(eVec) / (eLen * eLen);
+              if ((!edgeSnap || edgeSnap.kind === 'grid') && snapMmRef.current > 0) {
+                tAlong = snapCoord(tAlong * eLen) / eLen;
+              }
+              tAlong = Math.max(0.04, Math.min(0.96, tAlong));
+              const slotDepth = slotDepthMmRef.current;
+              const srcBodyId = slotThicknessSourceBodyIdRef.current;
+              const geom3D = resolveEdgeSlotGeometry3D(
+                state,
+                {
+                  id: 'preview',
+                  edgeId,
+                  faceId,
+                  tAlongEdge: tAlong,
+                  depthMm: slotDepth,
+                  thicknessSourceBodyId: srcBodyId,
+                  fallbackThicknessMm: state.paperThicknessMm ?? 1.5,
+                },
+                paperBodiesRef.current
+              );
+              if (geom3D.ok) {
+                const sig = `slot:${edgeId}:${faceId}:${geom3D.posMmFromV0.toFixed(2)}:${geom3D.widthMm.toFixed(2)}:${geom3D.depthMm.toFixed(1)}`;
+                if (sig !== lastHoverSigRef.current) {
+                  disposeGroup(previewGroup);
+                  lastHoverSigRef.current = sig;
+                  const cV = new THREE.Vector3(geom3D.pCenter.x, geom3D.pCenter.y, geom3D.pCenter.z);
+                  const eD = new THREE.Vector3(geom3D.edgeDir.x, geom3D.edgeDir.y, geom3D.edgeDir.z);
+                  const inD = new THREE.Vector3(geom3D.inwardDir.x, geom3D.inwardDir.y, geom3D.inwardDir.z);
+                  const fN = new THREE.Vector3(geom3D.faceNormal.x, geom3D.faceNormal.y, geom3D.faceNormal.z);
+                  const lift = (state.paperThicknessMm ?? 1.5) * 0.5 + 0.45;
+                  const halfLen = geom3D.depthMm * 0.5;
+                  const p0 = cV.clone().addScaledVector(eD, -halfLen).addScaledVector(fN, lift);
+                  const p1 = p0.clone().addScaledVector(inD, geom3D.widthMm);
+                  const p2 = p1.clone().addScaledVector(eD, geom3D.depthMm);
+                  const p3 = cV.clone().addScaledVector(eD, halfLen).addScaledVector(fN, lift);
+                  previewGroup.add(
+                    new THREE.Line(
+                      new THREE.BufferGeometry().setFromPoints([p0, p1, p2, p3]),
+                      new THREE.LineBasicMaterial({ color: 0x059669 })
+                    )
+                  );
+                  previewGroup.add(
+                    new THREE.Line(
+                      new THREE.BufferGeometry().setFromPoints([
+                        aV.clone().addScaledVector(fN, lift * 0.8),
+                        bV.clone().addScaledVector(fN, lift * 0.8),
+                      ]),
+                      new THREE.LineBasicMaterial({ color: 0x0ea5e9 })
+                    )
+                  );
+                  requestRender();
+                }
+                const srcLabel =
+                  srcBodyId === 'self'
+                    ? 'Native Body'
+                    : paperBodiesRef.current.find((b) => b.id === srcBodyId)?.name ?? 'Body';
+                renderer.domElement.style.cursor = 'crosshair';
+                setHoverInfoSafe(
+                  `Step 1: Edge ${edgeId} (${(tAlong * 100).toFixed(0)}%) · Length ${geom3D.depthMm.toFixed(1)}mm × Caliper ${geom3D.widthMm.toFixed(2)}mm (${srcLabel}) · Click to pick body caliper`
+                );
+                return;
+              }
+            }
+          }
+          clearHoverPreviewIfNeeded();
+          renderer.domElement.style.cursor = '';
+          setHoverInfoSafe('Step 1: Hover & click any edge where the slot should be cut');
+          return;
+        }
+
+        if (currentTool === 'chasm') {
+          lastLoopPreviewRef.current = null;
+          const state = paperMeshRef.current;
+          const faceHits = raycaster.intersectObjects(
+            paperGroup.children.filter((c) => c.userData.kind === 'face'),
+            false
+          );
+          if (faceHits.length > 0) {
+            const fHit = faceHits[0];
+            const fid = fHit.object.userData.id as string;
+            const face = state.faces[fid];
+            const hitPt = fHit.point;
+            if (face) {
+              const basis = computeFaceBasis3D(state, face);
+              if (Math.abs(basis.normal.y) > 0.85) {
+                const cMode = chasmModeRef.current;
+                const cWidth = chasmWidthMmRef.current;
+                const cDepth = chasmDepthMmRef.current;
+                const cRad = chasmCircleRadiusMmRef.current;
+                let resolvedAxis: 'x' | 'z' = chasmAxisRef.current === 'z' ? 'z' : 'x';
+                if (chasmAxisRef.current === 'auto') {
+                  const verts = face.vertexIds.map((vid) => state.vertices[vid]).filter(Boolean);
+                  const minX = Math.min(...verts.map((v) => v.x));
+                  const maxX = Math.max(...verts.map((v) => v.x));
+                  const minZ = Math.min(...verts.map((v) => v.z));
+                  const maxZ = Math.max(...verts.map((v) => v.z));
+                  // Cut across the shorter span (or closer to Z-centerline vs X-centerline)
+                  resolvedAxis = maxX - minX >= maxZ - minZ ? 'x' : 'z';
+                }
+                const coordMm = snapCoord(resolvedAxis === 'x' ? hitPt.x : hitPt.z);
+                const sig =
+                  cMode === 'grid'
+                    ? `chasm:grid:${fid}:${chasmGridCountXRef.current}x${chasmGridCountZRef.current}:${cWidth}:${cDepth}:${cRad}`
+                    : `chasm:single:${fid}:${resolvedAxis}:${coordMm.toFixed(1)}:${cWidth}:${cDepth}:${cRad}`;
+
+                const prevData = computeChasmPreviewData(
+                  state,
+                  cMode === 'grid'
+                    ? {
+                        kind: 'grid',
+                        grid: {
+                          targetFaceIds: [fid],
+                          countX: chasmGridCountXRef.current,
+                          countZ: chasmGridCountZRef.current,
+                          widthMm: cWidth,
+                          depthMm: cDepth,
+                          circleRadiusMm: cRad,
+                        },
+                      }
+                    : {
+                        kind: 'single',
+                        single: {
+                          axis: resolvedAxis,
+                          coordMm,
+                          widthMm: cWidth,
+                          depthMm: cDepth,
+                          circleRadiusMm: cRad,
+                          seedFaceId: fid,
+                        },
+                      }
+                );
+
+                if (prevData.rimLeftSegs.length > 0 || prevData.troughSegs.length > 0) {
+                  if (sig !== lastHoverSigRef.current) {
+                    disposeGroup(previewGroup);
+                    lastHoverSigRef.current = sig;
+                    const pushSegs = (segs: Array<{ a: { x: number; y: number; z: number }; b: { x: number; y: number; z: number } }>, color: number) => {
+                      if (segs.length === 0) return;
+                      const pos: number[] = [];
+                      for (const s of segs) {
+                        pos.push(s.a.x, s.a.y + 0.35, s.a.z, s.b.x, s.b.y + 0.35, s.b.z);
+                      }
+                      const g = new THREE.BufferGeometry();
+                      g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+                      const l = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color }));
+                      l.renderOrder = 25;
+                      previewGroup.add(l);
+                    };
+                    pushSegs(prevData.rimLeftSegs, 0x0891b2);
+                    pushSegs(prevData.rimRightSegs, 0x0891b2);
+                    pushSegs(prevData.troughSegs, 0x2563eb);
+                    for (const circ of prevData.circles) {
+                      const ringPts = Array.from({ length: 32 }, (_, idx) => {
+                        const ang = (idx / 32) * Math.PI * 2;
+                        return new THREE.Vector3(
+                          circ.center.x + Math.cos(ang) * circ.radius,
+                          circ.center.y + 0.5,
+                          circ.center.z + Math.sin(ang) * circ.radius
+                        );
+                      });
+                      const cl = new THREE.LineLoop(
+                        new THREE.BufferGeometry().setFromPoints(ringPts),
+                        new THREE.LineBasicMaterial({ color: 0xdc2626 })
+                      );
+                      cl.renderOrder = 26;
+                      previewGroup.add(cl);
+                    }
+                    requestRender();
+                  }
+                  renderer.domElement.style.cursor = 'crosshair';
+                  setHoverInfoSafe(
+                    cMode === 'grid'
+                      ? `Valley Grid ${chasmGridCountXRef.current}×${chasmGridCountZRef.current} on ${fid} (${prevData.circles.length} circular intersections) — Click to carve`
+                      : `Chasm (${resolvedAxis.toUpperCase()} = ${coordMm.toFixed(1)}mm, depth -${cDepth}mm${prevData.circles.length > 0 ? `, +${prevData.circles.length} crossing circle` : ''}) — Click to carve`
+                  );
+                  return;
+                }
+              }
+            }
+          }
+          clearHoverPreviewIfNeeded();
+          renderer.domElement.style.cursor = '';
+          setHoverInfoSafe('Hover a flat horizontal facet to preview 3-edge chasm or valley grid');
+          return;
+        }
+
+        if (currentTool === 'corner-fillet') {
+          lastLoopPreviewRef.current = null;
+          const state = paperMeshRef.current;
+          const gridSnapActive = snapTargetsRef.current.grid && snapMmRef.current > 0;
+          const effectiveRadiusMm = gridSnapActive
+            ? Math.max(0.5, Number((Math.round(filletRadiusMmRef.current / snapMmRef.current) * snapMmRef.current).toFixed(2)))
+            : filletRadiusMmRef.current;
+          const fOpts = {
+            mode: filletModeRef.current,
+            radiusMm: effectiveRadiusMm,
+            segments: filletSegmentsRef.current,
+          };
+          const vSnapThreshold = Math.max(2.5, Math.min(10, getCameraSpanScale() * 0.025));
+          const vHit = findNearestVertexHit(state, (vid) =>
+            Boolean(computeVertexFilletPreview(state, vid, fOpts)?.ok)
+          );
+          const vDistToRay = vHit ? raycaster.ray.distanceToPoint(vHit.pos) : Infinity;
+
+          const edgeHits = raycaster.intersectObjects(
+            paperGroup.children.filter((c) => c.userData.kind === 'edge'),
+            false
+          );
+          const faceHits = raycaster.intersectObjects(
+            paperGroup.children.filter((c) => c.userData.kind === 'face'),
+            false
+          );
+
+          const multiHintActive = ev.shiftKey || ev.ctrlKey || ev.metaKey || multiSelectModeRef.current;
+
+          // Check roundable corner vertex first when close to a sharp vertex corner (and not multi-selecting edges)
+          if (!multiHintActive && vHit && vDistToRay < vSnapThreshold) {
+            const vp = computeVertexFilletPreview(state, vHit.vertexId, fOpts);
+            if (vp && vp.ok) {
+              const sig = `cfv:${vHit.vertexId}:${fOpts.mode}:${fOpts.radiusMm.toFixed(1)}:${fOpts.segments}`;
+              renderSnapMarker3D({
+                point: vHit.pos.clone(),
+                kind: 'vertex',
+                label: `Corner ${vHit.vertexId}${gridSnapActive ? ` · Snap ${fOpts.radiusMm}mm` : ''}`,
+              });
+              setActiveSnapLabelSafe(`Corner ${vHit.vertexId}`);
+              if (sig !== lastHoverSigRef.current) {
+                disposeGroup(previewGroup);
+                lastHoverSigRef.current = sig;
+                const arcPts = vp.arcPoints.map(
+                  (p) =>
+                    new THREE.Vector3(
+                      p.x + vp.normal.x * 0.48,
+                      p.y + vp.normal.y * 0.48,
+                      p.z + vp.normal.z * 0.48
+                    )
+                );
+                const l = new THREE.Line(
+                  new THREE.BufferGeometry().setFromPoints(arcPts),
+                  new THREE.LineBasicMaterial({ color: 0x059669 })
+                );
+                l.renderOrder = 26;
+                previewGroup.add(l);
+                requestRender();
+              }
+              renderer.domElement.style.cursor = 'crosshair';
+              setHoverInfoSafe(
+                `${fOpts.mode === 'fillet' ? 'Fillet' : 'Chamfer'} Corner ${vHit.vertexId} (R${fOpts.radiusMm.toFixed(1)} mm${gridSnapActive ? ' snapped' : ''}) — Click to apply`
+              );
+              return;
+            }
+          }
+
+          if (edgeHits.length > 0 && (faceHits.length === 0 || edgeHits[0].distance <= faceHits[0].distance + 2.5)) {
+            const eid = edgeHits[0].object.userData.id as string;
+            const ep = computeWedgeEdgeFilletPreview(state, eid, fOpts);
+            if (ep && ep.ok) {
+              const edgeObj = state.edges[eid];
+              let edgeSnapCand = resolveSnapCandidate3D(edgeHits[0].point, state, { edgeOnlyId: eid });
+              if ((!edgeSnapCand || edgeSnapCand.kind === 'grid') && edgeObj) {
+                const va = state.vertices[edgeObj.v0];
+                const vb = state.vertices[edgeObj.v1];
+                if (va && vb) {
+                  edgeSnapCand = {
+                    point: new THREE.Vector3((va.x + vb.x) * 0.5, (va.y + vb.y) * 0.5, (va.z + vb.z) * 0.5),
+                    kind: 'midpoint',
+                    label: `Edge ${eid}`,
+                  };
+                }
+              }
+              if (edgeSnapCand) {
+                renderSnapMarker3D(edgeSnapCand);
+                setActiveSnapLabelSafe(edgeSnapCand.label);
+              }
+              const sig = `cfe:${eid}:${fOpts.mode}:${fOpts.radiusMm.toFixed(1)}:${fOpts.segments}`;
+              if (sig !== lastHoverSigRef.current) {
+                disposeGroup(previewGroup);
+                lastHoverSigRef.current = sig;
+                const color = multiHintActive ? 0x4f46e5 : ep.kind === 'wedge' ? 0x0284c7 : 0x059669;
+                for (const prof of ep.arcProfiles) {
+                  const pts = prof.map((p) => new THREE.Vector3(p.x, p.y + 0.45, p.z));
+                  previewGroup.add(
+                    new THREE.Line(
+                      new THREE.BufferGeometry().setFromPoints(pts),
+                      new THREE.LineBasicMaterial({ color })
+                    )
+                  );
+                }
+                if (ep.stripLines.length > 0) {
+                  const spos: number[] = [];
+                  for (const s of ep.stripLines) {
+                    spos.push(s.a.x, s.a.y + 0.4, s.a.z, s.b.x, s.b.y + 0.4, s.b.z);
+                  }
+                  const sg = new THREE.BufferGeometry();
+                  sg.setAttribute('position', new THREE.Float32BufferAttribute(spos, 3));
+                  previewGroup.add(
+                    new THREE.LineSegments(
+                      sg,
+                      new THREE.LineBasicMaterial({ color: multiHintActive ? 0x6366f1 : 0x0ea5e9 })
+                    )
+                  );
+                }
+                requestRender();
+              }
+              renderer.domElement.style.cursor = 'crosshair';
+              setHoverInfoSafe(
+                multiHintActive
+                  ? `Click to toggle ${ep.kind === 'wedge' ? 'Wedge Edge' : 'Boundary Edge'} ${eid} in multi-selection`
+                  : `${fOpts.mode === 'fillet' ? 'Fillet' : 'Chamfer'} ${ep.kind === 'wedge' ? 'Wedge Edge' : 'Boundary Edge'} ${eid} (R${fOpts.radiusMm.toFixed(1)} mm${gridSnapActive ? ' snapped' : ''}) — Click to apply · Shift+Click to multi-select`
+              );
+              return;
+            }
+          }
+
+          if (!multiHintActive && vHit) {
+            const vp = computeVertexFilletPreview(state, vHit.vertexId, fOpts);
+            if (vp && vp.ok) {
+              const sig = `cfv:${vHit.vertexId}:${fOpts.mode}:${fOpts.radiusMm.toFixed(1)}:${fOpts.segments}`;
+              renderSnapMarker3D({
+                point: vHit.pos.clone(),
+                kind: 'vertex',
+                label: `Corner ${vHit.vertexId}`,
+              });
+              setActiveSnapLabelSafe(`Corner ${vHit.vertexId}`);
+              if (sig !== lastHoverSigRef.current) {
+                disposeGroup(previewGroup);
+                lastHoverSigRef.current = sig;
+                const arcPts = vp.arcPoints.map(
+                  (p) =>
+                    new THREE.Vector3(
+                      p.x + vp.normal.x * 0.48,
+                      p.y + vp.normal.y * 0.48,
+                      p.z + vp.normal.z * 0.48
+                    )
+                );
+                previewGroup.add(
+                  new THREE.Line(
+                    new THREE.BufferGeometry().setFromPoints(arcPts),
+                    new THREE.LineBasicMaterial({ color: 0x059669 })
+                  )
+                );
+                requestRender();
+              }
+              renderer.domElement.style.cursor = 'crosshair';
+              setHoverInfoSafe(
+                `${fOpts.mode === 'fillet' ? 'Fillet' : 'Chamfer'} Corner ${vHit.vertexId} (R${fOpts.radiusMm.toFixed(1)} mm${gridSnapActive ? ' snapped' : ''}) — Click to apply`
+              );
+              return;
+            }
+          }
+
+          if (snapMarkerGroup.children.length > 0) {
+            disposeGroup(snapMarkerGroup);
+            setActiveSnapLabelSafe('');
+          }
+          clearHoverPreviewIfNeeded();
+          renderer.domElement.style.cursor = '';
+          setHoverInfoSafe('Hover a sharp corner vertex or folded wedge edge to round or chamfer · Shift+Click edges to multi-select');
+          return;
+        }
+
         // Clear snap marker when hovering non-snap selection tools
         if (snapMarkerGroup.children.length > 0) {
           disposeGroup(snapMarkerGroup);
@@ -3102,7 +3619,10 @@ export function CompartmentDesignView({
       if (modeRef.current === 'paper' && !paperMeshRef.current.isConfirmed) {
         const cutoutHits = raycaster.intersectObjects(
           paperGroup.children.filter(
-            (c) => c.userData.kind === 'circle-cutout' || c.userData.kind === 'rect-cutout'
+            (c) =>
+              c.userData.kind === 'circle-cutout' ||
+              c.userData.kind === 'rect-cutout' ||
+              c.userData.kind === 'slot-cutout'
           ),
           false
         );
@@ -3112,12 +3632,20 @@ export function CompartmentDesignView({
           toolRef.current !== 'cut-edge' &&
           toolRef.current !== 'circle-cut' &&
           toolRef.current !== 'rect-cut' &&
+          toolRef.current !== 'slot-cut' &&
+          toolRef.current !== 'chasm' &&
+          toolRef.current !== 'corner-fillet' &&
           toolRef.current !== 'symmetrize'
         ) {
           const hitKind = cutoutHits[0].object.userData.kind;
           setSelection(
             {
-              kind: hitKind === 'rect-cutout' ? 'rect' : 'circle',
+              kind:
+                hitKind === 'rect-cutout'
+                  ? 'rect'
+                  : hitKind === 'slot-cutout'
+                    ? 'slot'
+                    : 'circle',
               id: cutoutHits[0].object.userData.id as string,
             },
             true
@@ -3317,6 +3845,223 @@ export function CompartmentDesignView({
           const added = list[list.length - 1];
           commitPaperMeshRef.current(next);
           if (added) setSelection({ kind: 'rect', id: added.id });
+        }
+        return;
+      }
+
+      if (curTool === 'slot-cut') {
+        const state = paperMeshRef.current;
+        let edgeId: string | null = null;
+        let faceId: string | null = null;
+        let rawPt: THREE.Vector3 | null = null;
+
+        if (edgeHitsAll.length > 0 && (faceHitsAll.length === 0 || edgeHitsAll[0].distance <= faceHitsAll[0].distance + 2.5)) {
+          edgeId = edgeHitsAll[0].object.userData.id as string;
+          rawPt = edgeHitsAll[0].point.clone();
+          const eObj = state.edges[edgeId];
+          if (eObj && eObj.faceIds.length > 0) {
+            const camPos = getActiveCam().position;
+            const toCam = camPos.clone().sub(rawPt).normalize();
+            let bestDot = -Infinity;
+            for (const fid of eObj.faceIds) {
+              const f = state.faces[fid];
+              if (!f) continue;
+              const b = computeFaceBasis3D(state, f);
+              const d = Math.abs(b.normal.x * toCam.x + b.normal.y * toCam.y + b.normal.z * toCam.z);
+              if (d > bestDot) {
+                bestDot = d;
+                faceId = fid;
+              }
+            }
+          }
+        } else if (faceHitsAll.length > 0) {
+          faceId = faceHitsAll[0].object.userData.id as string;
+          const face = state.faces[faceId];
+          const hitPt = faceHitsAll[0].point;
+          if (face) {
+            let bestD = 14;
+            for (let i = 0; i < face.vertexIds.length; i++) {
+              const aId = face.vertexIds[i];
+              const bId = face.vertexIds[(i + 1) % face.vertexIds.length];
+              const va = state.vertices[aId];
+              const vb = state.vertices[bId];
+              if (!va || !vb) continue;
+              const d = distPointToSeg3D(hitPt.x, hitPt.y, hitPt.z, va.x, va.y, va.z, vb.x, vb.y, vb.z);
+              if (d < bestD) {
+                bestD = d;
+                edgeId = `e_${aId < bId ? aId : bId}_${aId < bId ? bId : aId}`;
+                rawPt = hitPt.clone();
+              }
+            }
+          }
+        }
+
+        if (edgeId && faceId && rawPt && state.edges[edgeId] && state.faces[faceId]) {
+          const eObj = state.edges[edgeId];
+          const va = state.vertices[eObj.v0];
+          const vb = state.vertices[eObj.v1];
+          if (va && vb) {
+            const aV = new THREE.Vector3(va.x, va.y, va.z);
+            const bV = new THREE.Vector3(vb.x, vb.y, vb.z);
+            const eVec = bV.clone().sub(aV);
+            const eLen = eVec.length() || 1;
+            const edgeSnap = resolveSnapCandidate3D(rawPt, state, { edgeOnlyId: edgeId });
+            const projPt = edgeSnap && edgeSnap.kind !== 'grid' ? edgeSnap.point : rawPt;
+            let tAlong = projPt.clone().sub(aV).dot(eVec) / (eLen * eLen);
+            if ((!edgeSnap || edgeSnap.kind === 'grid') && snapMmRef.current > 0) {
+              tAlong = snapCoord(tAlong * eLen) / eLen;
+            }
+            tAlong = Number(Math.max(0.04, Math.min(0.96, tAlong)).toFixed(4));
+            setSelection({ kind: 'edge', ids: [edgeId] });
+            setPendingSlotDraft({
+              edgeId,
+              faceId,
+              tAlongEdge: tAlong,
+              depthMm: slotDepthMmRef.current,
+              thicknessSourceBodyId: slotThicknessSourceBodyIdRef.current,
+            });
+          }
+        }
+        return;
+      }
+
+      if (curTool === 'chasm') {
+        const state = paperMeshRef.current;
+        if (faceHitsAll.length > 0) {
+          const fHit = faceHitsAll[0];
+          const fid = fHit.object.userData.id as string;
+          const face = state.faces[fid];
+          const hitPt = fHit.point;
+          if (face) {
+            const basis = computeFaceBasis3D(state, face);
+            if (Math.abs(basis.normal.y) > 0.85) {
+              if (chasmModeRef.current === 'grid') {
+                const res = applyValleyGrid(state, {
+                  targetFaceIds: [fid],
+                  countX: chasmGridCountXRef.current,
+                  countZ: chasmGridCountZRef.current,
+                  widthMm: chasmWidthMmRef.current,
+                  depthMm: chasmDepthMmRef.current,
+                  circleRadiusMm: chasmCircleRadiusMmRef.current,
+                });
+                lastHoverSigRef.current = '';
+                disposeGroup(previewGroup);
+                commitPaperMeshRef.current(res.state);
+                setHoverInfoSafe(
+                  `Carved ${chasmGridCountXRef.current}×${chasmGridCountZRef.current} valley grid · ${res.sectionFaceIds.length} editable facets · ${res.intersectionCount} intersection cutouts`
+                );
+              } else {
+                let resolvedAxis: 'x' | 'z' = chasmAxisRef.current === 'z' ? 'z' : 'x';
+                if (chasmAxisRef.current === 'auto') {
+                  const verts = face.vertexIds.map((vid) => state.vertices[vid]).filter(Boolean);
+                  const minX = Math.min(...verts.map((v) => v.x));
+                  const maxX = Math.max(...verts.map((v) => v.x));
+                  const minZ = Math.min(...verts.map((v) => v.z));
+                  const maxZ = Math.max(...verts.map((v) => v.z));
+                  resolvedAxis = maxX - minX >= maxZ - minZ ? 'x' : 'z';
+                }
+                const coordMm = snapCoord(resolvedAxis === 'x' ? hitPt.x : hitPt.z);
+                const res = applyChasmCut(state, {
+                  axis: resolvedAxis,
+                  coordMm,
+                  widthMm: chasmWidthMmRef.current,
+                  depthMm: chasmDepthMmRef.current,
+                  circleRadiusMm: chasmCircleRadiusMmRef.current,
+                  seedFaceId: fid,
+                });
+                if (res.splitCount > 0) {
+                  lastHoverSigRef.current = '';
+                  disposeGroup(previewGroup);
+                  commitPaperMeshRef.current(res.state);
+                  setHoverInfoSafe(
+                    `Carved chasm valley at ${resolvedAxis.toUpperCase()}=${coordMm.toFixed(1)}mm${res.crossingCount > 0 ? ` (${res.crossingCount} intersection circle)` : ''}`
+                  );
+                }
+              }
+            }
+          }
+        }
+        return;
+      }
+
+      if (curTool === 'corner-fillet') {
+        const state = paperMeshRef.current;
+        const gridSnapActive = snapTargetsRef.current.grid && snapMmRef.current > 0;
+        const effectiveRadiusMm = gridSnapActive
+          ? Math.max(0.5, Number((Math.round(filletRadiusMmRef.current / snapMmRef.current) * snapMmRef.current).toFixed(2)))
+          : filletRadiusMmRef.current;
+        const fOpts = {
+          mode: filletModeRef.current,
+          radiusMm: effectiveRadiusMm,
+          segments: filletSegmentsRef.current,
+        };
+        const isMultiEdgeClick = additive || ev.ctrlKey || ev.metaKey;
+
+        if (isMultiEdgeClick) {
+          if (edgeHitsAll.length > 0 && (faceHitsAll.length === 0 || edgeHitsAll[0].distance <= faceHitsAll[0].distance + 2.5)) {
+            const eid = edgeHitsAll[0].object.userData.id as string;
+            const nextSel = toggleMultiIdSelection(selectionRef.current, 'edge', eid, true);
+            setSelection(nextSel, true);
+            const selCount = nextSel?.kind === 'edge' ? nextSel.ids.length : 0;
+            setHoverInfoSafe(
+              `Selected ${selCount} edge(s) — click "${fOpts.mode === 'fillet' ? 'Round' : 'Chamfer'} Selected Edges" to apply`
+            );
+          }
+          return;
+        }
+
+        const vSnapThreshold = Math.max(2.5, Math.min(10, getCameraSpanScale() * 0.025));
+        const vHit = findNearestVertexHit(state, (vid) =>
+          Boolean(computeVertexFilletPreview(state, vid, fOpts)?.ok)
+        );
+        const vDistToRay = vHit ? raycaster.ray.distanceToPoint(vHit.pos) : Infinity;
+
+        if (vHit && vDistToRay < vSnapThreshold) {
+          const rV = filletOrChamferVertex(state, vHit.vertexId, fOpts);
+          if (rV.ok) {
+            lastHoverSigRef.current = '';
+            disposeGroup(previewGroup);
+            disposeGroup(snapMarkerGroup);
+            setActiveSnapLabelSafe('');
+            commitPaperMeshRef.current(rV.state);
+            setHoverInfoSafe(
+              `Applied ${fOpts.mode === 'fillet' ? 'Fillet' : 'Chamfer'} (R${fOpts.radiusMm.toFixed(1)} mm) to corner ${vHit.vertexId}`
+            );
+            return;
+          }
+        }
+
+        if (edgeHitsAll.length > 0 && (faceHitsAll.length === 0 || edgeHitsAll[0].distance <= faceHitsAll[0].distance + 2.5)) {
+          const eid = edgeHitsAll[0].object.userData.id as string;
+          const rE = filletOrChamferWedgeEdge(state, eid, fOpts);
+          if (rE.ok) {
+            lastHoverSigRef.current = '';
+            disposeGroup(previewGroup);
+            disposeGroup(snapMarkerGroup);
+            setActiveSnapLabelSafe('');
+            commitPaperMeshRef.current(rE.state);
+            if (rE.newFaceIds.length > 0) {
+              setSelection({ kind: 'face', ids: rE.newFaceIds });
+            }
+            setHoverInfoSafe(
+              `Applied ${fOpts.mode === 'fillet' ? 'Fillet' : 'Chamfer'} (R${fOpts.radiusMm.toFixed(1)} mm) to edge ${eid}`
+            );
+            return;
+          }
+        }
+
+        if (vHit) {
+          const rV = filletOrChamferVertex(state, vHit.vertexId, fOpts);
+          if (rV.ok) {
+            lastHoverSigRef.current = '';
+            disposeGroup(previewGroup);
+            disposeGroup(snapMarkerGroup);
+            setActiveSnapLabelSafe('');
+            commitPaperMeshRef.current(rV.state);
+            setHoverInfoSafe(
+              `Applied ${fOpts.mode === 'fillet' ? 'Fillet' : 'Chamfer'} (R${fOpts.radiusMm.toFixed(1)} mm) to corner ${vHit.vertexId}`
+            );
+          }
         }
         return;
       }
@@ -3638,11 +4383,13 @@ export function CompartmentDesignView({
     }
 
     const uncutSet = new Set(unfoldResult.uncutLoopEdgeIds);
+    const activeIsSolid = Boolean(paperMesh.isSolidified ?? paperMesh.isConfirmed ?? false);
     const paperT = Math.max(
       0.2,
       Math.min(6.0, paperMesh.paperThicknessMm ?? Math.min(params.boardThickness, 3.0))
     );
-    const targetSide = paperT >= 0.35 ? THREE.FrontSide : THREE.DoubleSide;
+    const activeThick = activeIsSolid ? paperT : 0;
+    const targetSide = activeIsSolid && paperT >= 0.15 ? THREE.FrontSide : THREE.DoubleSide;
     if (refs.paperMaterials.faceDefault.side !== targetSide) {
       refs.paperMaterials.faceDefault.side = targetSide;
       refs.paperMaterials.faceDefault.needsUpdate = true;
@@ -3651,7 +4398,7 @@ export function CompartmentDesignView({
       refs.paperMaterials.faceSelected.side = targetSide;
       refs.paperMaterials.faceSelected.needsUpdate = true;
     }
-    const edgeLift = paperT >= 0.35 ? paperT * 0.5 + 0.1 : 0.08;
+    const edgeLift = activeIsSolid && paperT >= 0.15 ? paperT * 0.5 + 0.1 : 0.08;
 
     const buildBodyShapesIntoGroup = (
       targetMesh: CompartmentMeshState,
@@ -3659,8 +4406,24 @@ export function CompartmentDesignView({
       userDataBase: Record<string, unknown>,
       thickMm: number
     ) => {
+      const targetIsSolid = Boolean(targetMesh.isSolidified ?? targetMesh.isConfirmed ?? false);
+      const useSolidify = targetIsSolid && thickMm >= 0.15;
+      const solidifyMap = useSolidify ? computeSheetSolidifyOffsets(targetMesh, thickMm) : null;
+
       for (const face of Object.values(targetMesh.faces)) {
-        const { basis, clipped } = getFaceCutoutsInLocal2D(targetMesh, face);
+        let geom: THREE.BufferGeometry | null = null;
+        if (useSolidify && solidifyMap) {
+          geom = buildSolidifiedFaceGeometry(targetMesh, face, solidifyMap, thickMm, paperBodies, false);
+          if (!geom) continue;
+          const mesh = new THREE.Mesh(geom, faceMaterial);
+          mesh.castShadow = true;
+          mesh.receiveShadow = true;
+          mesh.userData = { ...userDataBase, id: face.id };
+          refs.paperGroup.add(mesh);
+          continue;
+        }
+
+        const { basis, clipped } = getFaceCutoutsInLocal2D(targetMesh, face, paperBodies);
         if (clipped.outerLoops.length === 0) continue;
 
         const validLoops = clipped.outerLoops.filter((loop) => loop.length >= 3);
@@ -3697,18 +4460,8 @@ export function CompartmentDesignView({
         }
 
         if (shapes.length === 0) continue;
-        let geom: THREE.BufferGeometry;
         try {
-          if (thickMm >= 0.35) {
-            geom = new THREE.ExtrudeGeometry(shapes, {
-              depth: thickMm,
-              bevelEnabled: false,
-              curveSegments: 16,
-            });
-            geom.translate(0, 0, -thickMm * 0.5);
-          } else {
-            geom = new THREE.ShapeGeometry(shapes, 20);
-          }
+          geom = new THREE.ShapeGeometry(shapes, 20);
         } catch {
           continue;
         }
@@ -3734,16 +4487,19 @@ export function CompartmentDesignView({
         paperMesh,
         refs.paperMaterials.faceDefault,
         { kind: 'face', sharedMat: true },
-        paperT
+        activeThick
       );
 
       // Render edges cleanly on BOTH faces + corner-compensated fold offset so lines never clip or vanish during orbit rotation
-      const halfT = paperT >= 0.35 ? paperT * 0.5 : 0;
-      const edgeLiftSigns = paperT >= 0.35 ? [1, -1] : [1];
+      const halfT = activeIsSolid && paperT >= 0.15 ? paperT * 0.5 : 0;
+      const edgeLiftSigns = activeIsSolid && paperT >= 0.15 ? [1, -1] : [1];
       for (const edge of Object.values(paperMesh.edges)) {
         const va = paperMesh.vertices[edge.v0];
         const vb = paperMesh.vertices[edge.v1];
         if (!va || !vb) continue;
+
+        const intervals = clipEdgeIntervalsOutsideCutouts3D(paperMesh, va, vb, paperBodies);
+        if (intervals.length === 0) continue;
 
         let nx = 0;
         let ny = 0;
@@ -3775,7 +4531,7 @@ export function CompartmentDesignView({
           const d = Math.abs(nx * b.normal.x + ny * b.normal.y + nz * b.normal.z);
           if (d > 0.25 && d < minDot) minDot = d;
         }
-        const cornerLift = paperT >= 0.35 ? halfT / minDot + 0.16 : 0.18;
+        const cornerLift = activeIsSolid && paperT >= 0.15 ? halfT / minDot + 0.16 : 0.14;
 
         const isUncutLoop = uncutSet.has(edge.id);
         const isCoplanarJoin =
@@ -3788,25 +4544,33 @@ export function CompartmentDesignView({
               ? refs.paperMaterials.edgeCoplanar
               : refs.paperMaterials.edgeCrease;
 
-        for (const sign of edgeLiftSigns) {
-          const l = sign * cornerLift;
-          const lineGeom = new THREE.BufferGeometry().setFromPoints([
-            new THREE.Vector3(va.x + nx * l, va.y + ny * l, va.z + nz * l),
-            new THREE.Vector3(vb.x + nx * l, vb.y + ny * l, vb.z + nz * l),
-          ]);
+        for (const [t0, t1] of intervals) {
+          const paX = va.x + (vb.x - va.x) * t0;
+          const paY = va.y + (vb.y - va.y) * t0;
+          const paZ = va.z + (vb.z - va.z) * t0;
+          const pbX = va.x + (vb.x - va.x) * t1;
+          const pbY = va.y + (vb.y - va.y) * t1;
+          const pbZ = va.z + (vb.z - va.z) * t1;
+          for (const sign of edgeLiftSigns) {
+            const l = sign * cornerLift;
+            const lineGeom = new THREE.BufferGeometry().setFromPoints([
+              new THREE.Vector3(paX + nx * l, paY + ny * l, paZ + nz * l),
+              new THREE.Vector3(pbX + nx * l, pbY + ny * l, pbZ + nz * l),
+            ]);
 
-          const line = new THREE.Line(lineGeom, lineMat);
-          line.renderOrder = 10;
-          line.computeLineDistances();
-          line.userData = {
-            kind: 'edge',
-            id: edge.id,
-            isCut: edge.isCut,
-            isCoplanarJoin,
-            isUncutLoop,
-            sharedMat: true,
-          };
-          refs.paperGroup.add(line);
+            const line = new THREE.Line(lineGeom, lineMat);
+            line.renderOrder = 10;
+            line.computeLineDistances();
+            line.userData = {
+              kind: 'edge',
+              id: edge.id,
+              isCut: edge.isCut,
+              isCoplanarJoin,
+              isUncutLoop,
+              sharedMat: true,
+            };
+            refs.paperGroup.add(line);
+          }
         }
       }
 
@@ -3866,12 +4630,54 @@ export function CompartmentDesignView({
           rectMesh.userData = { kind: 'rect-cutout', id: rc.id, sharedMat: true };
           refs.paperGroup.add(rectMesh);
         }
+
+        for (const sl of paperMesh.slots ?? []) {
+          const g = resolveEdgeSlotGeometry3D(paperMesh, sl, paperBodies);
+          if (!g.ok) continue;
+          const sw = Math.max(2.0, g.depthMm + 1.0);
+          const sd = Math.max(0.9, g.widthMm + 1.0);
+          const outerLoop = buildRoundedRectLoop2D(sw, sd, 0.25, 3);
+          const innerLoop = buildRoundedRectLoop2D(
+            Math.max(0.8, g.depthMm - 0.6),
+            Math.max(0.25, g.widthMm - 0.35),
+            0.1,
+            3
+          );
+          const shape = new THREE.Shape();
+          shape.moveTo(outerLoop[0].x, outerLoop[0].y);
+          for (let i = 1; i < outerLoop.length; i++) shape.lineTo(outerLoop[i].x, outerLoop[i].y);
+          shape.closePath();
+          const hole = new THREE.Path();
+          hole.moveTo(innerLoop[0].x, innerLoop[0].y);
+          for (let i = innerLoop.length - 1; i >= 0; i--) hole.lineTo(innerLoop[i].x, innerLoop[i].y);
+          hole.closePath();
+          shape.holes.push(hole);
+
+          const slotGeom = new THREE.ShapeGeometry(shape);
+          const slotMesh = new THREE.Mesh(slotGeom, refs.paperMaterials.circleDefault);
+          const basisMat = new THREE.Matrix4().makeBasis(
+            new THREE.Vector3(g.edgeDir.x, g.edgeDir.y, g.edgeDir.z),
+            new THREE.Vector3(g.inwardDir.x, g.inwardDir.y, g.inwardDir.z),
+            new THREE.Vector3(g.faceNormal.x, g.faceNormal.y, g.faceNormal.z)
+          );
+          slotMesh.quaternion.setFromRotationMatrix(basisMat);
+          slotMesh.position.set(
+            g.pCenter.x + g.inwardDir.x * (g.widthMm * 0.5) + g.faceNormal.x * (edgeLift + 0.24),
+            g.pCenter.y + g.inwardDir.y * (g.widthMm * 0.5) + g.faceNormal.y * (edgeLift + 0.24),
+            g.pCenter.z + g.inwardDir.z * (g.widthMm * 0.5) + g.faceNormal.z * (edgeLift + 0.24)
+          );
+          slotMesh.userData = { kind: 'slot-cutout', id: sl.id, sharedMat: true };
+          refs.paperGroup.add(slotMesh);
+        }
       }
     }
 
     // Render all other visible compartment bodies in their own differentiating colors
     for (const otherBody of paperBodies) {
       if (!otherBody.visible || otherBody.id === activeBodyEntry?.id) continue;
+      const otherIsSolid = Boolean(
+        otherBody.mesh.isSolidified ?? otherBody.mesh.isConfirmed ?? false
+      );
       const otherT = Math.max(
         0.2,
         Math.min(6.0, otherBody.mesh.paperThicknessMm ?? Math.min(params.boardThickness, 3.0))
@@ -3880,7 +4686,7 @@ export function CompartmentDesignView({
         color: otherBody.colorHex,
         roughness: 0.78,
         metalness: 0.02,
-        side: otherT >= 0.35 ? THREE.FrontSide : THREE.DoubleSide,
+        side: otherIsSolid && otherT >= 0.15 ? THREE.FrontSide : THREE.DoubleSide,
         polygonOffset: true,
         polygonOffsetFactor: 2,
         polygonOffsetUnits: 2,
@@ -3890,13 +4696,13 @@ export function CompartmentDesignView({
         otherBody.mesh,
         otherFaceMat,
         { kind: 'other-body', bodyId: otherBody.id, sharedMat: true },
-        otherT
+        otherIsSolid ? otherT : 0
       );
 
       // Subtle dark outline so adjacent differently-colored compartments remain sharply separated
       const outlinePos: number[] = [];
-      const halfOtherT = otherT >= 0.35 ? otherT * 0.5 : 0;
-      const otherLiftSigns = otherT >= 0.35 ? [1, -1] : [1];
+      const halfOtherT = otherIsSolid && otherT >= 0.15 ? otherT * 0.5 : 0;
+      const otherLiftSigns = otherIsSolid && otherT >= 0.15 ? [1, -1] : [1];
       for (const edge of Object.values(otherBody.mesh.edges)) {
         if (!edge.isCut && edge.faceIds.length === 2 && isEdgeCoplanar(otherBody.mesh, edge)) {
           continue;
@@ -3904,6 +4710,8 @@ export function CompartmentDesignView({
         const va = otherBody.mesh.vertices[edge.v0];
         const vb = otherBody.mesh.vertices[edge.v1];
         if (!va || !vb) continue;
+        const intervals = clipEdgeIntervalsOutsideCutouts3D(otherBody.mesh, va, vb, paperBodies);
+        if (intervals.length === 0) continue;
         let nx = 0;
         let ny = 0;
         let nz = 0;
@@ -3924,12 +4732,20 @@ export function CompartmentDesignView({
           ny = 1;
         }
         const lift = halfOtherT + 0.12;
-        for (const sign of otherLiftSigns) {
-          const l = sign * lift;
-          outlinePos.push(
-            va.x + nx * l, va.y + ny * l, va.z + nz * l,
-            vb.x + nx * l, vb.y + ny * l, vb.z + nz * l
-          );
+        for (const [t0, t1] of intervals) {
+          const paX = va.x + (vb.x - va.x) * t0;
+          const paY = va.y + (vb.y - va.y) * t0;
+          const paZ = va.z + (vb.z - va.z) * t0;
+          const pbX = va.x + (vb.x - va.x) * t1;
+          const pbY = va.y + (vb.y - va.y) * t1;
+          const pbZ = va.z + (vb.z - va.z) * t1;
+          for (const sign of otherLiftSigns) {
+            const l = sign * lift;
+            outlinePos.push(
+              paX + nx * l, paY + ny * l, paZ + nz * l,
+              pbX + nx * l, pbY + ny * l, pbZ + nz * l
+            );
+          }
         }
       }
       if (outlinePos.length > 0) {
@@ -3965,6 +4781,7 @@ export function CompartmentDesignView({
     const selectedEdgeIds = new Set(selection?.kind === 'edge' ? selection.ids : []);
     const selectedCircleId = selection?.kind === 'circle' ? selection.id : null;
     const selectedRectId = selection?.kind === 'rect' ? selection.id : null;
+    const selectedSlotId = selection?.kind === 'slot' ? selection.id : null;
 
     for (const child of refs.paperGroup.children) {
       const kind = child.userData.kind;
@@ -3994,6 +4811,11 @@ export function CompartmentDesignView({
       } else if (kind === 'rect-cutout') {
         (child as THREE.Mesh).material =
           selectedRectId === id
+            ? refs.paperMaterials.circleSelected
+            : refs.paperMaterials.circleDefault;
+      } else if (kind === 'slot-cutout') {
+        (child as THREE.Mesh).material =
+          selectedSlotId === id
             ? refs.paperMaterials.circleSelected
             : refs.paperMaterials.circleDefault;
       }
@@ -5580,6 +6402,10 @@ export function CompartmentDesignView({
     selection?.kind === 'rect'
       ? (paperMesh.rectCutouts ?? []).find((r) => r.id === selection.id) ?? null
       : null;
+  const selectedPaperSlot: PaperEdgeSlot | null =
+    selection?.kind === 'slot'
+      ? (paperMesh.slots ?? []).find((s) => s.id === selection.id) ?? null
+      : null;
   const selectedImported =
     selection?.kind === 'mesh' ? importedMeshes.find((m) => m.id === selection.id) ?? null : null;
   const activeTargetMesh = selectedImported ?? importedMeshes[0] ?? null;
@@ -5610,7 +6436,8 @@ export function CompartmentDesignView({
       !selection ||
       selection.kind === 'mesh' ||
       selection.kind === 'circle' ||
-      selection.kind === 'rect'
+      selection.kind === 'rect' ||
+      selection.kind === 'slot'
     ) {
       return null;
     }
@@ -5919,31 +6746,62 @@ export function CompartmentDesignView({
           </div>
 
           {mode === 'paper' && (
-            <button
-              type="button"
-              onClick={() => {
-                commitPaperMesh(setCompartmentConfirmed(paperMesh, !isConfirmed));
-                setContextMenu(null);
-                if (!isConfirmed) setSelection(null);
-              }}
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-lg border cursor-pointer transition-colors ${
-                isConfirmed
-                  ? 'bg-[#e6f0e1] border-[#2d4a32]/45 text-[#162a18] hover:bg-[#c9dfc0]'
-                  : 'bg-[#f5ecd1]/90 border-[#b89543]/60 text-[#6c4f13] hover:bg-[#efe1b8]'
-              }`}
-            >
-              {isConfirmed ? (
-                <>
-                  <Unlock className="w-3.5 h-3.5" />
-                  <span>Confirmed (Unlock)</span>
-                </>
-              ) : (
-                <>
-                  <CheckCircle2 className="w-3.5 h-3.5" />
-                  <span>Confirm Design</span>
-                </>
-              )}
-            </button>
+            <>
+              <button
+                type="button"
+                disabled={isConfirmed}
+                onClick={() =>
+                  commitPaperMesh(
+                    setPaperThicknessSettings(paperMesh, {
+                      isSolidified: !(paperMesh.isSolidified ?? false),
+                    })
+                  )
+                }
+                title={
+                  paperMesh.isSolidified
+                    ? `Solidified with ${paperSeamMetrics.thicknessMm.toFixed(2)}mm caliper · Click to return to 0-thickness plane`
+                    : `0-Thickness construction plane · Click to apply unified ${paperSeamMetrics.thicknessMm.toFixed(2)}mm caliper solidify`
+                }
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-lg border cursor-pointer disabled:opacity-45 transition-colors ${
+                  paperMesh.isSolidified
+                    ? 'bg-cyan-700 border-cyan-800 text-white hover:bg-cyan-800'
+                    : 'bg-[#e6f0e1] border-[#478433]/45 text-[#162a18] hover:bg-[#c9dfc0]'
+                }`}
+              >
+                <Layers className="w-3.5 h-3.5" />
+                <span>
+                  {paperMesh.isSolidified
+                    ? `Solidified (${paperSeamMetrics.thicknessMm.toFixed(2)}mm)`
+                    : `Solidify (${paperSeamMetrics.thicknessMm.toFixed(2)}mm)`}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  commitPaperMesh(setCompartmentConfirmed(paperMesh, !isConfirmed));
+                  setContextMenu(null);
+                  if (!isConfirmed) setSelection(null);
+                }}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-lg border cursor-pointer transition-colors ${
+                  isConfirmed
+                    ? 'bg-[#e6f0e1] border-[#2d4a32]/45 text-[#162a18] hover:bg-[#c9dfc0]'
+                    : 'bg-[#f5ecd1]/90 border-[#b89543]/60 text-[#6c4f13] hover:bg-[#efe1b8]'
+                }`}
+              >
+                {isConfirmed ? (
+                  <>
+                    <Unlock className="w-3.5 h-3.5" />
+                    <span>Confirmed (Unlock)</span>
+                  </>
+                ) : (
+                  <>
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                    <span>Confirm Design</span>
+                  </>
+                )}
+              </button>
+            </>
           )}
 
           <button
@@ -5996,6 +6854,9 @@ export function CompartmentDesignView({
                       {t.id === 'circle-cut' && <Circle className="w-3.5 h-3.5 shrink-0" />}
                       {t.id === 'rect-cut' && <Square className="w-3.5 h-3.5 shrink-0" />}
                       {t.id === 'corner-relief' && <CircleDot className={`w-3.5 h-3.5 shrink-0 ${active ? 'text-white' : 'text-amber-600'}`} />}
+                      {t.id === 'slot-cut' && <BetweenHorizontalStart className={`w-3.5 h-3.5 shrink-0 ${active ? 'text-white' : 'text-emerald-700'}`} />}
+                      {t.id === 'chasm' && <Grid2x2 className={`w-3.5 h-3.5 shrink-0 ${active ? 'text-white' : 'text-cyan-700'}`} />}
+                      {t.id === 'corner-fillet' && <Spline className={`w-3.5 h-3.5 shrink-0 ${active ? 'text-white' : 'text-indigo-700'}`} />}
                       {t.id === 'symmetrize' && <FlipHorizontal2 className={`w-3.5 h-3.5 shrink-0 ${active ? 'text-white' : 'text-[#235443]'}`} />}
                       <span>{t.label}</span>
                     </button>
@@ -6277,6 +7138,177 @@ export function CompartmentDesignView({
                 )}
               </div>
             )}
+
+          {/* 2-Step Guided Prompt for Create Slot Tool (Step 1 Edge -> Step 2 Body Caliper Association) */}
+          {mode === 'paper' && !isConfirmed && pendingSlotDraft && (
+            <div className="absolute bottom-14 left-1/2 -translate-x-1/2 z-30 w-[340px] max-w-[92%] bg-[#e6f0e1] border border-[#2b614e] rounded-lg shadow-xl p-3 space-y-2.5 text-xs">
+              <div className="flex items-center justify-between gap-2 border-b border-[#478433]/25 pb-1.5">
+                <div>
+                  <div className="font-bold text-[#162a18] text-xs">
+                    Slot Width Association
+                  </div>
+                  <div className="text-[10px] text-[#39573f] font-mono">
+                    Edge {pendingSlotDraft.edgeId} · Face {pendingSlotDraft.faceId}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setPendingSlotDraft(null)}
+                  className="p-1 text-[#48664d] hover:text-[#162a18] rounded cursor-pointer"
+                  aria-label="Cancel pending slot"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+
+              <div className="space-y-1">
+                <span className="text-[10px] font-semibold uppercase tracking-wider text-[#39573f] block">
+                  Cut Slot Equal to Body Caliper
+                </span>
+                <div className="space-y-1 max-h-32 overflow-y-auto pr-0.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPendingSlotDraft((prev) =>
+                        prev ? { ...prev, thicknessSourceBodyId: 'self' } : null
+                      );
+                      setSlotThicknessSourceBodyId('self');
+                    }}
+                    className={`w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded border text-left cursor-pointer ${
+                      pendingSlotDraft.thicknessSourceBodyId === 'self'
+                        ? 'bg-[#2b614e] border-[#2d4a32] text-white'
+                        : 'bg-[#F3F7F4] border-[#478433]/35 text-[#1e3521] hover:bg-[#c9dfc0]'
+                    }`}
+                  >
+                    <span className="flex items-center gap-1.5 truncate font-semibold">
+                      <span
+                        className="w-2.5 h-2.5 rounded-xs border border-black/20 shrink-0"
+                        style={{ backgroundColor: activeBody.colorHex }}
+                      />
+                      <span className="truncate">Native ({activeBody.name})</span>
+                    </span>
+                    <span className="font-mono text-[11px] shrink-0 tabular-nums">
+                      {(paperMesh.paperThicknessMm ?? 1.5).toFixed(2)} mm
+                    </span>
+                  </button>
+
+                  {paperBodies
+                    .filter((b) => b.id !== activeBody.id)
+                    .map((b) => {
+                      const active = pendingSlotDraft.thicknessSourceBodyId === b.id;
+                      const bThick = b.mesh.paperThicknessMm ?? 1.5;
+                      return (
+                        <button
+                          key={b.id}
+                          type="button"
+                          onClick={() => {
+                            setPendingSlotDraft((prev) =>
+                              prev ? { ...prev, thicknessSourceBodyId: b.id } : null
+                            );
+                            setSlotThicknessSourceBodyId(b.id);
+                          }}
+                          className={`w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded border text-left cursor-pointer ${
+                            active
+                              ? 'bg-[#2b614e] border-[#2d4a32] text-white'
+                              : 'bg-[#F3F7F4] border-[#478433]/35 text-[#1e3521] hover:bg-[#c9dfc0]'
+                          }`}
+                        >
+                          <span className="flex items-center gap-1.5 truncate font-semibold">
+                            <span
+                              className="w-2.5 h-2.5 rounded-xs border border-black/20 shrink-0"
+                              style={{ backgroundColor: b.colorHex }}
+                            />
+                            <span className="truncate">{b.name}</span>
+                          </span>
+                          <span className="font-mono text-[11px] shrink-0 tabular-nums">
+                            {bThick.toFixed(2)} mm
+                          </span>
+                        </button>
+                      );
+                    })}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2 pt-1 border-t border-[#478433]/25">
+                <label className="block">
+                  <div className="flex justify-between text-[10px] text-[#39573f] mb-0.5">
+                    <span>Position Along Edge</span>
+                    <span className="font-mono tabular-nums">
+                      {(pendingSlotDraft.tAlongEdge * 100).toFixed(0)}%
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0.04}
+                    max={0.96}
+                    step={0.01}
+                    value={pendingSlotDraft.tAlongEdge}
+                    onChange={(e) =>
+                      setPendingSlotDraft((prev) =>
+                        prev ? { ...prev, tAlongEdge: parseFloat(e.target.value) } : null
+                      )
+                    }
+                    className="w-full accent-[#2b614e] cursor-pointer"
+                  />
+                </label>
+                <label className="block">
+                  <span className="text-[10px] text-[#39573f] block mb-0.5">Length (mm)</span>
+                  <input
+                    type="number"
+                    min={2}
+                    max={150}
+                    step={1}
+                    value={pendingSlotDraft.depthMm}
+                    onChange={(e) => {
+                      const d = Math.max(2, parseFloat(e.target.value) || 12);
+                      setSlotDepthMm(d);
+                      setPendingSlotDraft((prev) => (prev ? { ...prev, depthMm: d } : null));
+                    }}
+                    className="w-full px-2 py-0.5 border border-[#478433]/40 rounded font-mono text-xs bg-[#F3F7F4]"
+                  />
+                </label>
+              </div>
+
+              <div className="flex items-center justify-between gap-1.5 pt-0.5">
+                {(paperMesh.edges[pendingSlotDraft.edgeId]?.faceIds.length ?? 0) > 1 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const fIds = paperMesh.edges[pendingSlotDraft.edgeId]?.faceIds ?? [];
+                      const alt = fIds.find((f) => f !== pendingSlotDraft.faceId) ?? fIds[0];
+                      if (alt) {
+                        setPendingSlotDraft((prev) => (prev ? { ...prev, faceId: alt } : null));
+                      }
+                    }}
+                    className="px-2 py-1 text-[11px] font-medium border border-[#478433]/40 bg-[#F3F7F4] hover:bg-[#c9dfc0] text-[#243d28] rounded cursor-pointer"
+                  >
+                    Flip Side
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    const next = addEdgeSlot(
+                      paperMesh,
+                      pendingSlotDraft.edgeId,
+                      pendingSlotDraft.faceId,
+                      pendingSlotDraft.tAlongEdge,
+                      pendingSlotDraft.depthMm,
+                      pendingSlotDraft.thicknessSourceBodyId,
+                      paperBodies
+                    );
+                    const created = (next.slots ?? [])[(next.slots ?? []).length - 1];
+                    commitPaperMesh(next);
+                    setPendingSlotDraft(null);
+                    if (created) setSelection({ kind: 'slot', id: created.id });
+                  }}
+                  className="flex-1 py-1.5 px-3 text-xs font-semibold bg-[#2b614e] hover:bg-[#225040] text-white rounded cursor-pointer"
+                >
+                  Cut Slot
+                </button>
+              </div>
+            </div>
+          )}
 
           {/* Left-Select -> Right-Click Floating Context Menu for Edge(s) & Face(s) */}
           {contextMenu && mode === 'paper' && !isConfirmed && (
@@ -6565,7 +7597,7 @@ export function CompartmentDesignView({
                         type="button"
                         disabled={isConfirmed}
                         onClick={() => {
-                          const res = resolveUncutLoops(paperMesh);
+                          const res = resolveUncutLoops(paperMesh, unfoldResult.uncutLoopEdgeIds);
                           if (res.resolvedEdgeIds.length > 0) {
                             commitPaperMesh(res.state);
                             setSelection({ kind: 'edge', ids: res.resolvedEdgeIds });
@@ -6589,6 +7621,15 @@ export function CompartmentDesignView({
                     )}
                   </>
                 )}
+                <button
+                  type="button"
+                  onClick={() => setDielineInspectOpen(true)}
+                  title="Expand & inspect real-time unfolded dieline in full view"
+                  aria-label="Inspect real-time unfolded dieline"
+                  className="p-1 rounded hover:bg-[#b8d4ad] text-[#162a18] transition-colors cursor-pointer"
+                >
+                  <Maximize2 className="w-3.5 h-3.5" />
+                </button>
                 <button
                   type="button"
                   onClick={() => setFloatingDielineOpen((prev) => !prev)}
@@ -6665,7 +7706,7 @@ export function CompartmentDesignView({
                   </div>
                 )}
 
-                <div className="bg-[#1c2621] border border-[#478433]/40 rounded-md overflow-hidden flex items-center justify-center p-2 h-[176px] sm:h-[196px]">
+                <div className="bg-[#1c2621] border border-[#478433]/40 rounded-md overflow-hidden h-[176px] sm:h-[196px]">
                   <LiveDielineSvgPreview dieline={activeDieline} />
                 </div>
               </div>
@@ -6893,7 +7934,7 @@ export function CompartmentDesignView({
                         type="button"
                         disabled={isConfirmed}
                         onClick={() => {
-                          const res = resolveUncutLoops(paperMesh);
+                          const res = resolveUncutLoops(paperMesh, unfoldResult.uncutLoopEdgeIds);
                           if (res.resolvedEdgeIds.length > 0) {
                             commitPaperMesh(res.state);
                             setSelection({ kind: 'edge', ids: res.resolvedEdgeIds });
@@ -6921,12 +7962,46 @@ export function CompartmentDesignView({
                   panelId="compartment.thicknessSeams"
                   title="Paper Thickness & Deck"
                   priority="low"
-                  summary={`${paperSeamMetrics.thicknessMm.toFixed(2)}mm · Y=${actualDeckY.toFixed(0)}`}
+                  summary={`${paperMesh.isSolidified ? 'Solid' : '0-Thick'} · ${paperSeamMetrics.thicknessMm.toFixed(2)}mm`}
                 >
                   <div className="space-y-3 text-xs">
                     <div className="p-2.5 rounded-lg border border-[#478433]/38 bg-[#ecf4e7]/88 space-y-2">
+                      <div className="grid grid-cols-2 gap-1 p-0.5 bg-[#e6f0e1] border border-[#478433]/38 rounded text-[11px]">
+                        <button
+                          type="button"
+                          disabled={isConfirmed}
+                          onClick={() =>
+                            commitPaperMesh(
+                              setPaperThicknessSettings(paperMesh, { isSolidified: false })
+                            )
+                          }
+                          className={`py-1 rounded font-semibold cursor-pointer ${
+                            !paperMesh.isSolidified
+                              ? 'bg-slate-900 text-white'
+                              : 'text-[#39573f] hover:bg-[#c9dfc0]'
+                          }`}
+                        >
+                          0-Thick Plane
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isConfirmed}
+                          onClick={() =>
+                            commitPaperMesh(
+                              setPaperThicknessSettings(paperMesh, { isSolidified: true })
+                            )
+                          }
+                          className={`py-1 rounded font-semibold cursor-pointer ${
+                            paperMesh.isSolidified
+                              ? 'bg-cyan-700 text-white'
+                              : 'text-[#39573f] hover:bg-[#c9dfc0]'
+                          }`}
+                        >
+                          Apply Solidify
+                        </button>
+                      </div>
                       <div className="flex items-center justify-between">
-                        <span className="font-semibold text-[#162a18]">Paper Thickness &amp; Seams</span>
+                        <span className="font-semibold text-[#162a18]">Paper Caliper &amp; Seams</span>
                         <span className="font-mono text-[11px] font-semibold text-[#235443]">
                           {paperSeamMetrics.thicknessMm.toFixed(2)} mm
                         </span>
@@ -7525,6 +8600,599 @@ export function CompartmentDesignView({
                   </CollapsiblePanel>
                 )}
 
+                {/* Create Slot Tool & Editable Edge Slots Panel */}
+                {(tool === 'slot-cut' || (paperMesh.slots?.length ?? 0) > 0 || selectedPaperSlot) && (
+                  <CollapsiblePanel
+                    panelId="compartment.tool.slots"
+                    title={`Edge Slots (${(paperMesh.slots ?? []).length})`}
+                    priority="high"
+                    autoReveal={tool === 'slot-cut' || selection?.kind === 'slot'}
+                    summary={
+                      selectedPaperSlot
+                        ? `${resolveSlotThicknessMm(selectedPaperSlot, paperMesh, paperBodies).toFixed(2)}mm`
+                        : `${(paperMesh.slots ?? []).length} slots`
+                    }
+                  >
+                    <div className="space-y-2.5 text-xs">
+                      <div className="grid grid-cols-2 gap-2">
+                        <label className="block">
+                          <span className="text-[10px] text-[#39573f] block mb-0.5">
+                            Slot Length (mm)
+                          </span>
+                          <input
+                            type="number"
+                            min={2}
+                            max={150}
+                            step={1}
+                            disabled={isConfirmed}
+                            value={slotDepthMm}
+                            onChange={(e) =>
+                              setSlotDepthMm(Math.max(2, parseFloat(e.target.value) || 12))
+                            }
+                            className="w-full px-2 py-1 border border-[#478433]/40 rounded font-mono text-xs bg-[#e6f0e1]"
+                          />
+                        </label>
+                        <label className="block">
+                          <span className="text-[10px] text-[#39573f] block mb-0.5">
+                            Default Body Caliper
+                          </span>
+                          <select
+                            value={slotThicknessSourceBodyId}
+                            disabled={isConfirmed}
+                            onChange={(e) => setSlotThicknessSourceBodyId(e.target.value)}
+                            className="w-full px-1.5 py-1 border border-[#478433]/40 rounded text-[11px] bg-[#e6f0e1] font-medium text-[#162a18]"
+                          >
+                            <option value="self">
+                              Native ({(paperMesh.paperThicknessMm ?? 1.5).toFixed(2)}mm)
+                            </option>
+                            {paperBodies
+                              .filter((b) => b.id !== activeBody.id)
+                              .map((b) => (
+                                <option key={b.id} value={b.id}>
+                                  {b.name} ({(b.mesh.paperThicknessMm ?? 1.5).toFixed(2)}mm)
+                                </option>
+                              ))}
+                          </select>
+                        </label>
+                      </div>
+
+                      {selectedEdges.length === 1 && !isConfirmed && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const eid = selectedEdges[0].id;
+                            const fid = selectedEdges[0].faceIds[0];
+                            if (fid) {
+                              setPendingSlotDraft({
+                                edgeId: eid,
+                                faceId: fid,
+                                tAlongEdge: 0.5,
+                                depthMm: slotDepthMm,
+                                thicknessSourceBodyId: slotThicknessSourceBodyId,
+                              });
+                              setTool('slot-cut');
+                            }
+                          }}
+                          className="w-full py-1.5 px-2 text-xs font-semibold text-white bg-[#2b614e] hover:bg-[#225040] rounded cursor-pointer"
+                        >
+                          Add Slot on Selected Edge ({selectedEdges[0].id})
+                        </button>
+                      )}
+
+                      {(paperMesh.slots ?? []).length === 0 ? (
+                        <p className="text-[11px] text-[#48664d] leading-snug">
+                          Click any edge with the Create Slot tool to cut an interlocking notch linked to the native body or another body caliper.
+                        </p>
+                      ) : (
+                        <div className="space-y-2">
+                          {(paperMesh.slots ?? []).map((sl) => {
+                            const active = selectedPaperSlot?.id === sl.id;
+                            const g3d = resolveEdgeSlotGeometry3D(paperMesh, sl, paperBodies);
+                            const edgeFaces = paperMesh.edges[sl.edgeId]?.faceIds ?? [];
+                            return (
+                              <div
+                                key={sl.id}
+                                onClick={() =>
+                                  !isConfirmed && setSelection({ kind: 'slot', id: sl.id }, true)
+                                }
+                                className={`p-2 border rounded space-y-2 text-[11px] cursor-pointer ${
+                                  active
+                                    ? 'bg-emerald-50 border-emerald-500'
+                                    : 'bg-[#e6f0e1] border-[#478433]/38'
+                                }`}
+                              >
+                                <div className="flex items-center justify-between gap-1">
+                                  <span className="font-semibold text-[#162a18] truncate">
+                                    {sl.edgeId} · {g3d.widthMm.toFixed(2)}×{sl.depthMm.toFixed(0)}mm
+                                  </span>
+                                  <div className="flex items-center gap-1 shrink-0">
+                                    {edgeFaces.length > 1 && (
+                                      <button
+                                        type="button"
+                                        disabled={isConfirmed}
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          const alt =
+                                            edgeFaces.find((f) => f !== sl.faceId) ?? sl.faceId;
+                                          commitPaperMesh(
+                                            updateEdgeSlot(
+                                              paperMesh,
+                                              sl.id,
+                                              { faceId: alt },
+                                              paperBodies
+                                            )
+                                          );
+                                        }}
+                                        className="px-1.5 py-0.5 border border-[#478433]/38 bg-white/80 hover:bg-[#c9dfc0] text-[10px] font-medium rounded cursor-pointer"
+                                      >
+                                        Flip
+                                      </button>
+                                    )}
+                                    <button
+                                      type="button"
+                                      disabled={isConfirmed}
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        commitPaperMesh(removeEdgeSlot(paperMesh, sl.id));
+                                        if (active) setSelection(null);
+                                      }}
+                                      className="p-0.5 text-red-600 hover:bg-[#f6dfdf] disabled:opacity-40 rounded cursor-pointer"
+                                      aria-label="Remove slot"
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5" />
+                                    </button>
+                                  </div>
+                                </div>
+
+                                <div
+                                  onClick={(e) => e.stopPropagation()}
+                                  className="space-y-1.5"
+                                >
+                                  <label className="block">
+                                    <div className="flex justify-between text-[10px] text-[#39573f] mb-0.5">
+                                      <span>Thickness Source</span>
+                                      <span className="font-mono font-semibold text-[#162a18] tabular-nums">
+                                        {g3d.widthMm.toFixed(2)} mm
+                                      </span>
+                                    </div>
+                                    <select
+                                      disabled={isConfirmed}
+                                      value={sl.thicknessSourceBodyId}
+                                      onChange={(e) =>
+                                        commitPaperMesh(
+                                          updateEdgeSlot(
+                                            paperMesh,
+                                            sl.id,
+                                            { thicknessSourceBodyId: e.target.value },
+                                            paperBodies
+                                          )
+                                        )
+                                      }
+                                      className="w-full px-1.5 py-1 border border-[#478433]/40 rounded text-[11px] bg-white/90 text-[#162a18] font-medium"
+                                    >
+                                      <option value="self">
+                                        Native ({activeBody.name} ·{' '}
+                                        {(paperMesh.paperThicknessMm ?? 1.5).toFixed(2)} mm)
+                                      </option>
+                                      {paperBodies
+                                        .filter((b) => b.id !== activeBody.id)
+                                        .map((b) => (
+                                          <option key={b.id} value={b.id}>
+                                            {b.name} ({(b.mesh.paperThicknessMm ?? 1.5).toFixed(2)}{' '}
+                                            mm)
+                                          </option>
+                                        ))}
+                                    </select>
+                                  </label>
+
+                                  <div>
+                                    <div className="flex items-center justify-between text-[10px] text-[#39573f] mb-0.5">
+                                      <span>Edge Position ({(sl.tAlongEdge * 100).toFixed(0)}%)</span>
+                                      <span className="font-mono tabular-nums">
+                                        {g3d.posMmFromV0.toFixed(1)} / {g3d.edgeLen.toFixed(1)} mm
+                                      </span>
+                                    </div>
+                                    <input
+                                      type="range"
+                                      min={0.02}
+                                      max={0.98}
+                                      step={0.005}
+                                      disabled={isConfirmed}
+                                      value={sl.tAlongEdge}
+                                      onPointerDown={armContinuousHistory}
+                                      onPointerUp={disarmContinuousHistory}
+                                      onBlur={disarmContinuousHistory}
+                                      onChange={(e) => {
+                                        armContinuousHistory();
+                                        onChangePaperMesh(
+                                          updateEdgeSlot(
+                                            paperMesh,
+                                            sl.id,
+                                            { tAlongEdge: parseFloat(e.target.value) },
+                                            paperBodies
+                                          )
+                                        );
+                                      }}
+                                      className="w-full accent-emerald-700 cursor-pointer"
+                                    />
+                                    <div className="flex items-center gap-1 mt-1">
+                                      {[0.25, 0.5, 0.75].map((pct) => (
+                                        <button
+                                          key={pct}
+                                          type="button"
+                                          disabled={isConfirmed}
+                                          onClick={() =>
+                                            commitPaperMesh(
+                                              updateEdgeSlot(
+                                                paperMesh,
+                                                sl.id,
+                                                { tAlongEdge: pct },
+                                                paperBodies
+                                              )
+                                            )
+                                          }
+                                          className="flex-1 py-0.5 text-[10px] font-mono border border-[#478433]/35 bg-white/80 hover:bg-[#c9dfc0] rounded cursor-pointer"
+                                        >
+                                          {(pct * 100).toFixed(0)}%
+                                        </button>
+                                      ))}
+                                      <input
+                                        type="number"
+                                        min={2}
+                                        max={150}
+                                        step={1}
+                                        disabled={isConfirmed}
+                                        value={sl.depthMm}
+                                        title="Slot length along edge (mm)"
+                                        onFocus={armContinuousHistory}
+                                        onBlur={disarmContinuousHistory}
+                                        onChange={(e) => {
+                                          armContinuousHistory();
+                                          onChangePaperMesh(
+                                            updateEdgeSlot(
+                                              paperMesh,
+                                              sl.id,
+                                              {
+                                                depthMm: Math.max(
+                                                  2,
+                                                  parseFloat(e.target.value) || 12
+                                                ),
+                                              },
+                                              paperBodies
+                                            )
+                                          );
+                                        }}
+                                        className="w-14 px-1 py-0.5 border border-[#478433]/38 rounded font-mono bg-white/90 text-right"
+                                      />
+                                    </div>
+                                  </div>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  </CollapsiblePanel>
+                )}
+
+                {/* Chasm & Valley Grid Tool Panel */}
+                {tool === 'chasm' && (
+                  <CollapsiblePanel
+                    panelId="compartment.tool.chasm"
+                    title="Chasm & Valley Grid"
+                    priority="high"
+                    autoReveal={true}
+                    summary={
+                      chasmMode === 'grid'
+                        ? `${chasmGridCountX}×${chasmGridCountZ} Grid`
+                        : `${chasmWidthMm}w · -${chasmDepthMm}d`
+                    }
+                  >
+                    <div className="space-y-2.5 text-xs">
+                      <div className="grid grid-cols-2 border border-[#478433]/38 rounded overflow-hidden text-[11px] font-semibold">
+                        <button
+                          type="button"
+                          onClick={() => setChasmMode('single')}
+                          className={`py-1 cursor-pointer ${
+                            chasmMode === 'single'
+                              ? 'bg-[#2b614e] text-white'
+                              : 'bg-[#e6f0e1] text-[#2d4a32]'
+                          }`}
+                        >
+                          Single Chasm
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setChasmMode('grid')}
+                          className={`py-1 cursor-pointer ${
+                            chasmMode === 'grid'
+                              ? 'bg-[#2b614e] text-white'
+                              : 'bg-[#e6f0e1] text-[#2d4a32]'
+                          }`}
+                        >
+                          Valley Grid
+                        </button>
+                      </div>
+
+                      {chasmMode === 'single' ? (
+                        <div className="flex items-center justify-between">
+                          <span className="font-medium text-[#2d4a32]">Valley Axis</span>
+                          <div className="inline-flex border border-[#478433]/38 rounded overflow-hidden text-[10px]">
+                            {(['auto', 'x', 'z'] as const).map((ax) => (
+                              <button
+                                key={ax}
+                                type="button"
+                                onClick={() => setChasmAxis(ax)}
+                                className={`px-2 py-0.5 uppercase font-semibold cursor-pointer ${
+                                  chasmAxis === ax
+                                    ? 'bg-cyan-700 text-white'
+                                    : 'bg-[#e6f0e1] text-[#2d4a32]'
+                                }`}
+                              >
+                                {ax === 'auto' ? 'Auto' : ax}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="grid grid-cols-2 gap-2">
+                          <label className="block">
+                            <span className="text-[10px] text-[#39573f] block mb-0.5">
+                              X Valleys
+                            </span>
+                            <input
+                              type="number"
+                              min={0}
+                              max={8}
+                              step={1}
+                              value={chasmGridCountX}
+                              onChange={(e) =>
+                                setChasmGridCountX(
+                                  Math.max(0, Math.min(8, Math.round(parseFloat(e.target.value) || 0)))
+                                )
+                              }
+                              className="w-full px-2 py-1 border border-[#478433]/40 rounded font-mono text-xs bg-[#e6f0e1]"
+                            />
+                          </label>
+                          <label className="block">
+                            <span className="text-[10px] text-[#39573f] block mb-0.5">
+                              Y/Z Valleys
+                            </span>
+                            <input
+                              type="number"
+                              min={0}
+                              max={8}
+                              step={1}
+                              value={chasmGridCountZ}
+                              onChange={(e) =>
+                                setChasmGridCountZ(
+                                  Math.max(0, Math.min(8, Math.round(parseFloat(e.target.value) || 0)))
+                                )
+                              }
+                              className="w-full px-2 py-1 border border-[#478433]/40 rounded font-mono text-xs bg-[#e6f0e1]"
+                            />
+                          </label>
+                        </div>
+                      )}
+
+                      <div className="grid grid-cols-3 gap-1.5">
+                        <label className="block">
+                          <span className="text-[10px] text-[#39573f] block mb-0.5">Width</span>
+                          <input
+                            type="number"
+                            min={2}
+                            max={60}
+                            step={0.5}
+                            value={chasmWidthMm}
+                            onChange={(e) => {
+                              const nextW = Math.max(2, parseFloat(e.target.value) || 8);
+                              setChasmWidthMm(nextW);
+                              const minR = Number((nextW * 0.5 * Math.SQRT2 + 0.35).toFixed(2));
+                              setChasmCircleRadiusMm((prevR) => (prevR < minR ? minR : prevR));
+                            }}
+                            className="w-full px-1.5 py-1 border border-[#478433]/40 rounded font-mono text-xs bg-[#e6f0e1]"
+                          />
+                        </label>
+                        <label className="block">
+                          <span className="text-[10px] text-[#39573f] block mb-0.5">
+                            Depth (-Y/Z)
+                          </span>
+                          <input
+                            type="number"
+                            min={1}
+                            max={cavity.cavityH}
+                            step={1}
+                            value={chasmDepthMm}
+                            onChange={(e) =>
+                              setChasmDepthMm(Math.max(1, parseFloat(e.target.value) || 10))
+                            }
+                            className="w-full px-1.5 py-1 border border-[#478433]/40 rounded font-mono text-xs bg-[#e6f0e1]"
+                          />
+                        </label>
+                        <label className="block">
+                          <span
+                            className="text-[10px] text-[#39573f] block mb-0.5"
+                            title="Intersection circular cutout radius (automatically kept wide enough to clear the valley crossing diagonals)"
+                          >
+                            Cross R
+                          </span>
+                          <input
+                            type="number"
+                            min={Number((chasmWidthMm * 0.5 * Math.SQRT2 + 0.35).toFixed(2))}
+                            max={45}
+                            step={0.5}
+                            value={chasmCircleRadiusMm}
+                            onChange={(e) => {
+                              const minR = Number((chasmWidthMm * 0.5 * Math.SQRT2 + 0.35).toFixed(2));
+                              setChasmCircleRadiusMm(
+                                Math.max(minR, parseFloat(e.target.value) || minR)
+                              );
+                            }}
+                            className="w-full px-1.5 py-1 border border-[#478433]/40 rounded font-mono text-xs bg-[#e6f0e1]"
+                          />
+                        </label>
+                      </div>
+
+                      <p className="text-[10px] leading-snug text-[#48664d]">
+                        Creates 3-edge valleys with the center crease dropped downward. Perpendicular crossings get a circular relief cutout so sections unfold cleanly and stay editable.
+                      </p>
+
+                      {chasmMode === 'grid' && (
+                        <button
+                          type="button"
+                          disabled={
+                            isConfirmed || (chasmGridCountX <= 0 && chasmGridCountZ <= 0)
+                          }
+                          onClick={() => {
+                            const targetIds =
+                              selectedFaces.length > 0
+                                ? selectedFaces.map((f) => f.id)
+                                : undefined;
+                            const res = applyValleyGrid(paperMesh, {
+                              targetFaceIds: targetIds,
+                              countX: chasmGridCountX,
+                              countZ: chasmGridCountZ,
+                              widthMm: chasmWidthMm,
+                              depthMm: chasmDepthMm,
+                              circleRadiusMm: chasmCircleRadiusMm,
+                            });
+                            commitPaperMesh(res.state);
+                            if (res.sectionFaceIds.length > 0) {
+                              setSelection({ kind: 'face', ids: res.sectionFaceIds });
+                            }
+                          }}
+                          className="w-full py-1.5 px-2.5 text-xs font-semibold text-white bg-[#2b614e] hover:bg-[#225040] disabled:opacity-45 rounded cursor-pointer"
+                        >
+                          Carve {chasmGridCountX}×{chasmGridCountZ} Valley Grid
+                        </button>
+                      )}
+                    </div>
+                  </CollapsiblePanel>
+                )}
+
+                {/* Vertex Corner & Wedge Edge Rounding / Chamfer Panel */}
+                {tool === 'corner-fillet' && (
+                  <CollapsiblePanel
+                    panelId="compartment.tool.fillet"
+                    title="Corner & Wedge Edge Round"
+                    priority="high"
+                    autoReveal={true}
+                    summary={`${filletMode === 'fillet' ? 'Fillet' : 'Chamfer'} R${filletRadiusMm}`}
+                  >
+                    <div className="space-y-2.5 text-xs">
+                      <div className="grid grid-cols-2 border border-[#478433]/38 rounded overflow-hidden text-[11px] font-semibold">
+                        <button
+                          type="button"
+                          onClick={() => setFilletMode('fillet')}
+                          className={`py-1 cursor-pointer ${
+                            filletMode === 'fillet'
+                              ? 'bg-indigo-600 text-white'
+                              : 'bg-[#e6f0e1] text-[#2d4a32]'
+                          }`}
+                        >
+                          Fillet (Round)
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setFilletMode('chamfer')}
+                          className={`py-1 cursor-pointer ${
+                            filletMode === 'chamfer'
+                              ? 'bg-indigo-600 text-white'
+                              : 'bg-[#e6f0e1] text-[#2d4a32]'
+                          }`}
+                        >
+                          Chamfer (Bevel)
+                        </button>
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-2">
+                        <label className="block">
+                          <span className="text-[10px] text-[#39573f] block mb-0.5">
+                            {filletMode === 'fillet' ? 'Radius (mm)' : 'Bevel Size (mm)'}
+                          </span>
+                          <input
+                            type="number"
+                            min={0.5}
+                            max={60}
+                            step={0.5}
+                            value={filletRadiusMm}
+                            onChange={(e) =>
+                              setFilletRadiusMm(Math.max(0.5, parseFloat(e.target.value) || 4))
+                            }
+                            className="w-full px-2 py-1 border border-[#478433]/40 rounded font-mono text-xs bg-[#e6f0e1]"
+                          />
+                        </label>
+                        {filletMode === 'fillet' && (
+                          <label className="block">
+                            <span className="text-[10px] text-[#39573f] block mb-0.5">
+                              Arc Segments
+                            </span>
+                            <input
+                              type="number"
+                              min={2}
+                              max={14}
+                              step={1}
+                              value={filletSegments}
+                              onChange={(e) =>
+                                setFilletSegments(
+                                  Math.max(2, Math.min(14, Math.round(parseFloat(e.target.value) || 6)))
+                                )
+                              }
+                              className="w-full px-2 py-1 border border-[#478433]/40 rounded font-mono text-xs bg-[#e6f0e1]"
+                            />
+                          </label>
+                        )}
+                      </div>
+
+                      <div className="grid grid-cols-4 gap-1 text-[10px]">
+                        {[2, 4, 8, 12].map((rVal) => (
+                          <button
+                            key={rVal}
+                            type="button"
+                            onClick={() => setFilletRadiusMm(rVal)}
+                            className={`py-1 rounded border font-mono cursor-pointer ${
+                              Math.abs(filletRadiusMm - rVal) < 0.05
+                                ? 'bg-indigo-600 border-indigo-700 text-white'
+                                : 'bg-[#e6f0e1] border-[#478433]/38 text-[#2d4a32]'
+                            }`}
+                          >
+                            {rVal}mm
+                          </button>
+                        ))}
+                      </div>
+
+                      {selectedEdges.length > 0 && (
+                        <button
+                          type="button"
+                          disabled={isConfirmed}
+                          onClick={() => {
+                            const res = filletOrChamferSelection(
+                              paperMesh,
+                              selectedEdges.map((e) => e.id),
+                              {
+                                mode: filletMode,
+                                radiusMm: filletRadiusMm,
+                                segments: filletSegments,
+                              }
+                            );
+                            if (res.appliedCount > 0) {
+                              commitPaperMesh(res.state);
+                              if (res.newFaceIds.length > 0) {
+                                setSelection({ kind: 'face', ids: res.newFaceIds });
+                              }
+                            }
+                          }}
+                          className="w-full py-1.5 px-2.5 text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700 disabled:opacity-45 rounded cursor-pointer"
+                        >
+                          {filletMode === 'fillet' ? 'Round' : 'Chamfer'} Selected Edges (
+                          {selectedEdges.length})
+                        </button>
+                      )}
+                    </div>
+                  </CollapsiblePanel>
+                )}
+
                 {/* Extrude Face(s) Batch Controls */}
                 {selectedFaces.length > 0 && (
                   <CollapsiblePanel
@@ -7779,6 +9447,107 @@ export function CompartmentDesignView({
                         Extrude {selectedEdges.length > 1 ? `${selectedEdges.length} Edge Quads` : 'Edge Quad'}
                       </button>
                     </div>
+
+                    {/* Round / Chamfer Selected Edges (always accessible from Select tool too) */}
+                    {tool !== 'corner-fillet' && (
+                      <div className="pt-1.5 border-t border-emerald-200/70 space-y-1.5">
+                        <div className="flex items-center justify-between">
+                          <span className="text-[11px] font-semibold text-[#1e3521] inline-flex items-center gap-1">
+                            <Spline className="w-3 h-3 text-indigo-700" />
+                            Round / Chamfer
+                          </span>
+                          <div className="inline-flex border border-[#478433]/38 rounded overflow-hidden text-[10px] font-semibold">
+                            <button
+                              type="button"
+                              onClick={() => setFilletMode('fillet')}
+                              className={`px-1.5 py-0.5 cursor-pointer ${
+                                filletMode === 'fillet'
+                                  ? 'bg-indigo-600 text-white'
+                                  : 'bg-[#e6f0e1] text-[#2d4a32]'
+                              }`}
+                            >
+                              Fillet
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setFilletMode('chamfer')}
+                              className={`px-1.5 py-0.5 cursor-pointer ${
+                                filletMode === 'chamfer'
+                                  ? 'bg-indigo-600 text-white'
+                                  : 'bg-[#e6f0e1] text-[#2d4a32]'
+                              }`}
+                            >
+                              Chamfer
+                            </button>
+                          </div>
+                        </div>
+                        <div className={`grid gap-1.5 ${filletMode === 'fillet' ? 'grid-cols-2' : 'grid-cols-1'}`}>
+                          <label className="block">
+                            <span className="text-[10px] text-[#39573f] block mb-0.5">
+                              {filletMode === 'fillet' ? 'Radius (mm)' : 'Bevel Size (mm)'}
+                            </span>
+                            <input
+                              type="number"
+                              min={0.5}
+                              max={60}
+                              step={0.5}
+                              value={filletRadiusMm}
+                              onChange={(e) =>
+                                setFilletRadiusMm(Math.max(0.5, parseFloat(e.target.value) || 4))
+                              }
+                              className="w-full px-2 py-1 border border-[#478433]/40 rounded font-mono text-xs bg-[#e6f0e1]"
+                            />
+                          </label>
+                          {filletMode === 'fillet' && (
+                            <label className="block">
+                              <span className="text-[10px] text-[#39573f] block mb-0.5">
+                                Arc Segments
+                              </span>
+                              <input
+                                type="number"
+                                min={2}
+                                max={14}
+                                step={1}
+                                value={filletSegments}
+                                onChange={(e) =>
+                                  setFilletSegments(
+                                    Math.max(2, Math.min(14, Math.round(parseFloat(e.target.value) || 6)))
+                                  )
+                                }
+                                className="w-full px-2 py-1 border border-[#478433]/40 rounded font-mono text-xs bg-[#e6f0e1]"
+                              />
+                            </label>
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          disabled={isConfirmed}
+                          onClick={() => {
+                            const res = filletOrChamferSelection(
+                              paperMesh,
+                              selectedEdges.map((e) => e.id),
+                              {
+                                mode: filletMode,
+                                radiusMm: filletRadiusMm,
+                                segments: filletSegments,
+                              }
+                            );
+                            if (res.appliedCount > 0) {
+                              commitPaperMesh(res.state);
+                              if (res.newFaceIds.length > 0) {
+                                setSelection({ kind: 'face', ids: res.newFaceIds });
+                              }
+                            }
+                          }}
+                          className="w-full py-1.5 px-2 text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700 disabled:opacity-45 rounded cursor-pointer"
+                        >
+                          {filletMode === 'fillet' ? 'Round' : 'Chamfer'}{' '}
+                          {selectedEdges.length > 1
+                            ? `Selected Edges (${selectedEdges.length})`
+                            : 'Edge'}
+                        </button>
+                      </div>
+                    )}
 
                     {/* Repeat Edge Array Modifier (equal X / Y(Z) offset) */}
                     <div className="pt-1.5 border-t border-emerald-200/70 space-y-1.5">
@@ -9814,6 +11583,90 @@ export function CompartmentDesignView({
           </div>
         </aside>
       </div>
+
+      {/* Expanded Real-Time Dieline Inspector Modal */}
+      {dielineInspectOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-black/65 backdrop-blur-xs flex items-center justify-center p-3 sm:p-6"
+          onClick={() => setDielineInspectOpen(false)}
+        >
+          <div
+            className="w-full max-w-6xl h-[86vh] sage-hud-surface border border-[#478433] rounded-lg shadow-2xl flex flex-col overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-3.5 py-2.5 bg-[#cde0c4] border-b border-[#478433]/40 flex flex-wrap items-center justify-between gap-2 shrink-0">
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="text-xs font-bold text-[#162a18]">
+                  {mode === 'paper'
+                    ? dielinePreviewScope === 'all' && paperBodies.length > 1
+                      ? `Separated Dielines (${paperBodies.length})`
+                      : 'Real-Time Unfolded Dieline Inspector'
+                    : '1:1 Foam Technical Drawing Inspector'}
+                </span>
+                <span className="font-mono text-[11px] text-[#39573f] tabular-nums">
+                  {fmtUnit(activeDieline.bounds.width)} × {fmtUnit(activeDieline.bounds.height)}
+                </span>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                {mode === 'paper' && paperBodies.length > 1 && (
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => setDielinePreviewScope('active')}
+                      className={`px-2 py-0.5 rounded border text-[10px] font-semibold cursor-pointer ${
+                        dielinePreviewScope === 'active'
+                          ? 'bg-slate-900 border-slate-900 text-white'
+                          : 'bg-[#e6f0e1] border-[#478433]/38 text-[#2d4a32] hover:bg-[#c9dfc0]'
+                      }`}
+                    >
+                      Active
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDielinePreviewScope('all')}
+                      className={`px-2 py-0.5 rounded border text-[10px] font-semibold cursor-pointer ${
+                        dielinePreviewScope === 'all'
+                          ? 'bg-blue-600 border-blue-700 text-white'
+                          : 'bg-[#e6f0e1] border-[#478433]/38 text-[#2d4a32] hover:bg-[#c9dfc0]'
+                      }`}
+                    >
+                      All ({paperBodies.length})
+                    </button>
+                  </div>
+                )}
+                <div className="hidden md:flex items-center gap-2.5 text-[10px] font-mono text-[#2d4a32] px-2 py-0.5 rounded bg-[#e6f0e1] border border-[#478433]/30">
+                  <span className="inline-flex items-center gap-1">
+                    <span className="w-2.5 h-0.5 bg-[#f87171]" /> CUT
+                  </span>
+                  <span className="inline-flex items-center gap-1">
+                    <span className="w-2.5 h-0.5 bg-[#60a5fa]" /> CREASE
+                  </span>
+                  <span className="inline-flex items-center gap-1">
+                    <span className="w-2.5 h-0.5 bg-[#22d3ee]" /> V-GROOVE
+                  </span>
+                  <span className="inline-flex items-center gap-1">
+                    <span className="w-2.5 h-0.5 bg-[#a78bfa]" /> FOLD
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setDielineInspectOpen(false)}
+                  title="Close expanded inspector"
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded bg-[#e6f0e1] hover:bg-[#b8d4ad] text-[#162a18] text-xs font-semibold cursor-pointer"
+                >
+                  <Minimize2 className="w-3.5 h-3.5" />
+                  <span>Close</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="flex-1 min-h-0 bg-[#1c2621] p-2">
+              <LiveDielineSvgPreview dieline={activeDieline} expanded />
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -9884,72 +11737,267 @@ function LoopCutExactForm({
   );
 }
 
-function LiveDielineSvgPreview({ dieline }: { dieline: GeneratedDieline }) {
+function LiveDielineSvgPreview({
+  dieline,
+  expanded = false,
+}: {
+  dieline: GeneratedDieline;
+  expanded?: boolean;
+}) {
   const { minX, minY, width, height } = dieline.sheetBounds;
-  const vb = `${minX.toFixed(1)} ${minY.toFixed(1)} ${Math.max(20, width).toFixed(1)} ${Math.max(
-    20,
-    height
-  ).toFixed(1)}`;
-  const stroke = Math.max(0.35, Math.min(1.1, Math.max(width, height) * 0.0045));
+  const baseW = Math.max(20, width);
+  const baseH = Math.max(20, height);
+  const pad = Math.max(baseW, baseH) * 0.04;
+  const fullMinX = minX - pad;
+  const fullMinY = minY - pad;
+  const fullW = baseW + pad * 2;
+  const fullH = baseH + pad * 2;
+
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const [viewState, setViewState] = useState<{ zoom: number; cx: number; cy: number }>({
+    zoom: 1,
+    cx: fullMinX + fullW * 0.5,
+    cy: fullMinY + fullH * 0.5,
+  });
+  const [isPanning, setIsPanning] = useState(false);
+  const panDragRef = useRef<{
+    startX: number;
+    startY: number;
+    startCx: number;
+    startCy: number;
+  } | null>(null);
+
+  const resetView = useCallback(() => {
+    setViewState({
+      zoom: 1,
+      cx: fullMinX + fullW * 0.5,
+      cy: fullMinY + fullH * 0.5,
+    });
+  }, [fullMinX, fullMinY, fullW, fullH]);
+
+  // Keep center aligned on sheet bounds reset when zoom === 1 and bounds shift significantly
+  const boundsSig = `${fullMinX.toFixed(1)}_${fullMinY.toFixed(1)}_${fullW.toFixed(1)}_${fullH.toFixed(1)}`;
+  const prevBoundsSigRef = useRef(boundsSig);
+  useEffect(() => {
+    if (prevBoundsSigRef.current !== boundsSig) {
+      prevBoundsSigRef.current = boundsSig;
+      setViewState((prev) =>
+        prev.zoom <= 1.02
+          ? {
+              zoom: 1,
+              cx: fullMinX + fullW * 0.5,
+              cy: fullMinY + fullH * 0.5,
+            }
+          : prev
+      );
+    }
+  }, [boundsSig, fullMinX, fullMinY, fullW, fullH]);
+
+  const vw = fullW / viewState.zoom;
+  const vh = fullH / viewState.zoom;
+  const vx = viewState.cx - vw * 0.5;
+  const vy = viewState.cy - vh * 0.5;
+  const vb = `${vx.toFixed(3)} ${vy.toFixed(3)} ${vw.toFixed(3)} ${vh.toFixed(3)}`;
+
+  const viewStateRef = useRef(viewState);
+  viewStateRef.current = viewState;
+
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const rect = el.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+
+      const cur = viewStateRef.current;
+      const curVw = fullW / cur.zoom;
+      const curVh = fullH / cur.zoom;
+      // PreserveAspectRatio xMidYMid meet mapping
+      const scale = Math.min(rect.width / curVw, rect.height / curVh);
+      const renderedW = curVw * scale;
+      const renderedH = curVh * scale;
+      const offX = (rect.width - renderedW) * 0.5;
+      const offY = (rect.height - renderedH) * 0.5;
+      const nx = Math.max(0, Math.min(1, (e.clientX - rect.left - offX) / Math.max(1, renderedW)));
+      const ny = Math.max(0, Math.min(1, (e.clientY - rect.top - offY) / Math.max(1, renderedH)));
+
+      const curVx = cur.cx - curVw * 0.5;
+      const curVy = cur.cy - curVh * 0.5;
+      const worldX = curVx + nx * curVw;
+      const worldY = curVy + ny * curVh;
+
+      const factor = e.deltaY < 0 ? 1.22 : 1 / 1.22;
+      const nextZoom = Math.max(0.6, Math.min(32, cur.zoom * factor));
+      const nextVw = fullW / nextZoom;
+      const nextVh = fullH / nextZoom;
+      const nextVx = worldX - nx * nextVw;
+      const nextVy = worldY - ny * nextVh;
+      setViewState({
+        zoom: nextZoom,
+        cx: nextVx + nextVw * 0.5,
+        cy: nextVy + nextVh * 0.5,
+      });
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, [fullW, fullH]);
+
+  const baseStroke = Math.max(0.32, Math.min(1.1, Math.max(width, height) * 0.0045));
+  const stroke = baseStroke / Math.pow(Math.max(0.6, viewState.zoom), 0.85);
 
   return (
-    <svg viewBox={vb} className="w-full h-full max-h-[260px]" role="img" aria-label="Live compartment dieline preview">
-      {dieline.entities.map((e, idx) => {
-        if (e.kind === 'line') {
-          const isCut = e.layer === 'CUT';
-          const isVGroove = e.layer === 'V_GROOVE';
-          const isFold = e.layer === 'FOLD';
-          return (
-            <line
-              key={idx}
-              x1={e.x1}
-              y1={e.y1}
-              x2={e.x2}
-              y2={e.y2}
-              stroke={isCut ? '#f87171' : isVGroove ? '#22d3ee' : isFold ? '#a78bfa' : '#60a5fa'}
-              strokeWidth={stroke}
-              strokeDasharray={
-                isCut
-                  ? undefined
-                  : isVGroove
-                    ? `${stroke * 4} ${stroke * 1.4} ${stroke} ${stroke * 1.4}`
-                    : isFold
-                      ? `${stroke * 2.2} ${stroke * 1.7}`
-                      : `${stroke * 3} ${stroke * 2}`
-              }
-            />
-          );
-        }
-        if (e.kind === 'circle') {
-          return (
-            <circle
-              key={idx}
-              cx={e.cx}
-              cy={e.cy}
-              r={e.r}
-              fill="none"
-              stroke="#f87171"
-              strokeWidth={stroke}
-            />
-          );
-        }
-        if (e.kind === 'text') {
-          return (
-            <text
-              key={idx}
-              x={e.x}
-              y={e.y}
-              fontSize={Math.max(2.6, e.size)}
-              textAnchor="middle"
-              fill="#475569"
-              fontFamily="monospace"
-            >
-              {e.text}
-            </text>
-          );
-        }
-        return null;
-      })}
-    </svg>
+    <div
+      ref={containerRef}
+      onPointerDown={(e) => {
+        if ((e.target as HTMLElement).closest('button')) return;
+        if (e.button !== 0 && e.button !== 1) return;
+        e.preventDefault();
+        e.stopPropagation();
+        (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
+        panDragRef.current = {
+          startX: e.clientX,
+          startY: e.clientY,
+          startCx: viewState.cx,
+          startCy: viewState.cy,
+        };
+        setIsPanning(true);
+      }}
+      onPointerMove={(e) => {
+        const drag = panDragRef.current;
+        const el = containerRef.current;
+        if (!drag || !el) return;
+        const rect = el.getBoundingClientRect();
+        const curVw = fullW / viewStateRef.current.zoom;
+        const curVh = fullH / viewStateRef.current.zoom;
+        const scale = Math.min(rect.width / curVw, rect.height / curVh);
+        if (scale <= 1e-6) return;
+        const dxMm = (e.clientX - drag.startX) / scale;
+        const dyMm = (e.clientY - drag.startY) / scale;
+        setViewState((prev) => ({
+          ...prev,
+          cx: drag.startCx - dxMm,
+          cy: drag.startCy - dyMm,
+        }));
+      }}
+      onPointerUp={(e) => {
+        if (!panDragRef.current) return;
+        panDragRef.current = null;
+        setIsPanning(false);
+        (e.currentTarget as HTMLElement).releasePointerCapture?.(e.pointerId);
+      }}
+      onPointerCancel={() => {
+        panDragRef.current = null;
+        setIsPanning(false);
+      }}
+      onDoubleClick={(e) => {
+        if ((e.target as HTMLElement).closest('button')) return;
+        resetView();
+      }}
+      title="Scroll to zoom · Drag to pan · Double-click to reset view"
+      className={`relative w-full h-full select-none overflow-hidden ${
+        expanded ? 'p-3' : 'p-1.5'
+      } ${isPanning ? 'cursor-grabbing' : 'cursor-grab'}`}
+    >
+      <svg
+        viewBox={vb}
+        className="w-full h-full block"
+        role="img"
+        aria-label="Live compartment dieline preview"
+      >
+        {dieline.entities.map((e, idx) => {
+          if (e.kind === 'line') {
+            const isCut = e.layer === 'CUT';
+            const isVGroove = e.layer === 'V_GROOVE';
+            const isFold = e.layer === 'FOLD';
+            return (
+              <line
+                key={idx}
+                x1={e.x1}
+                y1={e.y1}
+                x2={e.x2}
+                y2={e.y2}
+                stroke={isCut ? '#f87171' : isVGroove ? '#22d3ee' : isFold ? '#a78bfa' : '#60a5fa'}
+                strokeWidth={stroke}
+                strokeDasharray={
+                  isCut
+                    ? undefined
+                    : isVGroove
+                      ? `${stroke * 4} ${stroke * 1.4} ${stroke} ${stroke * 1.4}`
+                      : isFold
+                        ? `${stroke * 2.2} ${stroke * 1.7}`
+                        : `${stroke * 3} ${stroke * 2}`
+                }
+              />
+            );
+          }
+          if (e.kind === 'circle') {
+            return (
+              <circle
+                key={idx}
+                cx={e.cx}
+                cy={e.cy}
+                r={e.r}
+                fill="none"
+                stroke="#f87171"
+                strokeWidth={stroke}
+              />
+            );
+          }
+          if (e.kind === 'text') {
+            return (
+              <text
+                key={idx}
+                x={e.x}
+                y={e.y}
+                fontSize={Math.max(1.2, e.size / Math.pow(Math.max(1, viewState.zoom), 0.35))}
+                textAnchor="middle"
+                fill="#64748b"
+                fontFamily="monospace"
+              >
+                {e.text}
+              </text>
+            );
+          }
+          return null;
+        })}
+      </svg>
+
+      {/* Mini Zoom / Pan / Fit Controls Overlay */}
+      <div className="absolute bottom-1.5 right-1.5 flex items-center gap-0.5 px-1 py-0.5 rounded bg-[#101814]/85 border border-[#478433]/45 text-[#d7ead1] shadow-sm">
+        <button
+          type="button"
+          onClick={() =>
+            setViewState((prev) => ({ ...prev, zoom: Math.max(0.6, prev.zoom / 1.35) }))
+          }
+          title="Zoom out dieline"
+          className="p-0.5 rounded hover:bg-[#2b614e]/60 cursor-pointer"
+        >
+          <ZoomOut className="w-3 h-3" />
+        </button>
+        <span className="font-mono text-[9px] px-1 tabular-nums min-w-[32px] text-center">
+          {Math.round(viewState.zoom * 100)}%
+        </span>
+        <button
+          type="button"
+          onClick={() =>
+            setViewState((prev) => ({ ...prev, zoom: Math.min(32, prev.zoom * 1.35) }))
+          }
+          title="Zoom in dieline"
+          className="p-0.5 rounded hover:bg-[#2b614e]/60 cursor-pointer"
+        >
+          <ZoomIn className="w-3 h-3" />
+        </button>
+        <button
+          type="button"
+          onClick={resetView}
+          title="Fit dieline to view"
+          className="px-1 py-0.5 text-[9px] font-semibold rounded hover:bg-[#2b614e]/60 cursor-pointer"
+        >
+          Fit
+        </button>
+      </div>
+    </div>
   );
 }

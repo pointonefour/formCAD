@@ -14,6 +14,7 @@ import {
   GeneratedDieline,
   MeshPolygonCutout,
   PaperCompartmentBody,
+  PaperEdgeSlot,
   PaperRectCutout,
 } from '../types/dieline';
 
@@ -162,11 +163,13 @@ export function createInitialCompartmentMesh(
     faces,
     cutouts: [],
     rectCutouts: [],
+    slots: [],
     cornerReliefs: [],
     meshCutouts: [],
     deckHeight,
     clearance,
     paperThicknessMm: defaultPaperT,
+    isSolidified: false,
     creaseMethod: params.creaseMethod,
     vGrooveAngleDeg: params.vGrooveAngle,
     vGrooveWebMm: Number(Math.max(0.15, Math.min(defaultPaperT * 0.45, params.vGrooveWeb)).toFixed(2)),
@@ -250,6 +253,7 @@ export function cloneCompartmentState(state: CompartmentMeshState): CompartmentM
     ),
     cutouts: state.cutouts.map((c) => clonePaperCutoutProjection(c)),
     rectCutouts: (state.rectCutouts ?? []).map((r) => clonePaperCutoutProjection(r)),
+    slots: (state.slots ?? []).map((s) => ({ ...s })),
     cornerReliefs: (state.cornerReliefs ?? []).map((cr) => ({ ...cr })),
     meshCutouts: (state.meshCutouts ?? []).map((mc) => ({
       ...mc,
@@ -536,8 +540,97 @@ export function applyLoopCut(
   }
 
   state.faces = newFaces;
+  const rebuilt = rebuildCompartmentEdges(state, overrideCutMap);
+
+  // Remap any PaperEdgeSlots attached to edges/faces split during this loop cut
+  if ((rebuilt.slots ?? []).length > 0) {
+    const faceSplitMap = new Map<string, string>();
+    for (let i = 0; i < newFaceIds.length; i++) {
+      // Find matching original face if needed via vertex overlap below
+      void i;
+    }
+    const remappedSlots: PaperEdgeSlot[] = [];
+    for (const slot of rebuilt.slots ?? []) {
+      if (rebuilt.edges[slot.edgeId]) {
+        const curEdge = rebuilt.edges[slot.edgeId];
+        const nextFaceId = curEdge.faceIds.includes(slot.faceId)
+          ? slot.faceId
+          : curEdge.faceIds[0] ?? slot.faceId;
+        remappedSlots.push({ ...slot, faceId: nextFaceId });
+        continue;
+      }
+      const origEdge = prev.edges[slot.edgeId];
+      if (!origEdge) continue;
+      const oldKey = edgeVertexKey(origEdge.v0, origEdge.v1);
+      const splitVid = edgeSplitVertexMap.get(oldKey);
+      if (!splitVid) continue;
+      const va = prev.vertices[origEdge.v0];
+      const vb = prev.vertices[origEdge.v1];
+      const vs = rebuilt.vertices[splitVid];
+      if (!va || !vb || !vs) continue;
+      const edgeDx = vb.x - va.x;
+      const edgeDy = vb.y - va.y;
+      const edgeDz = vb.z - va.z;
+      const edgeLenSq = edgeDx * edgeDx + edgeDy * edgeDy + edgeDz * edgeDz;
+      const tSplit =
+        edgeLenSq > 1e-6
+          ? Math.max(
+              0.01,
+              Math.min(
+                0.99,
+                ((vs.x - va.x) * edgeDx + (vs.y - va.y) * edgeDy + (vs.z - va.z) * edgeDz) /
+                  edgeLenSq
+              )
+            )
+          : 0.5;
+      const origT = Math.max(0.02, Math.min(0.98, slot.tAlongEdge));
+      const inFirstHalf = origT <= tSplit;
+      const endA = inFirstHalf ? origEdge.v0 : splitVid;
+      const endB = inFirstHalf ? splitVid : origEdge.v1;
+      const newEdgeId = `e_${edgeVertexKey(endA, endB).replace('|', '_')}`;
+      const newEdge = rebuilt.edges[newEdgeId];
+      if (!newEdge) continue;
+      // Compute normalized t along canonical v0 -> v1 of newEdge
+      const worldPt = {
+        x: va.x + edgeDx * origT,
+        y: va.y + edgeDy * origT,
+        z: va.z + edgeDz * origT,
+      };
+      const nv0 = rebuilt.vertices[newEdge.v0];
+      const nv1 = rebuilt.vertices[newEdge.v1];
+      let nextT = 0.5;
+      if (nv0 && nv1) {
+        const ndx = nv1.x - nv0.x;
+        const ndy = nv1.y - nv0.y;
+        const ndz = nv1.z - nv0.z;
+        const nLen2 = ndx * ndx + ndy * ndy + ndz * ndz;
+        if (nLen2 > 1e-6) {
+          nextT = Math.max(
+            0.02,
+            Math.min(
+              0.98,
+              ((worldPt.x - nv0.x) * ndx + (worldPt.y - nv0.y) * ndy + (worldPt.z - nv0.z) * ndz) /
+                nLen2
+            )
+          );
+        }
+      }
+      const nextFaceId = newEdge.faceIds.includes(slot.faceId)
+        ? slot.faceId
+        : newEdge.faceIds[0] ?? slot.faceId;
+      remappedSlots.push({
+        ...slot,
+        edgeId: newEdgeId,
+        faceId: nextFaceId,
+        tAlongEdge: Number(nextT.toFixed(4)),
+      });
+    }
+    rebuilt.slots = remappedSlots;
+    void faceSplitMap;
+  }
+
   return {
-    state: rebuildCompartmentEdges(state, overrideCutMap),
+    state: rebuilt,
     splitCount,
     newFaceIds,
   };
@@ -734,16 +827,11 @@ export function repeatEdgesArray(
   const createdSet = new Set<string>();
 
   if (xEntries.length > 0) {
-    const cutFlag = xEntries.every((e) => e.isCut)
-      ? true
-      : xEntries.every((e) => !e.isCut)
-        ? false
-        : undefined;
     const resX = applyMultiLoopCut(
       state,
       'x',
       xEntries.map((e) => e.coord),
-      cutFlag
+      false
     );
     state = resX.state;
     splitCount += resX.splitCount;
@@ -751,16 +839,11 @@ export function repeatEdgesArray(
   }
 
   if (zEntries.length > 0) {
-    const cutFlag = zEntries.every((e) => e.isCut)
-      ? true
-      : zEntries.every((e) => !e.isCut)
-        ? false
-        : undefined;
     const resZ = applyMultiLoopCut(
       state,
       'z',
       zEntries.map((e) => e.coord),
-      cutFlag
+      false
     );
     state = resZ.state;
     splitCount += resZ.splitCount;
@@ -981,10 +1064,9 @@ export function extrudeFace(
       label: 'Pocket Wall',
     };
 
-    // Rim edge becomes a fold crease (unless user overrides later)
+    // Rim and vertical seams stay fold creases unless geometry is separated or user assigns Cut Here
     overrideCutMap.set(edgeVertexKey(a, b), false);
-    // Vertical corner seam defaults to CUT so pocket walls unfold without self-tearing
-    overrideCutMap.set(edgeVertexKey(a, na), true);
+    overrideCutMap.set(edgeVertexKey(a, na), false);
   }
 
   let capId: string | null = null;
@@ -1000,10 +1082,11 @@ export function extrudeFace(
     };
     capId = faceId;
 
-    // Connect bottom cap by 1 hinge crease on longest side, CUT on remaining 3 edges
+    // Connected bottom cap seams remain fold creases
+    void longestIdx;
     for (let i = 0; i < newVids.length; i++) {
       const next = (i + 1) % newVids.length;
-      overrideCutMap.set(edgeVertexKey(newVids[i], newVids[next]), i !== longestIdx);
+      overrideCutMap.set(edgeVertexKey(newVids[i], newVids[next]), false);
     }
   }
 
@@ -1126,8 +1209,8 @@ export function extrudeFacesBatch(
       label: 'Pocket Wall',
     };
     overrideCutMap.set(key, false);
-    overrideCutMap.set(edgeVertexKey(entry.a, na), true);
-    overrideCutMap.set(edgeVertexKey(entry.b, nb), true);
+    overrideCutMap.set(edgeVertexKey(entry.a, na), false);
+    overrideCutMap.set(edgeVertexKey(entry.b, nb), false);
 
     const cid = faceToComp.get(entry.faceId) ?? 0;
     const bottomKey = edgeVertexKey(na, nb);
@@ -1161,17 +1244,12 @@ export function extrudeFacesBatch(
       };
       newFaceIds.push(fid);
     }
-    const hingeKeys = new Set(Array.from(bestBottomHingeByComp.values()).map((b) => b.key));
+    void bestBottomHingeByComp;
     for (const entry of selectedEdgeEntries.values()) {
       const na = oldToNewVid.get(entry.a)!;
       const nb = oldToNewVid.get(entry.b)!;
       const bKey = edgeVertexKey(na, nb);
-      if (entry.count === 1) {
-        overrideCutMap.set(bKey, !hingeKeys.has(bKey));
-      } else {
-        // Shared seam inside multi-face floor remains a fold crease
-        overrideCutMap.set(bKey, false);
-      }
+      overrideCutMap.set(bKey, false);
     }
   }
 
@@ -1341,6 +1419,11 @@ export function deleteFacesBatch(prev: CompartmentMeshState, faceIds: string[]):
     if (!used.has(vid)) delete state.vertices[vid];
   }
   const nextState = rebuildCompartmentEdges(state);
+  if ((nextState.slots ?? []).length > 0) {
+    nextState.slots = (nextState.slots ?? []).filter(
+      (s) => Boolean(nextState.edges[s.edgeId]) && Boolean(nextState.faces[s.faceId])
+    );
+  }
   nextState.deckHeight = getActualDeckY(nextState);
   return nextState;
 }
@@ -1594,6 +1677,11 @@ export function deleteEdgesBatch(
   }
 
   const nextState = rebuildCompartmentEdges(state, overrideCutMap);
+  if ((nextState.slots ?? []).length > 0) {
+    nextState.slots = (nextState.slots ?? []).filter(
+      (s) => Boolean(nextState.edges[s.edgeId]) && Boolean(nextState.faces[s.faceId])
+    );
+  }
   nextState.deckHeight = getActualDeckY(nextState);
   return nextState;
 }
@@ -2127,6 +2215,7 @@ export function setPaperThicknessSettings(
   prev: CompartmentMeshState,
   patch: {
     paperThicknessMm?: number;
+    isSolidified?: boolean;
     creaseMethod?: CreaseMethod;
     vGrooveAngleDeg?: number;
     vGrooveWebMm?: number;
@@ -2135,7 +2224,16 @@ export function setPaperThicknessSettings(
 ): CompartmentMeshState {
   const state = cloneCompartmentState(prev);
   if (patch.paperThicknessMm !== undefined) {
-    state.paperThicknessMm = Math.max(0.25, Math.min(6.0, Number(patch.paperThicknessMm.toFixed(2))));
+    const cleanT = Math.max(0.25, Math.min(6.0, Number(patch.paperThicknessMm.toFixed(2))));
+    state.paperThicknessMm = cleanT;
+    if ((state.slots ?? []).length > 0) {
+      state.slots = (state.slots ?? []).map((s) =>
+        s.thicknessSourceBodyId === 'self' ? { ...s, fallbackThicknessMm: cleanT } : s
+      );
+    }
+  }
+  if (patch.isSolidified !== undefined) {
+    state.isSolidified = patch.isSolidified;
   }
   if (patch.creaseMethod !== undefined) {
     state.creaseMethod = patch.creaseMethod;
@@ -2990,9 +3088,10 @@ export function computePaperSeamSpec(
   );
   const kFactor = Math.max(0.2, Math.min(0.65, state.kFactor ?? params.kFactor ?? 0.42));
 
+  const isSolid = Boolean(state.isSolidified ?? state.isConfirmed ?? false);
   const theta = Math.max(0, Math.min(Math.PI, dihedralRad));
   const isFlatCoplanar = theta <= COPLANAR_ANGLE_RAD; // < ~2.86 deg -> coplanar split, no kerf gap
-  const thetaRatio = Math.max(0.15, Math.min(2.0, theta / (Math.PI * 0.5)));
+  const thetaRatio = Math.max(0.15, Math.min(1.0, theta / (Math.PI * 0.5)));
 
   if (method === 'v-groove') {
     const vGrooveDepth = Number(Math.max(0.05, thicknessMm - vGrooveWebMm).toFixed(3));
@@ -3014,7 +3113,7 @@ export function computePaperSeamSpec(
       vGrooveKerf,
       bendAllowance,
       doubleCreaseGap,
-      effectiveHingeGap: isFlatCoplanar ? 0 : vGrooveKerf,
+      effectiveHingeGap: !isSolid || isFlatCoplanar ? 0 : vGrooveKerf,
     };
   }
 
@@ -3032,7 +3131,7 @@ export function computePaperSeamSpec(
     vGrooveKerf: 0,
     bendAllowance,
     doubleCreaseGap,
-    effectiveHingeGap: isFlatCoplanar ? 0 : doubleCreaseGap,
+    effectiveHingeGap: !isSolid || isFlatCoplanar ? 0 : doubleCreaseGap,
   };
 }
 
@@ -3133,7 +3232,8 @@ function circleIntersectsPoly2D(
  */
 export function getFaceCutoutsInLocal2D(
   state: CompartmentMeshState,
-  face: CompartmentFace
+  face: CompartmentFace,
+  paperBodies?: PaperCompartmentBody[]
 ): {
   basis: ReturnType<typeof computeFaceBasis3D>;
   clipped: {
@@ -3145,6 +3245,9 @@ export function getFaceCutoutsInLocal2D(
   const basis = computeFaceBasis3D(state, face);
   const meshCutouts = state.meshCutouts ?? [];
   const rectCutouts = state.rectCutouts ?? [];
+  const faceSlots = (state.slots ?? []).filter(
+    (s) => s.faceId === face.id && Boolean(state.edges[s.edgeId])
+  );
   const cornerReliefs = (state.cornerReliefs ?? []).filter((cr) =>
     face.vertexIds.includes(cr.vertexId)
   );
@@ -3152,6 +3255,7 @@ export function getFaceCutoutsInLocal2D(
   if (
     state.cutouts.length === 0 &&
     rectCutouts.length === 0 &&
+    faceSlots.length === 0 &&
     meshCutouts.length === 0 &&
     cornerReliefs.length === 0
   ) {
@@ -3167,7 +3271,7 @@ export function getFaceCutoutsInLocal2D(
 
   const projectRayToLocal = (srcPt: Vec3, projNormal: Vec3): Vec2 | null => {
     const denom = dotVec3(projNormal, basis.normal);
-    if (Math.abs(denom) <= 0.12) return null;
+    if (Math.abs(denom) <= 0.015) return null;
     const num = dotVec3(
       {
         x: basis.origin.x - srcPt.x,
@@ -3199,13 +3303,20 @@ export function getFaceCutoutsInLocal2D(
   const checkFaceAcceptsProjection = (
     frame: ReturnType<typeof getPaperCutoutProjectionFrame>,
     halfSpanMm: number
-  ): { accepts: boolean; denom: number } => {
+  ): { accepts: boolean; denom: number; isGrazingVertical: boolean } => {
     const denom = dotVec3(frame.normal, basis.normal);
     if (frame.isLegacyVertical) {
-      if (Math.abs(basis.normal.y) <= 0.45) return { accepts: false, denom };
-      return { accepts: true, denom };
+      if (Math.abs(basis.normal.y) <= 0.015) {
+        return { accepts: true, denom, isGrazingVertical: true };
+      }
+      return { accepts: true, denom, isGrazingVertical: false };
     }
-    if (Math.abs(denom) <= 0.12) return { accepts: false, denom };
+    if (Math.abs(denom) <= 0.015) {
+      if (frame.throughAll) {
+        return { accepts: true, denom, isGrazingVertical: true };
+      }
+      return { accepts: false, denom, isGrazingVertical: false };
+    }
     if (!frame.throughAll) {
       const tCenter =
         dotVec3(
@@ -3218,16 +3329,54 @@ export function getFaceCutoutsInLocal2D(
         ) / denom;
       const maxReach = frame.projectionRangeMm ?? Math.max(18, halfSpanMm * 1.65 + 6);
       if (Math.abs(tCenter) > maxReach) {
-        return { accepts: false, denom };
+        return { accepts: false, denom, isGrazingVertical: false };
       }
     }
-    return { accepts: true, denom };
+    return { accepts: true, denom, isGrazingVertical: false };
+  };
+
+  const pushVerticalThroughStrip = (id: string, projNormal: Vec3, center: Vec3, tMin: number, tMax: number) => {
+    if (tMax - tMin <= 0.05) return;
+    const t3 = normalizeVec3(crossVec3(projNormal, basis.normal));
+    const ax3 = normalizeVec3(crossVec3(basis.normal, t3));
+    const t2: Vec2 = { x: dotVec3(t3, basis.uAxis), y: dotVec3(t3, basis.vAxis) };
+    const a2: Vec2 = { x: dotVec3(ax3, basis.uAxis), y: dotVec3(ax3, basis.vAxis) };
+    const rel = {
+      x: center.x - basis.origin.x,
+      y: center.y - basis.origin.y,
+      z: center.z - basis.origin.z,
+    };
+    const u0 = dotVec3(rel, basis.uAxis);
+    const v0 = dotVec3(rel, basis.vAxis);
+    const t0 = u0 * t2.x + v0 * t2.y;
+    let minA = Infinity;
+    let maxA = -Infinity;
+    for (const vp of basis.verts2D) {
+      const a = vp.x * a2.x + vp.y * a2.y;
+      if (a < minA) minA = a;
+      if (a > maxA) maxA = a;
+    }
+    minA -= 2;
+    maxA += 2;
+    const pt = (tt: number, aa: number): Vec2 => ({
+      x: t2.x * tt + a2.x * aa,
+      y: t2.y * tt + a2.y * aa,
+    });
+    projectedPolys.push({
+      id,
+      ring: [
+        pt(t0 + tMin, minA),
+        pt(t0 + tMax, minA),
+        pt(t0 + tMax, maxA),
+        pt(t0 + tMin, maxA),
+      ],
+    });
   };
 
   // 1. Circular Cutouts
   for (const c of state.cutouts) {
     const frame = getPaperCutoutProjectionFrame(state, c);
-    const { accepts, denom } = checkFaceAcceptsProjection(frame, c.radius);
+    const { accepts, denom, isGrazingVertical } = checkFaceAcceptsProjection(frame, c.radius);
     if (!accepts) continue;
 
     const offsets = expandCutoutArrayOffsets(c.arrayRepeat, c.radius * 2 + 6, c.radius * 2 + 6);
@@ -3245,7 +3394,20 @@ export function getFaceCutoutsInLocal2D(
       };
       const instId = offsets.length > 1 ? `${c.id}_${instIdx}` : c.id;
 
-      if (isPerpendicularHit || isFoldEdgeAligned) {
+      if (isGrazingVertical) {
+        const dPlane = dotVec3(
+          {
+            x: instCenter.x - basis.origin.x,
+            y: instCenter.y - basis.origin.y,
+            z: instCenter.z - basis.origin.z,
+          },
+          basis.normal
+        );
+        if (Math.abs(dPlane) < c.radius - 0.05) {
+          const chordHalf = Math.sqrt(Math.max(0.01, c.radius * c.radius - dPlane * dPlane));
+          pushVerticalThroughStrip(instId, frame.normal, instCenter, -chordHalf, chordHalf);
+        }
+      } else if (isPerpendicularHit || isFoldEdgeAligned) {
         const lp = projectRayToLocal(instCenter, frame.normal);
         if (lp) {
           exactLocalCircles.push({ cx: lp.x, cy: lp.y, r: c.radius, id: instId });
@@ -3276,7 +3438,7 @@ export function getFaceCutoutsInLocal2D(
   for (const rc of rectCutouts) {
     const frame = getPaperCutoutProjectionFrame(state, rc);
     const halfSpan = Math.max(rc.width, rc.depth) * 0.5;
-    const { accepts } = checkFaceAcceptsProjection(frame, halfSpan);
+    const { accepts, isGrazingVertical } = checkFaceAcceptsProjection(frame, halfSpan);
     if (!accepts) continue;
 
     const baseLoop = buildRoundedRectLoop2D(rc.width, rc.depth, rc.cornerRadius, 5);
@@ -3289,6 +3451,41 @@ export function getFaceCutoutsInLocal2D(
         y: frame.center.y + frame.uAxis.y * off.du + frame.vAxis.y * off.dv,
         z: frame.center.z + frame.uAxis.z * off.du + frame.vAxis.z * off.dv,
       };
+      const instId = offsets.length > 1 ? `${rc.id}_${instIdx}` : rc.id;
+      if (isGrazingVertical) {
+        const t3 = normalizeVec3(crossVec3(frame.normal, basis.normal));
+        let tMin = Infinity;
+        let tMax = -Infinity;
+        for (let i = 0; i < baseLoop.length; i++) {
+          const a2 = baseLoop[i];
+          const b2 = baseLoop[(i + 1) % baseLoop.length];
+          const wa: Vec3 = {
+            x: instCenter.x + frame.uAxis.x * a2.x + frame.vAxis.x * a2.y,
+            y: instCenter.y + frame.uAxis.y * a2.x + frame.vAxis.y * a2.y,
+            z: instCenter.z + frame.uAxis.z * a2.x + frame.vAxis.z * a2.y,
+          };
+          const wb: Vec3 = {
+            x: instCenter.x + frame.uAxis.x * b2.x + frame.vAxis.x * b2.y,
+            y: instCenter.y + frame.uAxis.y * b2.x + frame.vAxis.y * b2.y,
+            z: instCenter.z + frame.uAxis.z * b2.x + frame.vAxis.z * b2.y,
+          };
+          const da = dotVec3({ x: wa.x - basis.origin.x, y: wa.y - basis.origin.y, z: wa.z - basis.origin.z }, basis.normal);
+          const db = dotVec3({ x: wb.x - basis.origin.x, y: wb.y - basis.origin.y, z: wb.z - basis.origin.z }, basis.normal);
+          if ((da <= 0 && db >= 0) || (da >= 0 && db <= 0)) {
+            const f = Math.abs(da - db) > 1e-6 ? da / (da - db) : 0.5;
+            const hx = wa.x + (wb.x - wa.x) * f - instCenter.x;
+            const hy = wa.y + (wb.y - wa.y) * f - instCenter.y;
+            const hz = wa.z + (wb.z - wa.z) * f - instCenter.z;
+            const tVal = hx * t3.x + hy * t3.y + hz * t3.z;
+            if (tVal < tMin) tMin = tVal;
+            if (tVal > tMax) tMax = tVal;
+          }
+        }
+        if (Number.isFinite(tMin) && Number.isFinite(tMax) && tMax - tMin > 0.05) {
+          pushVerticalThroughStrip(instId, frame.normal, instCenter, tMin, tMax);
+        }
+        continue;
+      }
       const ring: Vec2[] = [];
       for (const p2 of baseLoop) {
         const wp: Vec3 = {
@@ -3301,7 +3498,7 @@ export function getFaceCutoutsInLocal2D(
       }
       if (ring.length >= 3) {
         projectedPolys.push({
-          id: offsets.length > 1 ? `${rc.id}_${instIdx}` : rc.id,
+          id: instId,
           ring,
         });
       }
@@ -3318,6 +3515,73 @@ export function getFaceCutoutsInLocal2D(
       id: cr.id,
       ring: makeCircleRing2D(vp.x, vp.y, cr.radius, 32),
     });
+  }
+
+  // 3b. Edge Caliper Slots (collinear along assigned edge by depthMm, exact width = target body caliper)
+  if (faceSlots.length > 0 && basis.verts2D.length >= 3) {
+    let fCx = 0;
+    let fCy = 0;
+    for (const p of basis.verts2D) {
+      fCx += p.x;
+      fCy += p.y;
+    }
+    fCx /= basis.verts2D.length;
+    fCy /= basis.verts2D.length;
+
+    const toLocal2D = (v: CompartmentVertex): Vec2 => {
+      const dx = v.x - basis.origin.x;
+      const dy = v.y - basis.origin.y;
+      const dz = v.z - basis.origin.z;
+      return {
+        x: dx * basis.uAxis.x + dy * basis.uAxis.y + dz * basis.uAxis.z,
+        y: dx * basis.vAxis.x + dy * basis.vAxis.y + dz * basis.vAxis.z,
+      };
+    };
+
+    for (const slot of faceSlots) {
+      const edge = state.edges[slot.edgeId];
+      if (!edge) continue;
+      const v0 = state.vertices[edge.v0];
+      const v1 = state.vertices[edge.v1];
+      if (!v0 || !v1) continue;
+      const p0 = toLocal2D(v0);
+      const p1 = toLocal2D(v1);
+      const ex = p1.x - p0.x;
+      const ey = p1.y - p0.y;
+      const eLen = Math.hypot(ex, ey);
+      if (eLen < 0.5) continue;
+
+      const ux = ex / eLen;
+      const uy = ey / eLen;
+      const midX = (p0.x + p1.x) * 0.5;
+      const midY = (p0.y + p1.y) * 0.5;
+      let ix = -uy;
+      let iy = ux;
+      if (ix * (fCx - midX) + iy * (fCy - midY) < 0) {
+        ix = -ix;
+        iy = -iy;
+      }
+
+      const t = Math.max(0.02, Math.min(0.98, slot.tAlongEdge));
+      const slotLen = Math.min(Math.max(1.0, slot.depthMm), Math.max(1.0, eLen - 0.4));
+      const halfLen = slotLen * 0.5;
+      const cAlong =
+        eLen > slotLen + 0.4
+          ? Math.max(halfLen + 0.2, Math.min(eLen - halfLen - 0.2, t * eLen))
+          : eLen * 0.5;
+      const cx = p0.x + ux * cAlong;
+      const cy = p0.y + uy * cAlong;
+      const thicknessMm = resolveSlotThicknessMm(slot, state, paperBodies);
+      const outOver = 1.5;
+
+      const ring: Vec2[] = [
+        { x: cx - ux * halfLen - ix * outOver, y: cy - uy * halfLen - iy * outOver },
+        { x: cx + ux * halfLen - ix * outOver, y: cy + uy * halfLen - iy * outOver },
+        { x: cx + ux * halfLen + ix * thicknessMm, y: cy + uy * halfLen + iy * thicknessMm },
+        { x: cx - ux * halfLen + ix * thicknessMm, y: cy - uy * halfLen + iy * thicknessMm },
+      ];
+      projectedPolys.push({ id: slot.id, ring });
+    }
   }
 
   // 4. Imported Mesh Polygon Cutouts (horizontal XZ deck/floor slice or silhouette)
@@ -3701,7 +3965,8 @@ function isSegmentCollinearOnEdge2D(
 
 export function unfoldCompartmentToDieline(
   state: CompartmentMeshState,
-  params: BoxParams
+  params: BoxParams,
+  paperBodies?: PaperCompartmentBody[]
 ): CompartmentUnfoldResult {
   const { innerL, innerW, innerH } = getCavityInteriorBounds(params);
   const baseSeamSpec = computePaperSeamSpec(state, params, Math.PI * 0.5);
@@ -3785,14 +4050,23 @@ export function unfoldCompartmentToDieline(
     placedFaces.set(root.id, rootMap);
     placedPolygons.set(root.id, rootPoly);
 
+    const isBevelFace = (fid: string) => {
+      const lbl = state.faces[fid]?.label ?? '';
+      return lbl === 'Chamfer Bevel' || lbl === 'Fillet Strip';
+    };
     const queue: string[] = [root.id];
-    while (queue.length > 0) {
-      const currId = queue.shift()!;
+    const bevelQueue: string[] = [];
+    while (queue.length > 0 || bevelQueue.length > 0) {
+      const currId = queue.length > 0 ? queue.shift()! : bevelQueue.shift()!;
       const currFace = state.faces[currId];
       const currMap = placedFaces.get(currId);
       if (!currFace || !currMap) continue;
       const currBasis = computeFaceBasis3D(state, currFace);
-      const neighbors = foldNeighbors.get(currId) ?? [];
+      const neighbors = [...(foldNeighbors.get(currId) ?? [])].sort((a, b) => {
+        const aBevel = isBevelFace(a.neighborId) ? 1 : 0;
+        const bBevel = isBevelFace(b.neighborId) ? 1 : 0;
+        return aBevel - bBevel;
+      });
 
       for (const { neighborId, edge } of neighbors) {
         if (placedFaces.has(neighborId)) {
@@ -3804,6 +4078,12 @@ export function unfoldCompartmentToDieline(
             const pAlready = alreadyMap?.get(edge.v0);
             const qAlready = alreadyMap?.get(edge.v1);
             let isCoplanarClosure = false;
+            let closedCreaseMatch: {
+              outward2: Vec2;
+              hingeGap: number;
+              dihedralRad: number;
+              seamSpec: ReturnType<typeof computePaperSeamSpec>;
+            } | null = null;
             if (nextFaceCheck && pCurr && qCurr && pAlready && qAlready) {
               const nextBasisCheck = computeFaceBasis3D(state, nextFaceCheck);
               const nDotCheck = Math.max(
@@ -3811,13 +4091,73 @@ export function unfoldCompartmentToDieline(
                 Math.min(1, dotVec3(currBasis.normal, nextBasisCheck.normal))
               );
               const dihedralCheck = Math.acos(nDotCheck);
-              isCoplanarClosure =
-                dihedralCheck <= COPLANAR_ANGLE_RAD &&
-                Math.hypot(pCurr.x - pAlready.x, pCurr.y - pAlready.y) < 0.08 &&
-                Math.hypot(qCurr.x - qAlready.x, qCurr.y - qAlready.y) < 0.08;
+              const seamCheck = computePaperSeamSpec(state, params, dihedralCheck);
+              const gapCheck = seamCheck.effectiveHingeGap;
+
+              const e2c = { x: qCurr.x - pCurr.x, y: qCurr.y - pCurr.y };
+              const e2cLen = Math.hypot(e2c.x, e2c.y) || 1;
+              const eDir2c = { x: e2c.x / e2cLen, y: e2c.y / e2cLen };
+              const mid2c = { x: (pCurr.x + qCurr.x) * 0.5, y: (pCurr.y + qCurr.y) * 0.5 };
+              let currCent2c = { x: 0, y: 0 };
+              let vCountC = 0;
+              for (const vid of currFace.vertexIds) {
+                const pt = currMap.get(vid);
+                if (!pt) continue;
+                currCent2c.x += pt.x;
+                currCent2c.y += pt.y;
+                vCountC += 1;
+              }
+              if (vCountC > 0) {
+                currCent2c.x /= vCountC;
+                currCent2c.y /= vCountC;
+              }
+              const candAc = { x: -eDir2c.y, y: eDir2c.x };
+              const dotPc =
+                (currCent2c.x - mid2c.x) * candAc.x + (currCent2c.y - mid2c.y) * candAc.y;
+              const outward2c = dotPc > 0 ? { x: -candAc.x, y: -candAc.y } : candAc;
+
+              const pExpect = {
+                x: pCurr.x + outward2c.x * gapCheck,
+                y: pCurr.y + outward2c.y * gapCheck,
+              };
+              const qExpect = {
+                x: qCurr.x + outward2c.x * gapCheck,
+                y: qCurr.y + outward2c.y * gapCheck,
+              };
+              const alignedDist = Math.max(
+                Math.hypot(pExpect.x - pAlready.x, pExpect.y - pAlready.y),
+                Math.hypot(qExpect.x - qAlready.x, qExpect.y - qAlready.y)
+              );
+
+              if (dihedralCheck <= COPLANAR_ANGLE_RAD && alignedDist < 0.12) {
+                isCoplanarClosure = true;
+              } else if (alignedDist < 0.25) {
+                closedCreaseMatch = {
+                  outward2: outward2c,
+                  hingeGap: gapCheck,
+                  dihedralRad: dihedralCheck,
+                  seamSpec: seamCheck,
+                };
+              }
             }
             if (isCoplanarClosure) {
               seamlessCoplanarEdgeIds.add(edge.id);
+            } else if (closedCreaseMatch && pCurr && qCurr && pAlready && qAlready) {
+              spannedEdgeIds.add(edge.id);
+              spannedHinges.set(edge.id, {
+                edgeId: edge.id,
+                parentFaceId: currId,
+                childFaceId: neighborId,
+                pParent: pCurr,
+                qParent: qCurr,
+                pChild: pAlready,
+                qChild: qAlready,
+                outward2: closedCreaseMatch.outward2,
+                hingeGap: closedCreaseMatch.hingeGap,
+                dihedralRad: closedCreaseMatch.dihedralRad,
+                isCoplanar: false,
+                seamSpec: closedCreaseMatch.seamSpec,
+              });
             } else if (!uncutLoopEdgeIds.includes(edge.id)) {
               uncutLoopEdgeIds.push(edge.id);
             }
@@ -3966,7 +4306,8 @@ export function unfoldCompartmentToDieline(
         });
         placedFaces.set(neighborId, nextMap);
         placedPolygons.set(neighborId, nextPoly);
-        queue.push(neighborId);
+        if (isBevelFace(neighborId)) bevelQueue.push(neighborId);
+        else queue.push(neighborId);
       }
     }
 
@@ -4006,7 +4347,7 @@ export function unfoldCompartmentToDieline(
 
     totalAreaMm2 += Math.abs(signedArea2D(poly));
 
-    const { basis, clipped } = getFaceCutoutsInLocal2D(state, face);
+    const { basis, clipped } = getFaceCutoutsInLocal2D(state, face, paperBodies);
     const hasStraddlingCut =
       clipped.outerLoops.length !== 1 ||
       clipped.outerLoops[0].length !== basis.verts2D.length;
@@ -4851,6 +5192,94 @@ export function symmetrizeCompartmentMesh(
     rectCutouts: symRectCutouts,
   };
 
+  // Mirror edge slots cleanly onto kept & reflected halves
+  const symSlots: PaperEdgeSlot[] = [];
+  for (const slot of base.slots ?? []) {
+    const oe = base.edges[slot.edgeId];
+    if (!oe) continue;
+    const ov0 = base.vertices[oe.v0];
+    const ov1 = base.vertices[oe.v1];
+    if (!ov0 || !ov1) continue;
+    const origT = Math.max(0.02, Math.min(0.98, slot.tAlongEdge));
+    const wx = ov0.x + (ov1.x - ov0.x) * origT;
+    const wy = ov0.y + (ov1.y - ov0.y) * origT;
+    const wz = ov0.z + (ov1.z - ov0.z) * origT;
+    const coord = axis === 'x' ? wx : wz;
+    if ((coord - axisCoord) * keepSign < -0.1) continue;
+
+    const findEdgeMatchingPoint = (pt: Vec3): CompartmentEdge | undefined => {
+      let best: CompartmentEdge | undefined;
+      let bestDist = 0.6;
+      for (const e of Object.values(nextState.edges)) {
+        const va = nextState.vertices[e.v0];
+        const vb = nextState.vertices[e.v1];
+        if (!va || !vb) continue;
+        const vx = vb.x - va.x;
+        const vy = vb.y - va.y;
+        const vz = vb.z - va.z;
+        const l2 = vx * vx + vy * vy + vz * vz;
+        if (l2 < 1e-6) continue;
+        const t = Math.max(
+          0,
+          Math.min(1, ((pt.x - va.x) * vx + (pt.y - va.y) * vy + (pt.z - va.z) * vz) / l2)
+        );
+        const d = Math.hypot(
+          pt.x - (va.x + t * vx),
+          pt.y - (va.y + t * vy),
+          pt.z - (va.z + t * vz)
+        );
+        if (d < bestDist) {
+          bestDist = d;
+          best = e;
+        }
+      }
+      return best;
+    };
+
+    const computeEdgeT = (e: CompartmentEdge, pt: Vec3): number => {
+      const va = nextState.vertices[e.v0];
+      const vb = nextState.vertices[e.v1];
+      if (!va || !vb) return 0.5;
+      const vx = vb.x - va.x;
+      const vy = vb.y - va.y;
+      const vz = vb.z - va.z;
+      const l2 = vx * vx + vy * vy + vz * vz;
+      if (l2 < 1e-6) return 0.5;
+      return Math.max(
+        0.02,
+        Math.min(0.98, ((pt.x - va.x) * vx + (pt.y - va.y) * vy + (pt.z - va.z) * vz) / l2)
+      );
+    };
+
+    const keptEdge = findEdgeMatchingPoint({ x: wx, y: wy, z: wz });
+    if (keptEdge && keptEdge.faceIds.length > 0) {
+      symSlots.push({
+        ...slot,
+        edgeId: keptEdge.id,
+        faceId: keptEdge.faceIds[0],
+        tAlongEdge: Number(computeEdgeT(keptEdge, { x: wx, y: wy, z: wz }).toFixed(4)),
+      });
+    }
+    if (Math.abs(coord - axisCoord) > 0.25) {
+      const mirPt: Vec3 = {
+        x: axis === 'x' ? 2 * axisCoord - wx : wx,
+        y: wy,
+        z: axis === 'z' ? 2 * axisCoord - wz : wz,
+      };
+      const mirEdge = findEdgeMatchingPoint(mirPt);
+      if (mirEdge && mirEdge.faceIds.length > 0) {
+        symSlots.push({
+          ...slot,
+          id: allocSymId('sl'),
+          edgeId: mirEdge.id,
+          faceId: mirEdge.faceIds[0],
+          tAlongEdge: Number(computeEdgeT(mirEdge, mirPt).toFixed(4)),
+        });
+      }
+    }
+  }
+  nextState.slots = symSlots;
+
   // Merge strictly coplanar mirror-twin seams along the mirror axis so flat surfaces remain seamless
   const coplanarMergeEdges: string[] = [];
   for (const e of Object.values(nextState.edges)) {
@@ -5033,6 +5462,2285 @@ export function mergeSeparatedCompartmentDielines(
     wrapPlacements: [],
     compensationSummary: firstCompSummary,
   };
+}
+
+/* ========================================================================== */
+/* Create Slot Tool (Edge Interlocking Slot Linked to Any Body's Caliper)     */
+/* ========================================================================== */
+
+export function resolveSlotThicknessMm(
+  slot: PaperEdgeSlot,
+  selfState: CompartmentMeshState,
+  paperBodies?: PaperCompartmentBody[]
+): number {
+  if (slot.thicknessSourceBodyId === 'self') {
+    return Number(
+      Math.max(0.25, Math.min(12.0, selfState.paperThicknessMm ?? slot.fallbackThicknessMm ?? 1.5)).toFixed(3)
+    );
+  }
+  const refBody = paperBodies?.find((b) => b.id === slot.thicknessSourceBodyId);
+  if (refBody) {
+    return Number(
+      Math.max(0.25, Math.min(12.0, refBody.mesh.paperThicknessMm ?? slot.fallbackThicknessMm ?? 1.5)).toFixed(3)
+    );
+  }
+  return Number(
+    Math.max(0.25, Math.min(12.0, slot.fallbackThicknessMm ?? selfState.paperThicknessMm ?? 1.5)).toFixed(3)
+  );
+}
+
+export function resolveEdgeSlotGeometry3D(
+  state: CompartmentMeshState,
+  slot: PaperEdgeSlot,
+  paperBodies?: PaperCompartmentBody[]
+): {
+  ok: boolean;
+  edge?: CompartmentEdge;
+  face?: CompartmentFace;
+  v0?: CompartmentVertex;
+  v1?: CompartmentVertex;
+  edgeLen: number;
+  pCenter: Vec3;
+  edgeDir: Vec3;
+  inwardDir: Vec3;
+  faceNormal: Vec3;
+  widthMm: number;
+  depthMm: number;
+  posMmFromV0: number;
+} {
+  const empty = {
+    ok: false,
+    edgeLen: 0,
+    pCenter: { x: 0, y: 0, z: 0 },
+    edgeDir: { x: 1, y: 0, z: 0 },
+    inwardDir: { x: 0, y: 0, z: 1 },
+    faceNormal: { x: 0, y: 1, z: 0 },
+    widthMm: resolveSlotThicknessMm(slot, state, paperBodies),
+    depthMm: slot.depthMm,
+    posMmFromV0: 0,
+  };
+  const edge = state.edges[slot.edgeId];
+  const face = state.faces[slot.faceId];
+  if (!edge || !face) return empty;
+  const v0 = state.vertices[edge.v0];
+  const v1 = state.vertices[edge.v1];
+  if (!v0 || !v1) return empty;
+
+  const dx = v1.x - v0.x;
+  const dy = v1.y - v0.y;
+  const dz = v1.z - v0.z;
+  const edgeLen = Math.hypot(dx, dy, dz);
+  if (edgeLen < 0.25) return empty;
+  const edgeDir = { x: dx / edgeLen, y: dy / edgeLen, z: dz / edgeLen };
+  const t = Math.max(0.02, Math.min(0.98, slot.tAlongEdge));
+  const slotLen = Math.min(Math.max(1.0, slot.depthMm), Math.max(1.0, edgeLen - 0.4));
+  const halfLen = slotLen * 0.5;
+  const cAlong =
+    edgeLen > slotLen + 0.4
+      ? Math.max(halfLen + 0.2, Math.min(edgeLen - halfLen - 0.2, t * edgeLen))
+      : edgeLen * 0.5;
+  const pCenter = {
+    x: v0.x + edgeDir.x * cAlong,
+    y: v0.y + edgeDir.y * cAlong,
+    z: v0.z + edgeDir.z * cAlong,
+  };
+
+  const basis = computeFaceBasis3D(state, face);
+  let inwardDir = crossVec3(basis.normal, edgeDir);
+  const inLen = Math.hypot(inwardDir.x, inwardDir.y, inwardDir.z);
+  if (inLen < 1e-5) return empty;
+  inwardDir = { x: inwardDir.x / inLen, y: inwardDir.y / inLen, z: inwardDir.z / inLen };
+
+  const fVerts = face.vertexIds.map((vid) => state.vertices[vid]).filter(Boolean);
+  if (fVerts.length >= 3) {
+    const fCent = {
+      x: fVerts.reduce((s, v) => s + v.x, 0) / fVerts.length,
+      y: fVerts.reduce((s, v) => s + v.y, 0) / fVerts.length,
+      z: fVerts.reduce((s, v) => s + v.z, 0) / fVerts.length,
+    };
+    const toCent = {
+      x: fCent.x - pCenter.x,
+      y: fCent.y - pCenter.y,
+      z: fCent.z - pCenter.z,
+    };
+    if (dotVec3(inwardDir, toCent) < 0) {
+      inwardDir = { x: -inwardDir.x, y: -inwardDir.y, z: -inwardDir.z };
+    }
+  }
+
+  return {
+    ok: true,
+    edge,
+    face,
+    v0,
+    v1,
+    edgeLen,
+    pCenter,
+    edgeDir,
+    inwardDir,
+    faceNormal: basis.normal,
+    widthMm: resolveSlotThicknessMm(slot, state, paperBodies),
+    depthMm: slotLen,
+    posMmFromV0: Number(cAlong.toFixed(2)),
+  };
+}
+
+export function addEdgeSlot(
+  prev: CompartmentMeshState,
+  edgeId: string,
+  faceId: string,
+  tAlongEdge: number,
+  depthMm: number,
+  thicknessSourceBodyId: 'self' | string,
+  paperBodies?: PaperCompartmentBody[],
+  label?: string
+): CompartmentMeshState {
+  const edge = prev.edges[edgeId];
+  if (!edge || edge.faceIds.length === 0) return prev;
+  const resolvedFaceId = edge.faceIds.includes(faceId) ? faceId : edge.faceIds[0];
+  if (!prev.faces[resolvedFaceId]) return prev;
+
+  const state = cloneCompartmentState(prev);
+  const id = allocId(state, 'sl');
+  const clampedT = Number(Math.max(0.02, Math.min(0.98, tAlongEdge)).toFixed(4));
+  const cleanDepth = Number(Math.max(1.0, Math.min(200, depthMm)).toFixed(2));
+  const srcBody =
+    thicknessSourceBodyId !== 'self'
+      ? paperBodies?.find((b) => b.id === thicknessSourceBodyId)
+      : undefined;
+  const fallbackThicknessMm = Number(
+    Math.max(
+      0.25,
+      Math.min(12.0, srcBody?.mesh.paperThicknessMm ?? prev.paperThicknessMm ?? 1.5)
+    ).toFixed(2)
+  );
+  const slotObj: PaperEdgeSlot = {
+    id,
+    edgeId,
+    faceId: resolvedFaceId,
+    tAlongEdge: clampedT,
+    depthMm: cleanDepth,
+    thicknessSourceBodyId,
+    fallbackThicknessMm,
+    label: label ?? `Slot ${fallbackThicknessMm.toFixed(2)}×${cleanDepth.toFixed(0)}`,
+  };
+  state.slots = [...(state.slots ?? []), slotObj];
+  return state;
+}
+
+export function updateEdgeSlot(
+  prev: CompartmentMeshState,
+  slotId: string,
+  patch: Partial<PaperEdgeSlot>,
+  paperBodies?: PaperCompartmentBody[]
+): CompartmentMeshState {
+  const state = cloneCompartmentState(prev);
+  state.slots = (state.slots ?? []).map((slot) => {
+    if (slot.id !== slotId) return slot;
+    const nextSource = patch.thicknessSourceBodyId ?? slot.thicknessSourceBodyId;
+    const srcBody =
+      nextSource !== 'self' ? paperBodies?.find((b) => b.id === nextSource) : undefined;
+    const resolvedFallback =
+      patch.thicknessSourceBodyId !== undefined
+        ? Number(
+            Math.max(
+              0.25,
+              Math.min(
+                12.0,
+                nextSource === 'self'
+                  ? prev.paperThicknessMm ?? slot.fallbackThicknessMm
+                  : srcBody?.mesh.paperThicknessMm ?? slot.fallbackThicknessMm
+              )
+            ).toFixed(2)
+          )
+        : patch.fallbackThicknessMm ?? slot.fallbackThicknessMm;
+
+    const nextEdgeId = patch.edgeId && state.edges[patch.edgeId] ? patch.edgeId : slot.edgeId;
+    const nextEdge = state.edges[nextEdgeId];
+    let nextFaceId = patch.faceId ?? slot.faceId;
+    if (nextEdge && !nextEdge.faceIds.includes(nextFaceId)) {
+      nextFaceId = nextEdge.faceIds[0] ?? nextFaceId;
+    }
+
+    const nextT =
+      patch.tAlongEdge !== undefined
+        ? Number(Math.max(0.02, Math.min(0.98, patch.tAlongEdge)).toFixed(4))
+        : slot.tAlongEdge;
+    const nextDepth =
+      patch.depthMm !== undefined
+        ? Number(Math.max(1.0, Math.min(200, patch.depthMm)).toFixed(2))
+        : slot.depthMm;
+
+    return {
+      ...slot,
+      ...patch,
+      edgeId: nextEdgeId,
+      faceId: nextFaceId,
+      tAlongEdge: nextT,
+      depthMm: nextDepth,
+      thicknessSourceBodyId: nextSource,
+      fallbackThicknessMm: resolvedFallback,
+      label: patch.label ?? `Slot ${resolvedFallback.toFixed(2)}×${nextDepth.toFixed(0)}`,
+    };
+  });
+  return state;
+}
+
+export function removeEdgeSlot(prev: CompartmentMeshState, slotId: string): CompartmentMeshState {
+  const state = cloneCompartmentState(prev);
+  state.slots = (state.slots ?? []).filter((s) => s.id !== slotId);
+  return state;
+}
+
+/* ========================================================================== */
+/* Chasm Tool & Valley Grid Engine (3-Edge Valleys + Intersection Circles)    */
+/* ========================================================================== */
+
+export interface ChasmCutOptions {
+  axis: 'x' | 'z';
+  coordMm: number;
+  widthMm: number;
+  depthMm: number;
+  circleRadiusMm: number;
+  seedFaceId?: string;
+}
+
+export interface ValleyGridOptions {
+  targetFaceIds?: string[];
+  countX: number;
+  countZ: number;
+  widthMm: number;
+  depthMm: number;
+  circleRadiusMm: number;
+  centerXs?: number[];
+  centerZs?: number[];
+}
+
+export interface ChasmPreviewData {
+  rimLeftSegs: Array<{ a: Vec3; b: Vec3 }>;
+  troughSegs: Array<{ a: Vec3; b: Vec3 }>;
+  rimRightSegs: Array<{ a: Vec3; b: Vec3 }>;
+  circles: Array<{ center: Vec3; radius: number }>;
+  affectedFaceIds: string[];
+}
+
+function getFaceAxisBounds(
+  state: CompartmentMeshState,
+  face: CompartmentFace
+): {
+  minX: number;
+  maxX: number;
+  minY: number;
+  maxY: number;
+  minZ: number;
+  maxZ: number;
+  isFlatHorizontal: boolean;
+} {
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  let minZ = Infinity;
+  let maxZ = -Infinity;
+  for (const vid of face.vertexIds) {
+    const v = state.vertices[vid];
+    if (!v) continue;
+    if (v.x < minX) minX = v.x;
+    if (v.x > maxX) maxX = v.x;
+    if (v.y < minY) minY = v.y;
+    if (v.y > maxY) maxY = v.y;
+    if (v.z < minZ) minZ = v.z;
+    if (v.z > maxZ) maxZ = v.z;
+  }
+  const basis = computeFaceBasis3D(state, face);
+  const isFlatHorizontal = Math.abs(basis.normal.y) > 0.85 && maxY - minY < 0.6;
+  return { minX, maxX, minY, maxY, minZ, maxZ, isFlatHorizontal };
+}
+
+/**
+ * Finds trough edges of existing valleys running perpendicular to `chasmAxis`
+ * so a newly carved crossing chasm detects every intersection and places a circular cutout cleanly.
+ */
+function findPerpendicularValleyTroughsCrossing(
+  state: CompartmentMeshState,
+  chasmAxis: 'x' | 'z',
+  coordMm: number,
+  halfW: number
+): Array<{
+  edgeId: string;
+  crossCoord: number;
+  troughY: number;
+  rimY: number;
+  rimSpanMin: number;
+  rimSpanMax: number;
+  wallFaceIds: [string, string];
+}> {
+  const deckY = getActualDeckY(state);
+  const out: Array<{
+    edgeId: string;
+    crossCoord: number;
+    troughY: number;
+    rimY: number;
+    rimSpanMin: number;
+    rimSpanMax: number;
+    wallFaceIds: [string, string];
+  }> = [];
+
+  for (const edge of Object.values(state.edges)) {
+    if (edge.faceIds.length !== 2) continue;
+    const va = state.vertices[edge.v0];
+    const vb = state.vertices[edge.v1];
+    if (!va || !vb) continue;
+    // Both endpoints dropped below deck surface (valley trough edge)
+    if (va.y > deckY - 0.35 || vb.y > deckY - 0.35) continue;
+
+    // If new chasm cuts at X = coordMm (runs along Z), perpendicular trough runs along X
+    const edgeStart = chasmAxis === 'x' ? Math.min(va.x, vb.x) : Math.min(va.z, vb.z);
+    const edgeEnd = chasmAxis === 'x' ? Math.max(va.x, vb.x) : Math.max(va.z, vb.z);
+    const edgeCrossA = chasmAxis === 'x' ? va.z : va.x;
+    const edgeCrossB = chasmAxis === 'x' ? vb.z : vb.x;
+    if (Math.abs(edgeCrossA - edgeCrossB) > 0.35) continue;
+    if (coordMm - halfW <= edgeStart + 0.1 || coordMm + halfW >= edgeEnd - 0.1) continue;
+
+    const fA = state.faces[edge.faceIds[0]];
+    const fB = state.faces[edge.faceIds[1]];
+    if (!fA || !fB) continue;
+    const bA = getFaceAxisBounds(state, fA);
+    const bB = getFaceAxisBounds(state, fB);
+    const rimY = Math.max(bA.maxY, bB.maxY);
+    const rimSpanMin =
+      chasmAxis === 'x' ? Math.min(bA.minZ, bB.minZ) : Math.min(bA.minX, bB.minX);
+    const rimSpanMax =
+      chasmAxis === 'x' ? Math.max(bA.maxZ, bB.maxZ) : Math.max(bA.maxX, bB.maxX);
+
+    out.push({
+      edgeId: edge.id,
+      crossCoord: Number(((edgeCrossA + edgeCrossB) * 0.5).toFixed(3)),
+      troughY: Number(((va.y + vb.y) * 0.5).toFixed(3)),
+      rimY,
+      rimSpanMin,
+      rimSpanMax,
+      wallFaceIds: [fA.id, fB.id],
+    });
+  }
+  return out;
+}
+
+/**
+ * Computes crisp 3D preview geometry for either a single chasm cut (with perpendicular intersection circles)
+ * or a full X × Z Valley Grid across selected/target deck faces.
+ */
+export function computeChasmPreviewData(
+  state: CompartmentMeshState,
+  options:
+    | { kind: 'single'; single: ChasmCutOptions }
+    | { kind: 'grid'; grid: ValleyGridOptions }
+): ChasmPreviewData {
+  const rimLeftSegs: Array<{ a: Vec3; b: Vec3 }> = [];
+  const troughSegs: Array<{ a: Vec3; b: Vec3 }> = [];
+  const rimRightSegs: Array<{ a: Vec3; b: Vec3 }> = [];
+  const circles: Array<{ center: Vec3; radius: number }> = [];
+  const affectedSet = new Set<string>();
+
+  if (options.kind === 'single') {
+    const { axis, coordMm, widthMm, depthMm, circleRadiusMm, seedFaceId } = options.single;
+    const halfW = Math.max(1.0, widthMm * 0.5);
+    const drop = Math.max(0.5, depthMm);
+    const crossings = findPerpendicularValleyTroughsCrossing(state, axis, coordMm, halfW);
+    const perpRanges = crossings.map((c) => ({ min: c.rimSpanMin, max: c.rimSpanMax }));
+
+    const targetFaces = Object.values(state.faces).filter((f) => {
+      if (seedFaceId && state.faces[seedFaceId]) {
+        const seedB = getFaceAxisBounds(state, state.faces[seedFaceId]);
+        const fb = getFaceAxisBounds(state, f);
+        if (!fb.isFlatHorizontal || Math.abs(fb.maxY - seedB.maxY) > 0.6) return false;
+      }
+      const b = getFaceAxisBounds(state, f);
+      if (!b.isFlatHorizontal) return false;
+      const minA = axis === 'x' ? b.minX : b.minZ;
+      const maxA = axis === 'x' ? b.maxX : b.maxZ;
+      return coordMm - halfW > minA + 0.5 && coordMm + halfW < maxA - 0.5;
+    });
+
+    for (const f of targetFaces) {
+      affectedSet.add(f.id);
+      const b = getFaceAxisBounds(state, f);
+      const y = (b.minY + b.maxY) * 0.5;
+      const spanMin = axis === 'x' ? b.minZ : b.minX;
+      const spanMax = axis === 'x' ? b.maxZ : b.maxX;
+      const makePt = (aCoord: number, pCoord: number, py: number): Vec3 =>
+        axis === 'x' ? { x: aCoord, y: py, z: pCoord } : { x: pCoord, y: py, z: aCoord };
+      rimLeftSegs.push({
+        a: makePt(coordMm - halfW, spanMin, y + 0.35),
+        b: makePt(coordMm - halfW, spanMax, y + 0.35),
+      });
+      troughSegs.push({
+        a: makePt(coordMm, spanMin, y - drop),
+        b: makePt(coordMm, spanMax, y - drop),
+      });
+      rimRightSegs.push({
+        a: makePt(coordMm + halfW, spanMin, y + 0.35),
+        b: makePt(coordMm + halfW, spanMax, y + 0.35),
+      });
+    }
+
+    for (const cr of crossings) {
+      affectedSet.add(cr.wallFaceIds[0]);
+      affectedSet.add(cr.wallFaceIds[1]);
+      const cx = axis === 'x' ? coordMm : cr.crossCoord;
+      const cz = axis === 'z' ? coordMm : cr.crossCoord;
+      const halfPerpW = Math.max(1.0, (cr.rimSpanMax - cr.rimSpanMin) * 0.5);
+      const minClearR = Math.hypot(halfW, halfPerpW) + 0.35;
+      circles.push({
+        center: { x: cx, y: cr.rimY, z: cz },
+        radius: Number(Math.max(2, circleRadiusMm, minClearR).toFixed(2)),
+      });
+    }
+    void perpRanges;
+    return {
+      rimLeftSegs,
+      troughSegs,
+      rimRightSegs,
+      circles,
+      affectedFaceIds: Array.from(affectedSet),
+    };
+  }
+
+  // Valley Grid Preview
+  const { targetFaceIds, countX, countZ, widthMm, depthMm, circleRadiusMm, centerXs, centerZs } =
+    options.grid;
+  const halfW = Math.max(1.0, widthMm * 0.5);
+  const drop = Math.max(0.5, depthMm);
+  const resolvedTargets = resolveGridTargetFaces(state, targetFaceIds);
+  for (const f of resolvedTargets) {
+    affectedSet.add(f.id);
+    const b = getFaceAxisBounds(state, f);
+    const y = (b.minY + b.maxY) * 0.5;
+    const xs =
+      centerXs && centerXs.length > 0
+        ? centerXs.filter((c) => c - halfW > b.minX + 0.8 && c + halfW < b.maxX - 0.8)
+        : computeEvenValleyCoords(b.minX, b.maxX, countX, halfW);
+    const zs =
+      centerZs && centerZs.length > 0
+        ? centerZs.filter((c) => c - halfW > b.minZ + 0.8 && c + halfW < b.maxZ - 0.8)
+        : computeEvenValleyCoords(b.minZ, b.maxZ, countZ, halfW);
+
+    for (const cx of xs) {
+      rimLeftSegs.push({ a: { x: cx - halfW, y: y + 0.35, z: b.minZ }, b: { x: cx - halfW, y: y + 0.35, z: b.maxZ } });
+      troughSegs.push({ a: { x: cx, y: y - drop, z: b.minZ }, b: { x: cx, y: y - drop, z: b.maxZ } });
+      rimRightSegs.push({ a: { x: cx + halfW, y: y + 0.35, z: b.minZ }, b: { x: cx + halfW, y: y + 0.35, z: b.maxZ } });
+    }
+    for (const cz of zs) {
+      rimLeftSegs.push({ a: { x: b.minX, y: y + 0.35, z: cz - halfW }, b: { x: b.maxX, y: y + 0.35, z: cz - halfW } });
+      troughSegs.push({ a: { x: b.minX, y: y - drop, z: cz }, b: { x: b.maxX, y: y - drop, z: cz } });
+      rimRightSegs.push({ a: { x: b.minX, y: y + 0.35, z: cz + halfW }, b: { x: b.maxX, y: y + 0.35, z: cz + halfW } });
+    }
+    const gridClearR = Number(Math.max(2, circleRadiusMm, halfW * Math.SQRT2 + 0.35).toFixed(2));
+    for (const cx of xs) {
+      for (const cz of zs) {
+        circles.push({ center: { x: cx, y, z: cz }, radius: gridClearR });
+      }
+    }
+  }
+
+  return {
+    rimLeftSegs,
+    troughSegs,
+    rimRightSegs,
+    circles,
+    affectedFaceIds: Array.from(affectedSet),
+  };
+}
+
+function computeEvenValleyCoords(minVal: number, maxVal: number, count: number, halfW: number): number[] {
+  const n = Math.max(0, Math.min(12, Math.round(count)));
+  if (n === 0 || maxVal - minVal < halfW * 2 + 2) return [];
+  const coords: number[] = [];
+  const minGap = halfW * 2 + 2.5;
+  for (let i = 1; i <= n; i++) {
+    const c = Number((minVal + ((maxVal - minVal) * i) / (n + 1)).toFixed(2));
+    if (c - halfW > minVal + 0.8 && c + halfW < maxVal - 0.8) {
+      if (coords.length === 0 || c - coords[coords.length - 1] >= minGap) {
+        coords.push(c);
+      }
+    }
+  }
+  return coords;
+}
+
+function resolveGridTargetFaces(
+  state: CompartmentMeshState,
+  explicitIds?: string[]
+): CompartmentFace[] {
+  const all = Object.values(state.faces);
+  if (explicitIds && explicitIds.length > 0) {
+    const selectedFlat = explicitIds
+      .map((id) => state.faces[id])
+      .filter((f): f is CompartmentFace => Boolean(f && getFaceAxisBounds(state, f).isFlatHorizontal));
+    if (selectedFlat.length > 0) return selectedFlat;
+  }
+  const rootFlats = all.filter((f) => f.isRootDeck && getFaceAxisBounds(state, f).isFlatHorizontal);
+  if (rootFlats.length > 0) return rootFlats;
+  // Fallback: largest horizontal face
+  let best: CompartmentFace | null = null;
+  let bestArea = -1;
+  for (const f of all) {
+    const b = getFaceAxisBounds(state, f);
+    if (!b.isFlatHorizontal) continue;
+    const area = (b.maxX - b.minX) * (b.maxZ - b.minZ);
+    if (area > bestArea) {
+      bestArea = area;
+      best = f;
+    }
+  }
+  return best ? [best] : [];
+}
+
+/**
+ * Inserts collinear split vertices from newly subdivided target faces into any adjacent
+ * non-target boundary faces (e.g. already-extruded side walls) so zero T-junctions remain.
+ */
+function insertCollinearSplitsOnAdjacentFaces(
+  state: CompartmentMeshState,
+  skipFaceIds: Set<string>
+): void {
+  const allVerts = Object.values(state.vertices);
+  for (const face of Object.values(state.faces)) {
+    if (skipFaceIds.has(face.id) || face.vertexIds.length < 3) continue;
+    const outVids: string[] = [];
+    for (let i = 0; i < face.vertexIds.length; i++) {
+      const aId = face.vertexIds[i];
+      const bId = face.vertexIds[(i + 1) % face.vertexIds.length];
+      outVids.push(aId);
+      const va = state.vertices[aId];
+      const vb = state.vertices[bId];
+      if (!va || !vb) continue;
+      const dx = vb.x - va.x;
+      const dy = vb.y - va.y;
+      const dz = vb.z - va.z;
+      const len2 = dx * dx + dy * dy + dz * dz;
+      const len = Math.sqrt(len2);
+      if (len < 0.5) continue;
+
+      const onSeg: Array<{ id: string; t: number }> = [];
+      for (const v of allVerts) {
+        if (v.id === aId || v.id === bId) continue;
+        const px = v.x - va.x;
+        const py = v.y - va.y;
+        const pz = v.z - va.z;
+        const t = (px * dx + py * dy + pz * dz) / len2;
+        if (t <= 0.002 || t >= 0.998) continue;
+        const cx = px - t * dx;
+        const cy = py - t * dy;
+        const cz = pz - t * dz;
+        if (Math.hypot(cx, cy, cz) < 0.12) {
+          onSeg.push({ id: v.id, t });
+        }
+      }
+      onSeg.sort((u, v) => u.t - v.t);
+      for (const item of onSeg) {
+        if (!outVids.includes(item.id)) outVids.push(item.id);
+      }
+    }
+    face.vertexIds = outVids;
+  }
+}
+
+
+/**
+ * Carves an editable 3-edge V-valley chasm across flat section facets along X or Z:
+ * - Left rim crease, sunken center trough crease (-depthMm along Y / depth axis), and right rim crease.
+ * - Whenever the chasm intersects an existing perpendicular chasm, omits the crossing square cleanly,
+ *   places a circular cutout at the intersection center, and cuts non-tree trough seams so the dieline
+ *   unfolds with zero overlaps and zero uncut loops.
+ */
+export function applyChasmCut(
+  prev: CompartmentMeshState,
+  options: ChasmCutOptions
+): { state: CompartmentMeshState; splitCount: number; crossingCount: number; createdFaceIds: string[] } {
+  const { axis, coordMm, widthMm, depthMm, circleRadiusMm, seedFaceId } = options;
+  const halfW = Math.max(1.0, widthMm * 0.5);
+  const drop = Math.max(0.5, depthMm);
+  const c0 = Number((coordMm - halfW).toFixed(3));
+  const cMid = Number(coordMm.toFixed(3));
+  const c1 = Number((coordMm + halfW).toFixed(3));
+
+  const state = cloneCompartmentState(prev);
+  const overrideCutMap = new Map<string, boolean>();
+  for (const e of Object.values(state.edges)) {
+    overrideCutMap.set(edgeVertexKey(e.v0, e.v1), e.isCut);
+  }
+
+  const crossings = findPerpendicularValleyTroughsCrossing(state, axis, coordMm, halfW);
+  const crossingWallSet = new Set<string>();
+  for (const cr of crossings) {
+    crossingWallSet.add(cr.wallFaceIds[0]);
+    crossingWallSet.add(cr.wallFaceIds[1]);
+  }
+
+  const seedBounds = seedFaceId && state.faces[seedFaceId] ? getFaceAxisBounds(state, state.faces[seedFaceId]) : null;
+  const flatTargets = Object.values(state.faces).filter((f) => {
+    if (crossingWallSet.has(f.id)) return false;
+    const b = getFaceAxisBounds(state, f);
+    if (!b.isFlatHorizontal) return false;
+    if (seedBounds && Math.abs(b.maxY - seedBounds.maxY) > 0.6) return false;
+    const minA = axis === 'x' ? b.minX : b.minZ;
+    const maxA = axis === 'x' ? b.maxX : b.maxZ;
+    return c0 > minA + 0.5 && c1 < maxA - 0.5;
+  });
+
+  if (flatTargets.length === 0 && crossingWallSet.size === 0) {
+    return { state: prev, splitCount: 0, crossingCount: 0, createdFaceIds: [] };
+  }
+
+  // Welded vertex pool keyed by rounded spatial coordinates so adjacent faces share vertices seamlessly
+  const spatialVertPool = new Map<string, string>();
+  const keyOfXYZ = (x: number, y: number, z: number) =>
+    `${Math.round(x * 100)}_${Math.round(y * 100)}_${Math.round(z * 100)}`;
+  for (const v of Object.values(state.vertices)) {
+    spatialVertPool.set(keyOfXYZ(v.x, v.y, v.z), v.id);
+  }
+  const ensureWeldedVertex = (x: number, y: number, z: number): string => {
+    const rx = Number(x.toFixed(3));
+    const ry = Number(Math.max(0, y).toFixed(3));
+    const rz = Number(z.toFixed(3));
+    const k = keyOfXYZ(rx, ry, rz);
+    const existing = spatialVertPool.get(k);
+    if (existing && state.vertices[existing]) return existing;
+    const id = allocId(state, 'v');
+    state.vertices[id] = { id, x: rx, y: ry, z: rz };
+    spatialVertPool.set(k, id);
+    return id;
+  };
+
+  const getAxisVal = (v: CompartmentVertex) => (axis === 'x' ? v.x : v.z);
+  const clipPolygonAtBand = (
+    polyVerts: CompartmentVertex[],
+    boundCoord: number,
+    keepSide: 'lt' | 'gt'
+  ): CompartmentVertex[] => {
+    const out: CompartmentVertex[] = [];
+    for (let i = 0; i < polyVerts.length; i++) {
+      const a = polyVerts[i];
+      const b = polyVerts[(i + 1) % polyVerts.length];
+      const av = getAxisVal(a);
+      const bv = getAxisVal(b);
+      const aKeep = keepSide === 'lt' ? av <= boundCoord + 0.02 : av >= boundCoord - 0.02;
+      const bKeep = keepSide === 'lt' ? bv <= boundCoord + 0.02 : bv >= boundCoord - 0.02;
+      const intersect = (): CompartmentVertex => {
+        const denom = bv - av;
+        const t = Math.abs(denom) > 1e-6 ? Math.max(0, Math.min(1, (boundCoord - av) / denom)) : 0.5;
+        return {
+          id: '',
+          x: axis === 'x' ? boundCoord : a.x + (b.x - a.x) * t,
+          y: a.y + (b.y - a.y) * t,
+          z: axis === 'z' ? boundCoord : a.z + (b.z - a.z) * t,
+        };
+      };
+      if (aKeep) {
+        out.push(a);
+        if (!bKeep) out.push(intersect());
+      } else if (bKeep) {
+        out.push(intersect());
+      }
+    }
+    return out;
+  };
+
+  const crossSpanIntercepts = (
+    polyVerts: CompartmentVertex[],
+    coord: number
+  ): { minP: number; maxP: number; yAtMin: number; yAtMax: number } | null => {
+    const hits: Array<{ p: number; y: number }> = [];
+    for (let i = 0; i < polyVerts.length; i++) {
+      const a = polyVerts[i];
+      const b = polyVerts[(i + 1) % polyVerts.length];
+      const av = getAxisVal(a);
+      const bv = getAxisVal(b);
+      if ((av <= coord && bv >= coord) || (bv <= coord && av >= coord)) {
+        const denom = bv - av;
+        if (Math.abs(denom) < 1e-6) {
+          const pa = axis === 'x' ? a.z : a.x;
+          const pb = axis === 'x' ? b.z : b.x;
+          hits.push({ p: pa, y: a.y }, { p: pb, y: b.y });
+        } else {
+          const t = Math.max(0, Math.min(1, (coord - av) / denom));
+          const pVal = axis === 'x' ? a.z + (b.z - a.z) * t : a.x + (b.x - a.x) * t;
+          const yVal = a.y + (b.y - a.y) * t;
+          hits.push({ p: pVal, y: yVal });
+        }
+      }
+    }
+    if (hits.length < 2) return null;
+    hits.sort((u, v) => u.p - v.p);
+    const first = hits[0];
+    const last = hits[hits.length - 1];
+    if (last.p - first.p < 0.5) return null;
+    return { minP: first.p, maxP: last.p, yAtMin: first.y, yAtMax: last.y };
+  };
+
+  const createdFaceIds: string[] = [];
+  const modifiedSourceFaceIds = new Set<string>();
+  let splitCount = 0;
+
+  // 1. Subdivide flat horizontal faces into [NegSection, WallLeft, WallRight, PosSection]
+  for (const face of flatTargets) {
+    const polyVerts = face.vertexIds.map((vid) => state.vertices[vid]).filter(Boolean);
+    if (polyVerts.length < 3) continue;
+
+    const spanL = crossSpanIntercepts(polyVerts, c0);
+    const spanR = crossSpanIntercepts(polyVerts, c1);
+    const spanM = crossSpanIntercepts(polyVerts, cMid);
+    if (!spanL || !spanR || !spanM) continue;
+
+    const negPts = clipPolygonAtBand(polyVerts, c0, 'lt');
+    const posPts = clipPolygonAtBand(polyVerts, c1, 'gt');
+    if (negPts.length < 3 || posPts.length < 3) continue;
+
+    modifiedSourceFaceIds.add(face.id);
+    delete state.faces[face.id];
+
+    const makeFaceVids = (pts: CompartmentVertex[]) => {
+      const ids: string[] = [];
+      for (const p of pts) {
+        const vid = ensureWeldedVertex(p.x, p.y, p.z);
+        if (ids.length === 0 || ids[ids.length - 1] !== vid) ids.push(vid);
+      }
+      if (ids.length > 1 && ids[0] === ids[ids.length - 1]) ids.pop();
+      return ids;
+    };
+
+    const negVids = makeFaceVids(negPts);
+    const posVids = makeFaceVids(posPts);
+    if (negVids.length < 3 || posVids.length < 3) continue;
+
+    const b = getFaceAxisBounds(prev, face);
+    const surfY = (b.minY + b.maxY) * 0.5;
+    const valleyFloorY = Number(Math.max(0, surfY - drop).toFixed(3));
+
+    const ptOn = (aCoord: number, pCoord: number, yVal: number) =>
+      axis === 'x'
+        ? ensureWeldedVertex(aCoord, yVal, pCoord)
+        : ensureWeldedVertex(pCoord, yVal, aCoord);
+
+    const lMinId = ptOn(c0, spanL.minP, surfY);
+    const lMaxId = ptOn(c0, spanL.maxP, surfY);
+    let mMinP = spanM.minP;
+    let mMaxP = spanM.maxP;
+    let mMinY = valleyFloorY;
+    let mMaxY = valleyFloorY;
+    let hasMinMiter = false;
+    let hasMaxMiter = false;
+    for (const cr of crossings) {
+      if (Math.abs(spanM.maxP - cr.rimSpanMin) < 0.3) {
+        mMaxP = cr.crossCoord;
+        mMaxY = Math.abs(valleyFloorY - cr.troughY) < 0.8 ? cr.troughY : valleyFloorY;
+        hasMaxMiter = true;
+      }
+      if (Math.abs(spanM.minP - cr.rimSpanMax) < 0.3) {
+        mMinP = cr.crossCoord;
+        mMinY = Math.abs(valleyFloorY - cr.troughY) < 0.8 ? cr.troughY : valleyFloorY;
+        hasMinMiter = true;
+      }
+    }
+    const mMinId = ptOn(cMid, mMinP, mMinY);
+    const mMaxId = ptOn(cMid, mMaxP, mMaxY);
+    const rMinId = ptOn(c1, spanR.minP, surfY);
+    const rMaxId = ptOn(c1, spanR.maxP, surfY);
+
+    state.faces[face.id] = {
+      id: face.id,
+      vertexIds: negVids,
+      isRootDeck: Boolean(face.isRootDeck),
+      label: face.label ? `${face.label} Sec` : 'Section',
+    };
+    const posId = allocId(state, 'f');
+    state.faces[posId] = {
+      id: posId,
+      vertexIds: posVids,
+      isRootDeck: Boolean(face.isRootDeck),
+      label: face.label ? `${face.label} Sec` : 'Section',
+    };
+    createdFaceIds.push(face.id, posId);
+    modifiedSourceFaceIds.add(posId);
+
+    const wall1Id = allocId(state, 'f');
+    const wall2Id = allocId(state, 'f');
+    // Ensure consistent +Y upward slope winding regardless of chasm axis
+    const w1Vids = axis === 'x' ? [lMinId, lMaxId, mMaxId, mMinId] : [lMinId, mMinId, mMaxId, lMaxId];
+    const w2Vids = axis === 'x' ? [mMinId, mMaxId, rMaxId, rMinId] : [mMinId, rMinId, rMaxId, mMaxId];
+    state.faces[wall1Id] = { id: wall1Id, vertexIds: w1Vids, isRootDeck: false, label: 'Valley Slope L' };
+    state.faces[wall2Id] = { id: wall2Id, vertexIds: w2Vids, isRootDeck: false, label: 'Valley Slope R' };
+    createdFaceIds.push(wall1Id, wall2Id);
+    modifiedSourceFaceIds.add(wall1Id);
+    modifiedSourceFaceIds.add(wall2Id);
+
+    // 3 chasm creases: left rim, sunken center trough, right rim
+    overrideCutMap.set(edgeVertexKey(lMinId, lMaxId), false);
+    overrideCutMap.set(edgeVertexKey(mMinId, mMaxId), false);
+    overrideCutMap.set(edgeVertexKey(rMinId, rMaxId), false);
+    if (hasMinMiter) {
+      overrideCutMap.set(edgeVertexKey(lMinId, mMinId), true);
+      overrideCutMap.set(edgeVertexKey(rMinId, mMinId), true);
+    }
+    if (hasMaxMiter) {
+      overrideCutMap.set(edgeVertexKey(lMaxId, mMaxId), true);
+      overrideCutMap.set(edgeVertexKey(rMaxId, mMaxId), true);
+    }
+    splitCount += 1;
+  }
+
+  // 2. Miter-split perpendicular valley walls cleanly to (cx, troughY, cz) and punch a circular relief
+  for (const cr of crossings) {
+    const halfPerpW = Math.max(0.5, (cr.rimSpanMax - cr.rimSpanMin) * 0.5);
+    const clipWallAtMiter = (
+      polyVerts: CompartmentVertex[],
+      keepSide: 'lt' | 'gt'
+    ): CompartmentVertex[] => {
+      const boundAt = (p: CompartmentVertex): number => {
+        const perpDist = Math.abs((axis === 'x' ? p.z : p.x) - cr.crossCoord);
+        const alpha = Math.max(0, Math.min(1, perpDist / halfPerpW));
+        return keepSide === 'lt' ? coordMm - halfW * alpha : coordMm + halfW * alpha;
+      };
+      const out: CompartmentVertex[] = [];
+      for (let i = 0; i < polyVerts.length; i++) {
+        const a = polyVerts[i];
+        const b = polyVerts[(i + 1) % polyVerts.length];
+        const fa = getAxisVal(a) - boundAt(a);
+        const fb = getAxisVal(b) - boundAt(b);
+        const aKeep = keepSide === 'lt' ? fa <= 0.02 : fa >= -0.02;
+        const bKeep = keepSide === 'lt' ? fb <= 0.02 : fb >= -0.02;
+        const intersect = (): CompartmentVertex => {
+          const denom = fa - fb;
+          const t = Math.abs(denom) > 1e-6 ? Math.max(0, Math.min(1, fa / denom)) : 0.5;
+          return {
+            id: '',
+            x: a.x + (b.x - a.x) * t,
+            y: a.y + (b.y - a.y) * t,
+            z: a.z + (b.z - a.z) * t,
+          };
+        };
+        if (aKeep) {
+          out.push(a);
+          if (!bKeep) out.push(intersect());
+        } else if (bKeep) {
+          out.push(intersect());
+        }
+      }
+      return out;
+    };
+
+    for (const wallFid of cr.wallFaceIds) {
+      const wf = state.faces[wallFid];
+      if (!wf) continue;
+      const polyVerts = wf.vertexIds.map((vid) => state.vertices[vid]).filter(Boolean);
+      if (polyVerts.length < 3) continue;
+      const negPts = clipWallAtMiter(polyVerts, 'lt');
+      const posPts = clipWallAtMiter(polyVerts, 'gt');
+      const toVids = (pts: CompartmentVertex[]) => {
+        const ids: string[] = [];
+        for (const p of pts) {
+          const vid = ensureWeldedVertex(p.x, p.y, p.z);
+          if (ids.length === 0 || ids[ids.length - 1] !== vid) ids.push(vid);
+        }
+        if (ids.length > 1 && ids[0] === ids[ids.length - 1]) ids.pop();
+        return ids;
+      };
+      const negVids = toVids(negPts);
+      const posVids = toVids(posPts);
+      delete state.faces[wallFid];
+      if (negVids.length >= 3) {
+        state.faces[wallFid] = { ...wf, vertexIds: negVids };
+        modifiedSourceFaceIds.add(wallFid);
+      }
+      if (posVids.length >= 3) {
+        const posWId = allocId(state, 'f');
+        state.faces[posWId] = { id: posWId, vertexIds: posVids, isRootDeck: false, label: wf.label };
+        createdFaceIds.push(posWId);
+        modifiedSourceFaceIds.add(posWId);
+      }
+      splitCount += 1;
+    }
+
+    const cx = axis === 'x' ? coordMm : cr.crossCoord;
+    const cz = axis === 'z' ? coordMm : cr.crossCoord;
+    const ctrId = ensureWeldedVertex(cx, cr.troughY, cz);
+    const rim0 = axis === 'x' ? cr.rimSpanMin : c0;
+    const rim1 = axis === 'x' ? cr.rimSpanMax : c1;
+    const crossA = axis === 'x' ? c0 : cr.rimSpanMin;
+    const crossB = axis === 'x' ? c1 : cr.rimSpanMax;
+    const cornerCoords: Array<[number, number]> = [
+      [crossA, rim0],
+      [crossB, rim0],
+      [crossA, rim1],
+      [crossB, rim1],
+    ];
+    for (const [kx, kz] of cornerCoords) {
+      const kId = ensureWeldedVertex(kx, cr.rimY, kz);
+      overrideCutMap.set(edgeVertexKey(kId, ctrId), true);
+    }
+
+    const minClearR = Math.hypot(halfW, halfPerpW) + 0.35;
+    const cleanR = Number(Math.max(2, circleRadiusMm, minClearR).toFixed(2));
+    const circId = allocId(state, 'c');
+    state.cutouts.push({
+      id: circId,
+      cx: Number(cx.toFixed(2)),
+      cz: Number(cz.toFixed(2)),
+      radius: cleanR,
+      label: `Chasm Ø${(cleanR * 2).toFixed(0)}`,
+      center: [Number(cx.toFixed(3)), Number(cr.rimY.toFixed(3)), Number(cz.toFixed(3))],
+      normal: [0, 1, 0],
+      uAxis: [1, 0, 0],
+      vAxis: [0, 0, 1],
+      throughAll: true,
+    });
+  }
+
+  insertCollinearSplitsOnAdjacentFaces(state, modifiedSourceFaceIds);
+
+  // Prune orphaned vertices
+  const usedV = new Set<string>();
+  for (const f of Object.values(state.faces)) {
+    for (const vid of f.vertexIds) usedV.add(vid);
+  }
+  for (const vid of Object.keys(state.vertices)) {
+    if (!usedV.has(vid)) delete state.vertices[vid];
+  }
+
+  const rebuilt = rebuildCompartmentEdges(state, overrideCutMap);
+  if ((rebuilt.slots ?? []).length > 0) {
+    rebuilt.slots = (rebuilt.slots ?? []).filter(
+      (s) => Boolean(rebuilt.edges[s.edgeId]) && Boolean(rebuilt.faces[s.faceId])
+    );
+  }
+  rebuilt.deckHeight = getActualDeckY(rebuilt);
+
+  return {
+    state: rebuilt,
+    splitCount,
+    crossingCount: crossings.length,
+    createdFaceIds,
+  };
+}
+
+/**
+ * Forms a Valley Grid (X × Y/Z components) across horizontal deck facet(s):
+ * - Subdivides target facet(s) into `(countX + 1) × (countZ + 1)` fully editable sections.
+ * - Each valley has 3 crease edges (left rim, `-depthMm` dropped trough, right rim) and 2 sloped walls.
+ * - Miters crossing valley walls cleanly to the intersection trough vertex `(cx, troughY, cz)` and adds a
+ *   circular relief cutout so unfolding yields 1 connected sheet, 0 overlaps, and 0 uncut loops.
+ */
+export function applyValleyGrid(
+  prev: CompartmentMeshState,
+  options: ValleyGridOptions
+): {
+  state: CompartmentMeshState;
+  sectionFaceIds: string[];
+  valleyFaceIds: string[];
+  intersectionCount: number;
+} {
+  const { targetFaceIds, countX, countZ, widthMm, depthMm, circleRadiusMm, centerXs, centerZs } =
+    options;
+  const targets = resolveGridTargetFaces(prev, targetFaceIds);
+  if (targets.length === 0 || (countX <= 0 && countZ <= 0)) {
+    return { state: prev, sectionFaceIds: [], valleyFaceIds: [], intersectionCount: 0 };
+  }
+
+  const halfW = Math.max(1.0, widthMm * 0.5);
+  const drop = Math.max(0.5, depthMm);
+  const minClearR = halfW * Math.SQRT2 + 0.35;
+  const cleanR = Number(Math.max(2.0, circleRadiusMm, minClearR).toFixed(2));
+  const state = cloneCompartmentState(prev);
+  const overrideCutMap = new Map<string, boolean>();
+  for (const e of Object.values(state.edges)) {
+    overrideCutMap.set(edgeVertexKey(e.v0, e.v1), e.isCut);
+  }
+
+  const spatialPool = new Map<string, string>();
+  const keyOf = (x: number, y: number, z: number) =>
+    `${Math.round(x * 100)}_${Math.round(y * 100)}_${Math.round(z * 100)}`;
+  for (const v of Object.values(state.vertices)) {
+    spatialPool.set(keyOf(v.x, v.y, v.z), v.id);
+  }
+  const ensurePt = (x: number, y: number, z: number): string => {
+    const rx = Number(x.toFixed(3));
+    const ry = Number(Math.max(0, y).toFixed(3));
+    const rz = Number(z.toFixed(3));
+    const k = keyOf(rx, ry, rz);
+    const ex = spatialPool.get(k);
+    if (ex && state.vertices[ex]) return ex;
+    const id = allocId(state, 'v');
+    state.vertices[id] = { id, x: rx, y: ry, z: rz };
+    spatialPool.set(k, id);
+    return id;
+  };
+
+  const sectionFaceIds: string[] = [];
+  const valleyFaceIds: string[] = [];
+  const touchedFaces = new Set<string>();
+  let intersectionCount = 0;
+
+  for (const face of targets) {
+    const b = getFaceAxisBounds(state, face);
+    const xs =
+      centerXs && centerXs.length > 0
+        ? centerXs.filter((c) => c - halfW > b.minX + 0.8 && c + halfW < b.maxX - 0.8).sort((u, v) => u - v)
+        : computeEvenValleyCoords(b.minX, b.maxX, countX, halfW);
+    const zs =
+      centerZs && centerZs.length > 0
+        ? centerZs.filter((c) => c - halfW > b.minZ + 0.8 && c + halfW < b.maxZ - 0.8).sort((u, v) => u - v)
+        : computeEvenValleyCoords(b.minZ, b.maxZ, countZ, halfW);
+
+    if (xs.length === 0 && zs.length === 0) continue;
+
+    const surfY = (b.minY + b.maxY) * 0.5;
+    const troughY = Number(Math.max(0, surfY - drop).toFixed(3));
+
+    const secBandsX: Array<[number, number]> = [];
+    let curX = b.minX;
+    for (const cx of xs) {
+      secBandsX.push([curX, cx - halfW]);
+      curX = cx + halfW;
+    }
+    secBandsX.push([curX, b.maxX]);
+
+    const secBandsZ: Array<[number, number]> = [];
+    let curZ = b.minZ;
+    for (const cz of zs) {
+      secBandsZ.push([curZ, cz - halfW]);
+      curZ = cz + halfW;
+    }
+    secBandsZ.push([curZ, b.maxZ]);
+
+    delete state.faces[face.id];
+
+    // 1. Flat editable section facets `(nx + 1) × (nz + 1)`
+    for (let ix = 0; ix < secBandsX.length; ix++) {
+      const [x0, x1] = secBandsX[ix];
+      for (let iz = 0; iz < secBandsZ.length; iz++) {
+        const [z0, z1] = secBandsZ[iz];
+        const vTL = ensurePt(x0, surfY, z0);
+        const vBL = ensurePt(x0, surfY, z1);
+        const vBR = ensurePt(x1, surfY, z1);
+        const vTR = ensurePt(x1, surfY, z0);
+        const fid = ix === 0 && iz === 0 ? face.id : allocId(state, 'f');
+        state.faces[fid] = {
+          id: fid,
+          vertexIds: [vTL, vBL, vBR, vTR],
+          isRootDeck: Boolean(face.isRootDeck) && ix === 0 && iz === 0,
+          label: `Sec ${ix + 1}-${iz + 1}`,
+        };
+        sectionFaceIds.push(fid);
+        touchedFaces.add(fid);
+      }
+    }
+
+    // 2. X-valley sloped walls (mitered cleanly to each Z-intersection trough center; all 3 valley edges remain fold creases)
+    for (let i = 0; i < xs.length; i++) {
+      const cx = xs[i];
+      for (let iz = 0; iz < secBandsZ.length; iz++) {
+        const [z0, z1] = secBandsZ[iz];
+        const hasIntStart = iz > 0 && zs.length > 0;
+        const hasIntEnd = iz < zs.length;
+        const mzStartCoord = hasIntStart ? zs[iz - 1] : z0;
+        const mzEndCoord = hasIntEnd ? zs[iz] : z1;
+
+        const lx0 = ensurePt(cx - halfW, surfY, z0);
+        const lx1 = ensurePt(cx - halfW, surfY, z1);
+        const mx0 = ensurePt(cx, troughY, mzStartCoord);
+        const mx1 = ensurePt(cx, troughY, mzEndCoord);
+        const rx0 = ensurePt(cx + halfW, surfY, z0);
+        const rx1 = ensurePt(cx + halfW, surfY, z1);
+
+        const wfL = allocId(state, 'f');
+        state.faces[wfL] = {
+          id: wfL,
+          vertexIds: [lx0, lx1, mx1, mx0],
+          isRootDeck: false,
+          label: `VX${i + 1} Slope L`,
+        };
+        const wfR = allocId(state, 'f');
+        state.faces[wfR] = {
+          id: wfR,
+          vertexIds: [mx0, mx1, rx1, rx0],
+          isRootDeck: false,
+          label: `VX${i + 1} Slope R`,
+        };
+        valleyFaceIds.push(wfL, wfR);
+        touchedFaces.add(wfL);
+        touchedFaces.add(wfR);
+
+        overrideCutMap.set(edgeVertexKey(lx0, lx1), false);
+        overrideCutMap.set(edgeVertexKey(rx0, rx1), false);
+        overrideCutMap.set(edgeVertexKey(mx0, mx1), false);
+        if (hasIntStart) {
+          overrideCutMap.set(edgeVertexKey(lx0, mx0), true);
+          overrideCutMap.set(edgeVertexKey(rx0, mx0), true);
+        }
+        if (hasIntEnd) {
+          overrideCutMap.set(edgeVertexKey(lx1, mx1), true);
+          overrideCutMap.set(edgeVertexKey(rx1, mx1), true);
+        }
+      }
+    }
+
+    // 3. Z-valley sloped walls (mitered cleanly to each X-intersection trough center; all 3 valley edges remain fold creases)
+    for (let j = 0; j < zs.length; j++) {
+      const cz = zs[j];
+      for (let ix = 0; ix < secBandsX.length; ix++) {
+        const [x0, x1] = secBandsX[ix];
+        const hasIntStart = ix > 0 && xs.length > 0;
+        const hasIntEnd = ix < xs.length;
+        const mxStartCoord = hasIntStart ? xs[ix - 1] : x0;
+        const mxEndCoord = hasIntEnd ? xs[ix] : x1;
+
+        const bz0 = ensurePt(x0, surfY, cz - halfW);
+        const bz1 = ensurePt(x1, surfY, cz - halfW);
+        const mz0 = ensurePt(mxStartCoord, troughY, cz);
+        const mz1 = ensurePt(mxEndCoord, troughY, cz);
+        const fz0 = ensurePt(x0, surfY, cz + halfW);
+        const fz1 = ensurePt(x1, surfY, cz + halfW);
+
+        const wfB = allocId(state, 'f');
+        state.faces[wfB] = {
+          id: wfB,
+          vertexIds: [bz0, mz0, mz1, bz1],
+          isRootDeck: false,
+          label: `VZ${j + 1} Slope B`,
+        };
+        const wfF = allocId(state, 'f');
+        state.faces[wfF] = {
+          id: wfF,
+          vertexIds: [mz0, fz0, fz1, mz1],
+          isRootDeck: false,
+          label: `VZ${j + 1} Slope F`,
+        };
+        valleyFaceIds.push(wfB, wfF);
+        touchedFaces.add(wfB);
+        touchedFaces.add(wfF);
+
+        overrideCutMap.set(edgeVertexKey(bz0, bz1), false);
+        overrideCutMap.set(edgeVertexKey(mz0, mz1), false);
+        overrideCutMap.set(edgeVertexKey(fz0, fz1), false);
+        if (hasIntStart) {
+          overrideCutMap.set(edgeVertexKey(bz0, mz0), true);
+          overrideCutMap.set(edgeVertexKey(fz0, mz0), true);
+        }
+        if (hasIntEnd) {
+          overrideCutMap.set(edgeVertexKey(bz1, mz1), true);
+          overrideCutMap.set(edgeVertexKey(fz1, mz1), true);
+        }
+      }
+    }
+
+    // 4. Circular cuts at all X × Z valley intersections
+    for (const cx of xs) {
+      for (const cz of zs) {
+        const cid = allocId(state, 'c');
+        state.cutouts.push({
+          id: cid,
+          cx: Number(cx.toFixed(2)),
+          cz: Number(cz.toFixed(2)),
+          radius: cleanR,
+          label: `Grid Ø${(cleanR * 2).toFixed(0)}`,
+          center: [Number(cx.toFixed(3)), Number(surfY.toFixed(3)), Number(cz.toFixed(3))],
+          normal: [0, 1, 0],
+          uAxis: [1, 0, 0],
+          vAxis: [0, 0, 1],
+          throughAll: true,
+        });
+        intersectionCount += 1;
+      }
+    }
+  }
+
+  if (sectionFaceIds.length === 0) {
+    return { state: prev, sectionFaceIds: [], valleyFaceIds: [], intersectionCount: 0 };
+  }
+
+  insertCollinearSplitsOnAdjacentFaces(state, touchedFaces);
+
+  const usedV = new Set<string>();
+  for (const f of Object.values(state.faces)) {
+    for (const vid of f.vertexIds) usedV.add(vid);
+  }
+  for (const vid of Object.keys(state.vertices)) {
+    if (!usedV.has(vid)) delete state.vertices[vid];
+  }
+
+  const rebuilt = rebuildCompartmentEdges(state, overrideCutMap);
+  if ((rebuilt.slots ?? []).length > 0) {
+    rebuilt.slots = (rebuilt.slots ?? []).filter(
+      (s) => Boolean(rebuilt.edges[s.edgeId]) && Boolean(rebuilt.faces[s.faceId])
+    );
+  }
+  rebuilt.deckHeight = getActualDeckY(rebuilt);
+
+  return {
+    state: rebuilt,
+    sectionFaceIds,
+    valleyFaceIds,
+    intersectionCount,
+  };
+}
+
+/* ========================================================================== */
+/* Vertex Corner & Sharp Wedge Edge Rounding / Chamfer Tool                   */
+/* ========================================================================== */
+
+export type CornerFilletMode = 'fillet' | 'chamfer';
+
+export interface CornerFilletOptions {
+  mode: CornerFilletMode;
+  radiusMm: number;
+  segments?: number;
+  faceId?: string;
+}
+
+export interface VertexCornerPreviewData {
+  ok: boolean;
+  vertexId: string;
+  faceId: string;
+  t1: Vec3;
+  t2: Vec3;
+  arcPoints: Vec3[];
+  normal: Vec3;
+}
+
+export interface WedgeEdgeFilletPreviewData {
+  ok: boolean;
+  kind: 'wedge' | 'boundary';
+  edgeId: string;
+  arcProfiles: Vec3[][];
+  stripLines: Array<{ a: Vec3; b: Vec3 }>;
+  cornerPreviews?: VertexCornerPreviewData[];
+}
+
+function computeCornerArcGeometryOnFace(
+  state: CompartmentMeshState,
+  face: CompartmentFace,
+  vertexId: string,
+  opts: CornerFilletOptions
+): {
+  ok: boolean;
+  idx: number;
+  pId: string;
+  qId: string;
+  t1: Vec3;
+  t2: Vec3;
+  arcInteriorPoints: Vec3[];
+  normal: Vec3;
+} {
+  const empty = {
+    ok: false,
+    idx: -1,
+    pId: '',
+    qId: '',
+    t1: { x: 0, y: 0, z: 0 },
+    t2: { x: 0, y: 0, z: 0 },
+    arcInteriorPoints: [],
+    normal: { x: 0, y: 1, z: 0 },
+  };
+  const vids = face.vertexIds;
+  const n = vids.length;
+  const idx = vids.indexOf(vertexId);
+  if (idx < 0 || n < 3) return empty;
+
+  const pId = vids[(idx - 1 + n) % n];
+  const qId = vids[(idx + 1) % n];
+  const v = state.vertices[vertexId];
+  const vp = state.vertices[pId];
+  const vq = state.vertices[qId];
+  if (!v || !vp || !vq) return empty;
+
+  const d1 = { x: vp.x - v.x, y: vp.y - v.y, z: vp.z - v.z };
+  const d2 = { x: vq.x - v.x, y: vq.y - v.y, z: vq.z - v.z };
+  const l1 = Math.hypot(d1.x, d1.y, d1.z);
+  const l2 = Math.hypot(d2.x, d2.y, d2.z);
+  if (l1 < 0.5 || l2 < 0.5) return empty;
+
+  const u1 = { x: d1.x / l1, y: d1.y / l1, z: d1.z / l1 };
+  const u2 = { x: d2.x / l2, y: d2.y / l2, z: d2.z / l2 };
+  const dot = Math.max(-0.9999, Math.min(0.9999, dotVec3(u1, u2)));
+  const theta = Math.acos(dot);
+  if (theta < 0.08 || Math.abs(theta - Math.PI) < 0.05) return empty;
+
+  const basis = computeFaceBasis3D(state, face);
+  const halfTheta = theta * 0.5;
+  const rawSetback =
+    opts.mode === 'chamfer'
+      ? Math.max(0.4, opts.radiusMm)
+      : Math.max(0.4, opts.radiusMm) / Math.tan(halfTheta);
+  const setback = Math.min(rawSetback, Math.min(l1, l2) * 0.46);
+  if (setback < 0.2) return empty;
+
+  const t1: Vec3 = {
+    x: v.x + u1.x * setback,
+    y: v.y + u1.y * setback,
+    z: v.z + u1.z * setback,
+  };
+  const t2: Vec3 = {
+    x: v.x + u2.x * setback,
+    y: v.y + u2.y * setback,
+    z: v.z + u2.z * setback,
+  };
+
+  if (opts.mode === 'chamfer') {
+    return { ok: true, idx, pId, qId, t1, t2, arcInteriorPoints: [], normal: basis.normal };
+  }
+
+  const rEff = setback * Math.tan(halfTheta);
+  const bisRaw = { x: u1.x + u2.x, y: u1.y + u2.y, z: u1.z + u2.z };
+  const bisLen = Math.hypot(bisRaw.x, bisRaw.y, bisRaw.z);
+  if (bisLen < 1e-5) return empty;
+  const bis = { x: bisRaw.x / bisLen, y: bisRaw.y / bisLen, z: bisRaw.z / bisLen };
+  const vcDist = Math.hypot(setback, rEff);
+  const center: Vec3 = {
+    x: v.x + bis.x * vcDist,
+    y: v.y + bis.y * vcDist,
+    z: v.z + bis.z * vcDist,
+  };
+
+  // Construct local arc frame spanned by r1 = t1 - center and orthogonal rPerp in the face plane
+  const r1 = { x: t1.x - center.x, y: t1.y - center.y, z: t1.z - center.z };
+  const r2 = { x: t2.x - center.x, y: t2.y - center.y, z: t2.z - center.z };
+  const r1Len = Math.hypot(r1.x, r1.y, r1.z) || 1;
+  const axX = { x: r1.x / r1Len, y: r1.y / r1Len, z: r1.z / r1Len };
+  let axY = crossVec3(basis.normal, axX);
+  const axYLen = Math.hypot(axY.x, axY.y, axY.z) || 1;
+  axY = { x: axY.x / axYLen, y: axY.y / axYLen, z: axY.z / axYLen };
+  const x2 = dotVec3(r2, axX);
+  const y2 = dotVec3(r2, axY);
+  const endAng = Math.atan2(y2, x2);
+
+  const segs = Math.max(2, Math.min(16, Math.round(opts.segments ?? 6)));
+  const arcInteriorPoints: Vec3[] = [];
+  for (let k = 1; k < segs; k++) {
+    const ang = (k / segs) * endAng;
+    arcInteriorPoints.push({
+      x: center.x + (axX.x * Math.cos(ang) + axY.x * Math.sin(ang)) * rEff,
+      y: center.y + (axX.y * Math.cos(ang) + axY.y * Math.sin(ang)) * rEff,
+      z: center.z + (axX.z * Math.cos(ang) + axY.z * Math.sin(ang)) * rEff,
+    });
+  }
+
+  return { ok: true, idx, pId, qId, t1, t2, arcInteriorPoints, normal: basis.normal };
+}
+
+export function computeVertexFilletPreview(
+  state: CompartmentMeshState,
+  vertexId: string,
+  opts: CornerFilletOptions
+): VertexCornerPreviewData | null {
+  const incident = Object.values(state.faces).filter((f) => f.vertexIds.includes(vertexId));
+  if (incident.length === 0) return null;
+  if (incident.length > 1) {
+    const baseN = computeFaceBasis3D(state, incident[0]).normal;
+    const allCoplanar = incident.every((f) => dotVec3(baseN, computeFaceBasis3D(state, f).normal) > 0.99);
+    if (!allCoplanar && !opts.faceId) return null;
+    if (allCoplanar) {
+      const boundaryEdges = Object.values(state.edges).filter(
+        (e) => (e.v0 === vertexId || e.v1 === vertexId) && e.faceIds.length === 1
+      );
+      if (boundaryEdges.length !== 2) return null;
+      const faceA = state.faces[boundaryEdges[0].faceIds[0]];
+      const faceB = state.faces[boundaryEdges[1].faceIds[0]];
+      if (faceA && faceB && faceA.id !== faceB.id) {
+        const other0 = boundaryEdges[0].v0 === vertexId ? boundaryEdges[0].v1 : boundaryEdges[0].v0;
+        const other1 = boundaryEdges[1].v0 === vertexId ? boundaryEdges[1].v1 : boundaryEdges[1].v0;
+        const syntheticFace: CompartmentFace = {
+          id: '__coplanar_corner__',
+          vertexIds: [other0, vertexId, other1],
+        };
+        const tempState: CompartmentMeshState = {
+          ...state,
+          faces: { ...state.faces, __coplanar_corner__: syntheticFace },
+        };
+        const res = computeCornerArcGeometryOnFace(tempState, syntheticFace, vertexId, opts);
+        if (!res.ok) return null;
+        return {
+          ok: true,
+          vertexId,
+          faceId: faceA.id,
+          t1: res.t1,
+          t2: res.t2,
+          arcPoints: [res.t1, ...res.arcInteriorPoints, res.t2],
+          normal: res.normal,
+        };
+      }
+    }
+  }
+  const face =
+    (opts.faceId ? incident.find((f) => f.id === opts.faceId) : undefined) ?? incident[0];
+  const res = computeCornerArcGeometryOnFace(state, face, vertexId, opts);
+  if (!res.ok) return null;
+  return {
+    ok: true,
+    vertexId,
+    faceId: face.id,
+    t1: res.t1,
+    t2: res.t2,
+    arcPoints: [res.t1, ...res.arcInteriorPoints, res.t2],
+    normal: res.normal,
+  };
+}
+
+/**
+ * Rounds (Fillet) or bevels (Chamfer) a sharp vertex corner in true mesh topology.
+ * Handles single-face corners and coplanar split corners seamlessly.
+ */
+export function filletOrChamferVertex(
+  prev: CompartmentMeshState,
+  vertexId: string,
+  opts: CornerFilletOptions
+): { state: CompartmentMeshState; ok: boolean } {
+  const v = prev.vertices[vertexId];
+  if (!v) return { state: prev, ok: false };
+  const incident = Object.values(prev.faces).filter((f) => f.vertexIds.includes(vertexId));
+  if (incident.length === 0) return { state: prev, ok: false };
+
+  // Handle coplanar multi-face seam corners by merging coplanar seam or picking primary boundary face
+  const primaryFace =
+    (opts.faceId ? incident.find((f) => f.id === opts.faceId) : undefined) ?? incident[0];
+
+  if (incident.length > 1) {
+    // Check if all incident faces are strictly coplanar (e.g. loop-cut flat corner)
+    const baseN = computeFaceBasis3D(prev, incident[0]).normal;
+    const allCoplanar = incident.every((f) => dotVec3(baseN, computeFaceBasis3D(prev, f).normal) > 0.99);
+    if (!allCoplanar && !opts.faceId) {
+      // Corner sits on a 3D folded crease: bevel/round only if faceId is specified or if all faces round cleanly
+      return { state: prev, ok: false };
+    }
+    if (allCoplanar) {
+      const boundaryEdges = Object.values(prev.edges).filter(
+        (e) => (e.v0 === vertexId || e.v1 === vertexId) && e.faceIds.length === 1
+      );
+      if (boundaryEdges.length !== 2) {
+        return { state: prev, ok: false };
+      }
+      const faceA = prev.faces[boundaryEdges[0].faceIds[0]];
+      const faceB = prev.faces[boundaryEdges[1].faceIds[0]];
+      if (faceA && faceB && faceA.id === faceB.id) {
+        return applySingleFaceVertexFillet(prev, faceA.id, vertexId, opts);
+      }
+      if (!faceA || !faceB) {
+        return { state: prev, ok: false };
+      }
+      // Coplanar split faces meet at this boundary corner: compute one unified arc across both outer edges
+      // and weld every shared interior seam vertex cleanly so interior creases NEVER break into cut lines!
+      const other0 = boundaryEdges[0].v0 === vertexId ? boundaryEdges[0].v1 : boundaryEdges[0].v0;
+      const other1 = boundaryEdges[1].v0 === vertexId ? boundaryEdges[1].v1 : boundaryEdges[1].v0;
+      const pOuter = prev.vertices[other0];
+      const qOuter = prev.vertices[other1];
+      if (!pOuter || !qOuter) {
+        return { state: prev, ok: false };
+      }
+      const incidentLens: number[] = [];
+      for (const f of incident) {
+        const iV = f.vertexIds.indexOf(vertexId);
+        if (iV < 0) continue;
+        const vPrev = prev.vertices[f.vertexIds[(iV - 1 + f.vertexIds.length) % f.vertexIds.length]];
+        const vNext = prev.vertices[f.vertexIds[(iV + 1) % f.vertexIds.length]];
+        if (vPrev) incidentLens.push(Math.hypot(vPrev.x - v.x, vPrev.y - v.y, vPrev.z - v.z));
+        if (vNext) incidentLens.push(Math.hypot(vNext.x - v.x, vNext.y - v.y, vNext.z - v.z));
+      }
+      const minEdgeLen = Math.min(...incidentLens);
+      const syntheticFace: CompartmentFace = {
+        id: '__coplanar_corner__',
+        vertexIds: [other0, vertexId, other1],
+      };
+      const tempState: CompartmentMeshState = {
+        ...prev,
+        faces: { ...prev.faces, __coplanar_corner__: syntheticFace },
+      };
+      const arc = computeCornerArcGeometryOnFace(tempState, syntheticFace, vertexId, {
+        ...opts,
+        radiusMm: Math.min(opts.radiusMm, Math.max(0.4, minEdgeLen * 0.44)),
+      });
+      if (!arc.ok) {
+        return { state: prev, ok: false };
+      }
+      const state = cloneCompartmentState(prev);
+      const overrideCutMap = new Map<string, boolean>();
+      for (const e of Object.values(state.edges)) {
+        overrideCutMap.set(edgeVertexKey(e.v0, e.v1), e.isCut);
+      }
+      const arcPts = [arc.t1, ...arc.arcInteriorPoints, arc.t2];
+      const axU = normalizeVec3({
+        x: pOuter.x - v.x,
+        y: pOuter.y - v.y,
+        z: pOuter.z - v.z,
+      });
+      const axV = normalizeVec3(crossVec3(baseN, axU));
+      const to2D = (p: Vec3): Vec2 => {
+        const d = { x: p.x - v.x, y: p.y - v.y, z: p.z - v.z };
+        return { x: dotVec3(d, axU), y: dotVec3(d, axV) };
+      };
+      const poly2D = arcPts.map(to2D);
+      const polyAngle = (pt2: Vec2) => Math.atan2(pt2.y, pt2.x);
+      const aStart = polyAngle(poly2D[0]);
+      const aEnd = polyAngle(poly2D[poly2D.length - 1]);
+      const signedSpan = Math.atan2(Math.sin(aEnd - aStart), Math.cos(aEnd - aStart));
+      const arcParamOf = (pt2: Vec2): number => {
+        const ang = polyAngle(pt2);
+        const d = Math.atan2(Math.sin(ang - aStart), Math.cos(ang - aStart));
+        return signedSpan !== 0 ? d / signedSpan : 0;
+      };
+
+      const pushPt = (p: Vec3): string => {
+        const id = allocId(state, 'v');
+        state.vertices[id] = {
+          id,
+          x: Number(p.x.toFixed(3)),
+          y: Number(p.y.toFixed(3)),
+          z: Number(p.z.toFixed(3)),
+        };
+        return id;
+      };
+
+      const arcIds = arcPts.map(pushPt);
+      const raySplitByNeighbor = new Map<string, { vid: string; param: number }>();
+      raySplitByNeighbor.set(other0, { vid: arcIds[0], param: 0 });
+      raySplitByNeighbor.set(other1, { vid: arcIds[arcIds.length - 1], param: 1 });
+
+      // Intersect every shared interior ray (vertexId -> innerNeighbor) with the corner arc/chamfer polyline
+      const interiorEdges = Object.values(prev.edges).filter(
+        (e) => (e.v0 === vertexId || e.v1 === vertexId) && e.faceIds.length > 1
+      );
+      for (const ie of interiorEdges) {
+        const nbId = ie.v0 === vertexId ? ie.v1 : ie.v0;
+        const nbPt = prev.vertices[nbId];
+        if (!nbPt) continue;
+        const r2 = to2D(nbPt);
+        const rLen = Math.hypot(r2.x, r2.y);
+        if (rLen < 1e-5) continue;
+        const rx = r2.x / rLen;
+        const ry = r2.y / rLen;
+        let hitPt: Vec3 = arcPts[Math.floor(arcPts.length * 0.5)];
+        let hitParam = 0.5;
+        for (let k = 0; k < poly2D.length - 1; k++) {
+          const s0 = poly2D[k];
+          const s1 = poly2D[k + 1];
+          const sx = s1.x - s0.x;
+          const sy = s1.y - s0.y;
+          const det = rx * (-sy) - ry * (-sx);
+          if (Math.abs(det) < 1e-7) continue;
+          const uSeg = (rx * (-s0.y) - ry * (-s0.x)) / det;
+          const sRay = (s0.x * (-sy) - s0.y * (-sx)) / det;
+          if (sRay > 0 && uSeg >= -1e-4 && uSeg <= 1 + 1e-4) {
+            const tc = Math.max(0, Math.min(1, uSeg));
+            hitPt = {
+              x: arcPts[k].x + (arcPts[k + 1].x - arcPts[k].x) * tc,
+              y: arcPts[k].y + (arcPts[k + 1].y - arcPts[k].y) * tc,
+              z: arcPts[k].z + (arcPts[k + 1].z - arcPts[k].z) * tc,
+            };
+            hitParam = arcParamOf(to2D(hitPt));
+            break;
+          }
+        }
+        const midVid = pushPt(hitPt);
+        raySplitByNeighbor.set(nbId, { vid: midVid, param: hitParam });
+        overrideCutMap.set(edgeVertexKey(midVid, nbId), ie.isCut);
+      }
+
+      const arcWithParams = arcIds.map((id, k) => ({
+        id,
+        param: arcParamOf(poly2D[k]),
+      }));
+
+      for (const fOrig of incident) {
+        const fMut = state.faces[fOrig.id];
+        if (!fMut) continue;
+        const iV = fMut.vertexIds.indexOf(vertexId);
+        if (iV < 0) continue;
+        const nF = fMut.vertexIds.length;
+        const pId = fMut.vertexIds[(iV - 1 + nF) % nF];
+        const qId = fMut.vertexIds[(iV + 1) % nF];
+        const sEntry = raySplitByNeighbor.get(pId);
+        const eEntry = raySplitByNeighbor.get(qId);
+        if (!sEntry || !eEntry) continue;
+
+        const lo = Math.min(sEntry.param, eEntry.param) + 1e-4;
+        const hi = Math.max(sEntry.param, eEntry.param) - 1e-4;
+        const mids = arcWithParams
+          .filter((ap) => ap.param > lo && ap.param < hi)
+          .sort((a, b) =>
+            sEntry.param <= eEntry.param ? a.param - b.param : b.param - a.param
+          )
+          .map((ap) => ap.id);
+        const chain =
+          sEntry.vid === eEntry.vid
+            ? [sEntry.vid]
+            : [sEntry.vid, ...mids, eEntry.vid];
+        fMut.vertexIds = [
+          ...fMut.vertexIds.slice(0, iV),
+          ...chain,
+          ...fMut.vertexIds.slice(iV + 1),
+        ];
+      }
+
+      delete state.vertices[vertexId];
+      const rebuilt = rebuildCompartmentEdges(state, overrideCutMap);
+      rebuilt.deckHeight = getActualDeckY(rebuilt);
+      return { state: rebuilt, ok: true };
+    }
+  }
+
+  return applySingleFaceVertexFillet(prev, primaryFace.id, vertexId, opts);
+}
+
+function applySingleFaceVertexFillet(
+  prev: CompartmentMeshState,
+  faceId: string,
+  vertexId: string,
+  opts: CornerFilletOptions
+): { state: CompartmentMeshState; ok: boolean } {
+  const face = prev.faces[faceId];
+  if (!face) return { state: prev, ok: false };
+  const arc = computeCornerArcGeometryOnFace(prev, face, vertexId, opts);
+  if (!arc.ok) return { state: prev, ok: false };
+
+  const state = cloneCompartmentState(prev);
+  const overrideCutMap = new Map<string, boolean>();
+  for (const e of Object.values(state.edges)) {
+    overrideCutMap.set(edgeVertexKey(e.v0, e.v1), e.isCut);
+  }
+
+  const prevEdgeCut = overrideCutMap.get(edgeVertexKey(arc.pId, vertexId)) ?? true;
+  const nextEdgeCut = overrideCutMap.get(edgeVertexKey(vertexId, arc.qId)) ?? true;
+
+  const newVids: string[] = [];
+  const pushPt = (p: Vec3): string => {
+    const id = allocId(state, 'v');
+    state.vertices[id] = {
+      id,
+      x: Number(p.x.toFixed(3)),
+      y: Number(p.y.toFixed(3)),
+      z: Number(p.z.toFixed(3)),
+    };
+    return id;
+  };
+
+  const t1Id = pushPt(arc.t1);
+  newVids.push(t1Id);
+  for (const midPt of arc.arcInteriorPoints) {
+    newVids.push(pushPt(midPt));
+  }
+  const t2Id = pushPt(arc.t2);
+  newVids.push(t2Id);
+
+  overrideCutMap.set(edgeVertexKey(arc.pId, t1Id), prevEdgeCut);
+  overrideCutMap.set(edgeVertexKey(t2Id, arc.qId), nextEdgeCut);
+  for (let i = 0; i < newVids.length - 1; i++) {
+    overrideCutMap.set(edgeVertexKey(newVids[i], newVids[i + 1]), true);
+  }
+
+  const targetFace = state.faces[faceId];
+  const replaced: string[] = [];
+  for (let i = 0; i < targetFace.vertexIds.length; i++) {
+    if (i === arc.idx) replaced.push(...newVids);
+    else replaced.push(targetFace.vertexIds[i]);
+  }
+  targetFace.vertexIds = replaced;
+
+  // Split any adjacent faces sharing prevEdge (pId, vertexId) or nextEdge (vertexId, qId)
+  // collinearly at t1Id / t2Id so folded valley creases NEVER break into detached islands!
+  const insertCollinearOnEdge = (vA: string, vB: string, splitVid: string) => {
+    for (const other of Object.values(state.faces)) {
+      if (other.id === faceId) continue;
+      const vids = other.vertexIds;
+      const len = vids.length;
+      if (len < 3 || vids.includes(splitVid)) continue;
+      for (let i = 0; i < len; i++) {
+        const a = vids[i];
+        const b = vids[(i + 1) % len];
+        if ((a === vA && b === vB) || (a === vB && b === vA)) {
+          other.vertexIds = [...vids.slice(0, i + 1), splitVid, ...vids.slice(i + 1)];
+          break;
+        }
+      }
+    }
+  };
+  if (prevEdgeCut === false || (prev.edges[`e_${edgeVertexKey(arc.pId, vertexId)}`]?.faceIds.length ?? 0) > 1) {
+    insertCollinearOnEdge(arc.pId, vertexId, t1Id);
+    overrideCutMap.set(edgeVertexKey(t1Id, vertexId), prevEdgeCut);
+  }
+  if (nextEdgeCut === false || (prev.edges[`e_${edgeVertexKey(vertexId, arc.qId)}`]?.faceIds.length ?? 0) > 1) {
+    insertCollinearOnEdge(vertexId, arc.qId, t2Id);
+    overrideCutMap.set(edgeVertexKey(vertexId, t2Id), nextEdgeCut);
+  }
+
+  const stillUsed = Object.values(state.faces).some((f) => f.vertexIds.includes(vertexId));
+  if (!stillUsed) delete state.vertices[vertexId];
+
+  const rebuilt = rebuildCompartmentEdges(state, overrideCutMap);
+  rebuilt.deckHeight = getActualDeckY(rebuilt);
+  return { state: rebuilt, ok: true };
+}
+
+function computeWedgeEdgeCylinderData(
+  state: CompartmentMeshState,
+  edge: CompartmentEdge,
+  opts: CornerFilletOptions
+): {
+  ok: boolean;
+  fA: CompartmentFace;
+  fB: CompartmentFace;
+  aIdx0: number;
+  aIdx1: number;
+  bIdx0: number;
+  bIdx1: number;
+  a0: Vec3;
+  a1: Vec3;
+  b0: Vec3;
+  b1: Vec3;
+  arc0: Vec3[];
+  arc1: Vec3[];
+  nA: Vec3;
+  nB: Vec3;
+  setbackA: number;
+  setbackB: number;
+} | null {
+  if (edge.faceIds.length !== 2 || edge.isCut) return null;
+  const fA = state.faces[edge.faceIds[0]];
+  const fB = state.faces[edge.faceIds[1]];
+  if (!fA || !fB || fA.vertexIds.length < 3 || fB.vertexIds.length < 3) return null;
+
+  const dihedral = getEdgeDihedralRad(state, edge);
+  if (dihedral === null || dihedral <= COPLANAR_ANGLE_RAD || dihedral > Math.PI - 0.05) {
+    return null;
+  }
+
+  // Find ordered direction along edge in fA: let p0 -> p1 follow fA's cyclic order
+  const aVids = fA.vertexIds;
+  const nA = aVids.length;
+  let idx0 = aVids.indexOf(edge.v0);
+  let idx1 = aVids.indexOf(edge.v1);
+  if (idx0 < 0 || idx1 < 0) return null;
+  let vStartId = edge.v0;
+  let vEndId = edge.v1;
+  if (idx1 === (idx0 + 1) % nA) {
+    vStartId = edge.v0;
+    vEndId = edge.v1;
+  } else if (idx0 === (idx1 + 1) % nA) {
+    vStartId = edge.v1;
+    vEndId = edge.v0;
+    [idx0, idx1] = [idx1, idx0];
+  } else {
+    return null;
+  }
+
+  const bIdx0 = fB.vertexIds.indexOf(vStartId);
+  const bIdx1 = fB.vertexIds.indexOf(vEndId);
+  if (bIdx0 < 0 || bIdx1 < 0) return null;
+
+  const vS = state.vertices[vStartId];
+  const vE = state.vertices[vEndId];
+  if (!vS || !vE) return null;
+
+  const basisA = computeFaceBasis3D(state, fA);
+  const basisB = computeFaceBasis3D(state, fB);
+  const normA = basisA.normal;
+  let normB = basisB.normal;
+  // Ensure consistent outward orientation when comparing dihedral if user inverted a single face
+  const eVec = { x: vE.x - vS.x, y: vE.y - vS.y, z: vE.z - vS.z };
+  const eLen = Math.hypot(eVec.x, eVec.y, eVec.z);
+  if (eLen < 0.5) return null;
+  const eDir = { x: eVec.x / eLen, y: eVec.y / eLen, z: eVec.z / eLen };
+
+  // Side neighbor vertices in fA and fB extending away from vStartId and vEndId
+  const aPrevId = aVids[(idx0 - 1 + nA) % nA];
+  const aNextId = aVids[(idx1 + 1) % nA];
+  const nB = fB.vertexIds.length;
+  const bBefore0 = fB.vertexIds[(bIdx0 - 1 + nB) % nB];
+  const bAfter0 = fB.vertexIds[(bIdx0 + 1) % nB];
+  const bSide0Id = bBefore0 === vEndId ? bAfter0 : bBefore0;
+  const bBefore1 = fB.vertexIds[(bIdx1 - 1 + nB) % nB];
+  const bAfter1 = fB.vertexIds[(bIdx1 + 1) % nB];
+  const bSide1Id = bBefore1 === vStartId ? bAfter1 : bBefore1;
+
+  const vaP = state.vertices[aPrevId];
+  const vaN = state.vertices[aNextId];
+  const vb0 = state.vertices[bSide0Id];
+  const vb1 = state.vertices[bSide1Id];
+  if (!vaP || !vaN || !vb0 || !vb1) return null;
+
+  const slideAlong = (origin: CompartmentVertex, target: CompartmentVertex, normalDist: number): { pt: Vec3; maxAllowed: number } => {
+    const dir = { x: target.x - origin.x, y: target.y - origin.y, z: target.z - origin.z };
+    const len = Math.hypot(dir.x, dir.y, dir.z);
+    if (len < 0.4) return { pt: { x: origin.x, y: origin.y, z: origin.z }, maxAllowed: 0 };
+    const u = { x: dir.x / len, y: dir.y / len, z: dir.z / len };
+    // Component of u perpendicular to edge direction eDir
+    const alongE = dotVec3(u, eDir);
+    const perpSin = Math.sqrt(Math.max(0.04, 1 - alongE * alongE));
+    const slideDist = Math.min(normalDist / perpSin, len * 0.44);
+    return {
+      pt: {
+        x: origin.x + u.x * slideDist,
+        y: origin.y + u.y * slideDist,
+        z: origin.z + u.z * slideDist,
+      },
+      maxAllowed: len * perpSin * 0.44,
+    };
+  };
+
+  const tanHalf = Math.tan(dihedral * 0.5);
+  const desiredSetback =
+    opts.mode === 'chamfer'
+      ? Math.max(0.4, opts.radiusMm)
+      : Math.max(0.4, opts.radiusMm) * tanHalf;
+
+  const capA0 = slideAlong(vS, vaP, desiredSetback).maxAllowed;
+  const capA1 = slideAlong(vE, vaN, desiredSetback).maxAllowed;
+  const capB0 = slideAlong(vS, vb0, desiredSetback).maxAllowed;
+  const capB1 = slideAlong(vE, vb1, desiredSetback).maxAllowed;
+  const safeSetback = Math.min(desiredSetback, capA0, capA1, capB0, capB1);
+  if (safeSetback < 0.25) return null;
+
+  const a0 = slideAlong(vS, vaP, safeSetback).pt;
+  const a1 = slideAlong(vE, vaN, safeSetback).pt;
+  const b0 = slideAlong(vS, vb0, safeSetback).pt;
+  const b1 = slideAlong(vE, vb1, safeSetback).pt;
+
+  const segs = opts.mode === 'chamfer' ? 1 : Math.max(2, Math.min(14, Math.round(opts.segments ?? 5)));
+  const rEff = safeSetback / Math.max(0.05, tanHalf);
+
+  const buildArcBetween = (pA: Vec3, pB: Vec3, cornerPt: CompartmentVertex): Vec3[] => {
+    if (segs <= 1) return [pA, pB];
+    const inMid = normalizeVec3({
+      x: (pA.x - cornerPt.x) + (pB.x - cornerPt.x),
+      y: (pA.y - cornerPt.y) + (pB.y - cornerPt.y),
+      z: (pA.z - cornerPt.z) + (pB.z - cornerPt.z),
+    });
+    // Bisector distance from corner edge to cylinder centerline = R / cos(dihedral/2)
+    const cosHalf = Math.max(0.15, Math.cos(dihedral * 0.5));
+    const centerDist = rEff / cosHalf;
+    const cylCenter = {
+      x: cornerPt.x + inMid.x * centerDist,
+      y: cornerPt.y + inMid.y * centerDist,
+      z: cornerPt.z + inMid.z * centerDist,
+    };
+    const rA = { x: pA.x - cylCenter.x, y: pA.y - cylCenter.y, z: pA.z - cylCenter.z };
+    const rB = { x: pB.x - cylCenter.x, y: pB.y - cylCenter.y, z: pB.z - cylCenter.z };
+    const rALen = Math.hypot(rA.x, rA.y, rA.z) || 1;
+    const axX = { x: rA.x / rALen, y: rA.y / rALen, z: rA.z / rALen };
+    // Orthogonalize rB in plane perpendicular to eDir
+    const rBdE = dotVec3(rB, eDir);
+    const rBProj = { x: rB.x - rBdE * eDir.x, y: rB.y - rBdE * eDir.y, z: rB.z - rBdE * eDir.z };
+    const rBProjDotX = dotVec3(rBProj, axX);
+    const orthRaw = {
+      x: rBProj.x - rBProjDotX * axX.x,
+      y: rBProj.y - rBProjDotX * axX.y,
+      z: rBProj.z - rBProjDotX * axX.z,
+    };
+    const orthLen = Math.hypot(orthRaw.x, orthRaw.y, orthRaw.z);
+    if (orthLen < 1e-5) return [pA, pB];
+    const axY = { x: orthRaw.x / orthLen, y: orthRaw.y / orthLen, z: orthRaw.z / orthLen };
+    const angMax = Math.atan2(dotVec3(rBProj, axY), rBProjDotX);
+    const rArc = (rALen + Math.hypot(rBProj.x, rBProj.y, rBProj.z)) * 0.5;
+    const pts: Vec3[] = [pA];
+    for (let k = 1; k < segs; k++) {
+      const t = k / segs;
+      const ang = angMax * t;
+      const along = eDir;
+      const eDrift = dotVec3({ x: pB.x - pA.x, y: pB.y - pA.y, z: pB.z - pA.z }, along) * t;
+      const basePt = {
+        x: cylCenter.x + (axX.x * Math.cos(ang) + axY.x * Math.sin(ang)) * rArc + along.x * eDrift,
+        y: cylCenter.y + (axX.y * Math.cos(ang) + axY.y * Math.sin(ang)) * rArc + along.y * eDrift,
+        z: cylCenter.z + (axX.z * Math.cos(ang) + axY.z * Math.sin(ang)) * rArc + along.z * eDrift,
+      };
+      pts.push(basePt);
+    }
+    pts.push(pB);
+    return pts;
+  };
+
+  if (dotVec3(normA, normB) < -0.99) normB = { x: -normB.x, y: -normB.y, z: -normB.z };
+
+  return {
+    ok: true,
+    fA,
+    fB,
+    aIdx0: idx0,
+    aIdx1: idx1,
+    bIdx0,
+    bIdx1,
+    a0,
+    a1,
+    b0,
+    b1,
+    arc0: buildArcBetween(a0, b0, vS),
+    arc1: buildArcBetween(a1, b1, vE),
+    nA: normA,
+    nB: normB,
+    setbackA: safeSetback,
+    setbackB: safeSetback,
+  };
+}
+
+export function computeWedgeEdgeFilletPreview(
+  state: CompartmentMeshState,
+  edgeId: string,
+  opts: CornerFilletOptions
+): WedgeEdgeFilletPreviewData | null {
+  const edge = state.edges[edgeId];
+  if (!edge) return null;
+
+  if (edge.faceIds.length === 1) {
+    const c0 = computeVertexFilletPreview(state, edge.v0, { ...opts, faceId: edge.faceIds[0] });
+    const c1 = computeVertexFilletPreview(state, edge.v1, { ...opts, faceId: edge.faceIds[0] });
+    const previews: VertexCornerPreviewData[] = [];
+    if (c0) previews.push(c0);
+    if (c1) previews.push(c1);
+    if (previews.length === 0) return null;
+    return {
+      ok: true,
+      kind: 'boundary',
+      edgeId,
+      arcProfiles: previews.map((p) => p.arcPoints),
+      stripLines: [],
+      cornerPreviews: previews,
+    };
+  }
+
+  const data = computeWedgeEdgeCylinderData(state, edge, opts);
+  if (!data) return null;
+  const stripLines: Array<{ a: Vec3; b: Vec3 }> = [];
+  for (let k = 0; k < data.arc0.length; k++) {
+    stripLines.push({ a: data.arc0[k], b: data.arc1[k] });
+  }
+  return {
+    ok: true,
+    kind: 'wedge',
+    edgeId,
+    arcProfiles: [data.arc0, data.arc1],
+    stripLines,
+  };
+}
+
+/**
+ * Rounds (Fillet) or bevels (Chamfer) a sharp 3D wedge edge (2 non-coplanar faces)
+ * or both corners of a sharp boundary edge (1 face).
+ */
+export function filletOrChamferWedgeEdge(
+  prev: CompartmentMeshState,
+  edgeId: string,
+  opts: CornerFilletOptions
+): { state: CompartmentMeshState; ok: boolean; newFaceIds: string[] } {
+  const edge = prev.edges[edgeId];
+  if (!edge) return { state: prev, ok: false, newFaceIds: [] };
+
+  // Boundary edge: round/chamfer both endpoint corners on the owning face
+  if (edge.faceIds.length === 1) {
+    const fId = edge.faceIds[0];
+    const v0 = prev.vertices[edge.v0];
+    const v1 = prev.vertices[edge.v1];
+    if (!v0 || !v1) return { state: prev, ok: false, newFaceIds: [] };
+    const edgeLen = Math.hypot(v1.x - v0.x, v1.y - v0.y, v1.z - v0.z);
+    const clampedOpts: CornerFilletOptions = {
+      ...opts,
+      radiusMm: Math.min(opts.radiusMm, Math.max(0.4, edgeLen * 0.42)),
+      faceId: fId,
+    };
+    let working = prev;
+    let changed = false;
+    const r0 = filletOrChamferVertex(working, edge.v0, clampedOpts);
+    if (r0.ok) {
+      working = r0.state;
+      changed = true;
+    }
+    if (working.vertices[edge.v1] && working.faces[fId]) {
+      const r1 = filletOrChamferVertex(working, edge.v1, clampedOpts);
+      if (r1.ok) {
+        working = r1.state;
+        changed = true;
+      }
+    }
+    return { state: working, ok: changed, newFaceIds: [] };
+  }
+
+  const data = computeWedgeEdgeCylinderData(prev, edge, opts);
+  if (!data) return { state: prev, ok: false, newFaceIds: [] };
+
+  const state = cloneCompartmentState(prev);
+  const overrideCutMap = new Map<string, boolean>();
+  for (const e of Object.values(state.edges)) {
+    overrideCutMap.set(edgeVertexKey(e.v0, e.v1), e.isCut);
+  }
+
+  const vStartId = data.fA.vertexIds[data.aIdx0];
+  const vEndId = data.fA.vertexIds[data.aIdx1];
+
+  const makeVert = (p: Vec3): string => {
+    const id = allocId(state, 'v');
+    state.vertices[id] = {
+      id,
+      x: Number(p.x.toFixed(3)),
+      y: Number(p.y.toFixed(3)),
+      z: Number(p.z.toFixed(3)),
+    };
+    return id;
+  };
+
+  const arc0Ids = data.arc0.map(makeVert);
+  const arc1Ids = data.arc1.map(makeVert);
+  const a0Id = arc0Ids[0];
+  const a1Id = arc1Ids[0];
+  const b0Id = arc0Ids[arc0Ids.length - 1];
+  const b1Id = arc1Ids[arc1Ids.length - 1];
+
+  // Save original side-edge neighbor IDs before mutating fA / fB
+  const aPrevOrig =
+    data.fA.vertexIds[(data.aIdx0 - 1 + data.fA.vertexIds.length) % data.fA.vertexIds.length];
+  const aNextOrig = data.fA.vertexIds[(data.aIdx1 + 1) % data.fA.vertexIds.length];
+  const nBOrig = data.fB.vertexIds.length;
+  const bBef0 = data.fB.vertexIds[(data.bIdx0 - 1 + nBOrig) % nBOrig];
+  const bAft0 = data.fB.vertexIds[(data.bIdx0 + 1) % nBOrig];
+  const bSide0Orig = bBef0 === vEndId ? bAft0 : bBef0;
+  const bBef1 = data.fB.vertexIds[(data.bIdx1 - 1 + nBOrig) % nBOrig];
+  const bAft1 = data.fB.vertexIds[(data.bIdx1 + 1) % nBOrig];
+  const bSide1Orig = bBef1 === vStartId ? bAft1 : bBef1;
+
+  const prevCutA0 = overrideCutMap.get(edgeVertexKey(aPrevOrig, vStartId));
+  const prevCutA1 = overrideCutMap.get(edgeVertexKey(vEndId, aNextOrig));
+  const prevCutB0 = overrideCutMap.get(edgeVertexKey(bSide0Orig, vStartId));
+  const prevCutB1 = overrideCutMap.get(edgeVertexKey(bSide1Orig, vEndId));
+
+  // Retract fA and fB vertices cleanly along side edges
+  const fAMut = state.faces[data.fA.id];
+  const fBMut = state.faces[data.fB.id];
+  fAMut.vertexIds = fAMut.vertexIds.map((vid) =>
+    vid === vStartId ? a0Id : vid === vEndId ? a1Id : vid
+  );
+  fBMut.vertexIds = fBMut.vertexIds.map((vid) =>
+    vid === vStartId ? b0Id : vid === vEndId ? b1Id : vid
+  );
+
+  // Update adjacent faces touching vStartId / vEndId WITHOUT bending unrelated faces out of plane:
+  // - If an adjacent face shares BOTH retracted edges (a true 3-way end-cap corner), replace the corner with arcIds.
+  // - If an adjacent face shares only ONE retracted edge (e.g. a perpendicular valley slope along a miter edge),
+  //   insert ONLY the collinear split point on that edge so planarity is preserved 100%.
+  // - If an adjacent face shares NEITHER retracted edge (e.g. opposite side of a valley crossing center), leave it untouched.
+  const updateAdjacentAtEndpoint = (
+    otherFace: CompartmentFace,
+    oldId: string,
+    aNbOrig: string,
+    bNbOrig: string,
+    aRetId: string,
+    bRetId: string,
+    arcIds: string[]
+  ) => {
+    const vids = otherFace.vertexIds;
+    const idx = vids.indexOf(oldId);
+    if (idx < 0 || vids.length < 3) return;
+    const pId = vids[(idx - 1 + vids.length) % vids.length];
+    const nId = vids[(idx + 1) % vids.length];
+    const sharesA = pId === aNbOrig || nId === aNbOrig;
+    const sharesB = pId === bNbOrig || nId === bNbOrig;
+    if (sharesA && sharesB) {
+      let useArc = arcIds;
+      if (arcIds.length > 2) {
+        // Keep oblique adjacent faces (e.g. valley slopes meeting a rim at a 45° miter)
+        // strictly planar by only placing the two tangent endpoints unless every interior
+        // arc vertex actually lies on otherFace's plane (a true end-cap face).
+        const otherBasis = computeFaceBasis3D(state, otherFace);
+        const maxOffPlane = arcIds.slice(1, -1).reduce((mx, vid) => {
+          const vv = state.vertices[vid];
+          if (!vv) return mx;
+          const d = Math.abs(
+            (vv.x - otherBasis.origin.x) * otherBasis.normal.x +
+              (vv.y - otherBasis.origin.y) * otherBasis.normal.y +
+              (vv.z - otherBasis.origin.z) * otherBasis.normal.z
+          );
+          return Math.max(mx, d);
+        }, 0);
+        if (maxOffPlane > 0.15) {
+          useArc = [aRetId, bRetId];
+        }
+      }
+      const replacement = pId === aNbOrig ? useArc : [...useArc].reverse();
+      otherFace.vertexIds = [...vids.slice(0, idx), ...replacement, ...vids.slice(idx + 1)];
+    } else if (sharesA) {
+      if (pId === aNbOrig) {
+        otherFace.vertexIds = [...vids.slice(0, idx), aRetId, ...vids.slice(idx)];
+      } else {
+        otherFace.vertexIds = [...vids.slice(0, idx + 1), aRetId, ...vids.slice(idx + 1)];
+      }
+    } else if (sharesB) {
+      if (pId === bNbOrig) {
+        otherFace.vertexIds = [...vids.slice(0, idx), bRetId, ...vids.slice(idx)];
+      } else {
+        otherFace.vertexIds = [...vids.slice(0, idx + 1), bRetId, ...vids.slice(idx + 1)];
+      }
+    }
+  };
+
+  for (const otherFace of Object.values(state.faces)) {
+    if (otherFace.id === fAMut.id || otherFace.id === fBMut.id) continue;
+    if (otherFace.vertexIds.includes(vStartId)) {
+      updateAdjacentAtEndpoint(
+        otherFace,
+        vStartId,
+        aPrevOrig,
+        bSide0Orig,
+        a0Id,
+        b0Id,
+        arc0Ids
+      );
+    }
+    if (otherFace.vertexIds.includes(vEndId)) {
+      updateAdjacentAtEndpoint(
+        otherFace,
+        vEndId,
+        aNextOrig,
+        bSide1Orig,
+        a1Id,
+        b1Id,
+        arc1Ids
+      );
+    }
+  }
+
+  // Preserve cut/crease state across retracted side edges AND any leftover collinear stub edges
+  if (prevCutA0 !== undefined) {
+    overrideCutMap.set(edgeVertexKey(aPrevOrig, a0Id), prevCutA0);
+    overrideCutMap.set(edgeVertexKey(a0Id, vStartId), prevCutA0);
+  }
+  if (prevCutA1 !== undefined) {
+    overrideCutMap.set(edgeVertexKey(a1Id, aNextOrig), prevCutA1);
+    overrideCutMap.set(edgeVertexKey(a1Id, vEndId), prevCutA1);
+  }
+  if (prevCutB0 !== undefined) {
+    overrideCutMap.set(edgeVertexKey(bSide0Orig, b0Id), prevCutB0);
+    overrideCutMap.set(edgeVertexKey(b0Id, vStartId), prevCutB0);
+  }
+  if (prevCutB1 !== undefined) {
+    overrideCutMap.set(edgeVertexKey(bSide1Orig, b1Id), prevCutB1);
+    overrideCutMap.set(edgeVertexKey(b1Id, vEndId), prevCutB1);
+  }
+
+  // Insert 1 bevel face (chamfer) or `segments` longitudinal arc strips (fillet).
+  // Longitudinal bevel fold seams are CREASE lines (`isCut: false`), while transverse
+  // end-cap edges (`arc0[k]-arc0[k+1]`, `arc1[k]-arc1[k+1]`) are CUT relief edges (`isCut: true`)
+  // so bevels on valley rims / box corners never create closed uncut topological loops!
+  const newFaceIds: string[] = [];
+  for (let k = 0; k < arc0Ids.length - 1; k++) {
+    const fid = allocId(state, 'f');
+    const stripVids = [arc1Ids[k], arc0Ids[k], arc0Ids[k + 1], arc1Ids[k + 1]];
+    state.faces[fid] = {
+      id: fid,
+      vertexIds: stripVids,
+      isRootDeck: false,
+      label: opts.mode === 'chamfer' ? 'Chamfer Bevel' : 'Fillet Strip',
+    };
+    // Verify strip normal aligns outward with fA + fB normals
+    const sb = computeFaceBasis3D(state, state.faces[fid]);
+    const avgN = {
+      x: data.nA.x + data.nB.x,
+      y: data.nA.y + data.nB.y,
+      z: data.nA.z + data.nB.z,
+    };
+    if (dotVec3(sb.normal, avgN) < 0) {
+      state.faces[fid].vertexIds.reverse();
+    }
+    newFaceIds.push(fid);
+
+    overrideCutMap.set(edgeVertexKey(arc0Ids[k], arc1Ids[k]), false);
+    overrideCutMap.set(edgeVertexKey(arc0Ids[k + 1], arc1Ids[k + 1]), false);
+    overrideCutMap.set(edgeVertexKey(arc0Ids[k], arc0Ids[k + 1]), true);
+    overrideCutMap.set(edgeVertexKey(arc1Ids[k], arc1Ids[k + 1]), true);
+  }
+
+  if (!Object.values(state.faces).some((f) => f.vertexIds.includes(vStartId))) {
+    delete state.vertices[vStartId];
+  }
+  if (!Object.values(state.faces).some((f) => f.vertexIds.includes(vEndId))) {
+    delete state.vertices[vEndId];
+  }
+
+  const rebuilt = rebuildCompartmentEdges(state, overrideCutMap);
+  if ((rebuilt.slots ?? []).length > 0) {
+    rebuilt.slots = (rebuilt.slots ?? []).filter(
+      (s) => Boolean(rebuilt.edges[s.edgeId]) && Boolean(rebuilt.faces[s.faceId])
+    );
+  }
+  rebuilt.deckHeight = getActualDeckY(rebuilt);
+  return { state: rebuilt, ok: true, newFaceIds };
+}
+
+export function filletOrChamferSelection(
+  prev: CompartmentMeshState,
+  edgeIds: string[],
+  opts: CornerFilletOptions
+): { state: CompartmentMeshState; appliedCount: number; newFaceIds: string[] } {
+  // Snapshot original 3D segments so adjacent multi-selected edges remain targetable
+  // even after a previous edge chamfer/fillet retracts a shared endpoint and renames the edge ID.
+  const targets = Array.from(new Set(edgeIds))
+    .map((eid) => {
+      const e = prev.edges[eid];
+      if (!e) return null;
+      const p0 = prev.vertices[e.v0];
+      const p1 = prev.vertices[e.v1];
+      if (!p0 || !p1) return null;
+      const dx = p1.x - p0.x;
+      const dy = p1.y - p0.y;
+      const dz = p1.z - p0.z;
+      const len = Math.hypot(dx, dy, dz);
+      if (len < 0.4) return null;
+      return {
+        origId: eid,
+        p0: { x: p0.x, y: p0.y, z: p0.z },
+        p1: { x: p1.x, y: p1.y, z: p1.z },
+        dir: { x: dx / len, y: dy / len, z: dz / len },
+        len,
+      };
+    })
+    .filter((t): t is NonNullable<typeof t> => t !== null);
+
+  let state = prev;
+  let appliedCount = 0;
+  const newFaceIds: string[] = [];
+  for (const tgt of targets) {
+    let resolvedId: string | null = state.edges[tgt.origId] ? tgt.origId : null;
+    if (!resolvedId) {
+      let bestLen = 0.3;
+      for (const cand of Object.values(state.edges)) {
+        const va = state.vertices[cand.v0];
+        const vb = state.vertices[cand.v1];
+        if (!va || !vb) continue;
+        const cx = vb.x - va.x;
+        const cy = vb.y - va.y;
+        const cz = vb.z - va.z;
+        const cLen = Math.hypot(cx, cy, cz);
+        if (cLen < bestLen) continue;
+        const dot = Math.abs(
+          (cx / cLen) * tgt.dir.x + (cy / cLen) * tgt.dir.y + (cz / cLen) * tgt.dir.z
+        );
+        if (dot < 0.985) continue;
+        const distToLine = (p: Vec3) => {
+          const rx = p.x - tgt.p0.x;
+          const ry = p.y - tgt.p0.y;
+          const rz = p.z - tgt.p0.z;
+          const t = rx * tgt.dir.x + ry * tgt.dir.y + rz * tgt.dir.z;
+          if (t < -0.5 || t > tgt.len + 0.5) return 999;
+          return Math.hypot(rx - t * tgt.dir.x, ry - t * tgt.dir.y, rz - t * tgt.dir.z);
+        };
+        if (distToLine(va) < 0.3 && distToLine(vb) < 0.3) {
+          bestLen = cLen;
+          resolvedId = cand.id;
+        }
+      }
+    }
+    if (!resolvedId) continue;
+    const res = filletOrChamferWedgeEdge(state, resolvedId, opts);
+    if (res.ok) {
+      state = res.state;
+      appliedCount += 1;
+      newFaceIds.push(...res.newFaceIds);
+    }
+  }
+  return { state, appliedCount, newFaceIds };
 }
 
 

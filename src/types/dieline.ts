@@ -270,7 +270,10 @@ export type CompartmentTool =
   | 'cut-edge'
   | 'circle-cut'
   | 'rect-cut'
+  | 'slot-cut'
+  | 'chasm'
   | 'corner-relief'
+  | 'corner-fillet'
   | 'symmetrize';
 
 export interface CompartmentVertex {
@@ -333,6 +336,21 @@ export interface PaperRectCutout {
   arrayRepeat?: FoamArrayModifier;
 }
 
+export interface PaperEdgeSlot {
+  id: string;
+  edgeId: string;
+  faceId: string;
+  /** Normalized position [0.02..0.98] along edge v0 -> v1 */
+  tAlongEdge: number;
+  /** Slot depth extending inward into faceId (mm) */
+  depthMm: number;
+  /** 'self' = caliper of current body; otherwise ID of referenced PaperCompartmentBody */
+  thicknessSourceBodyId: 'self' | string;
+  /** Fallback caliper snapshot (mm) if referenced body is unavailable */
+  fallbackThicknessMm: number;
+  label?: string;
+}
+
 export interface MeshPolygonCutout {
   id: string;
   sourceMeshId: string;
@@ -356,12 +374,15 @@ export interface CompartmentMeshState {
   faces: Record<string, CompartmentFace>;
   cutouts: CircleCutout[];
   rectCutouts?: PaperRectCutout[];
+  slots?: PaperEdgeSlot[];
   cornerReliefs?: CornerReliefCut[];
   meshCutouts: MeshPolygonCutout[];
   deckHeight: number;
   clearance: number;
   /** Variable paperboard/chipboard thickness & seam calculation overrides */
   paperThicknessMm?: number;
+  /** True once user applies Solidify w.r.t. paperThicknessMm; false = 0-thickness construction plane */
+  isSolidified?: boolean;
   creaseMethod?: CreaseMethod;
   vGrooveAngleDeg?: number;
   vGrooveWebMm?: number;
@@ -468,6 +489,7 @@ export type CompartmentSelectionSnapshot =
   | { kind: 'edge'; ids: string[] }
   | { kind: 'circle'; id: string }
   | { kind: 'rect'; id: string }
+  | { kind: 'slot'; id: string }
   | { kind: 'mesh'; id: string }
   | null;
 
