@@ -1374,6 +1374,11 @@ export default function App() {
             : `${drawerPrefix}Foam Technical Drawing`
         }
         initialTarget={activeView === 'compartment' ? 'compartment' : 'box'}
+        compartmentMode={compartmentMode}
+        paperBodies={paperBodies}
+        paperMesh={paperMesh}
+        foamState={foamState}
+        drawerCompartments={visibleDrawerCompartments}
       />
 
       {toastMessage && (

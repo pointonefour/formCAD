@@ -1,6 +1,17 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Download, X, Copy, Check } from 'lucide-react';
-import { BoxParams, GeneratedDieline, LayerName, WrapDesignMap, WrapTargetId } from '../types/dieline';
+import {
+  BoxParams,
+  CompartmentMeshState,
+  CompartmentMode,
+  DrawerCompartmentConfig,
+  FoamDesignState,
+  GeneratedDieline,
+  LayerName,
+  PaperCompartmentBody,
+  WrapDesignMap,
+  WrapTargetId,
+} from '../types/dieline';
 import { exportToDxf } from '../engine/dxfExporter';
 import { exportToSvg } from '../engine/svgExporter';
 import { exportToPdf, PdfDecodedImage } from '../engine/pdfExporter';
@@ -12,6 +23,7 @@ import {
   exportToGlb,
   exportToObj,
   GlbAnimationMode,
+  InsertExportData,
   Model3DScale,
 } from '../engine/model3dExporter';
 import { getAvailableWrapTargets } from '../engine/wrapUvEngine';
@@ -42,6 +54,11 @@ interface ExportModalProps {
   activeCompartmentId?: string;
   compartmentLabel?: string;
   initialTarget?: 'box' | 'compartment';
+  compartmentMode?: CompartmentMode;
+  paperBodies?: PaperCompartmentBody[];
+  paperMesh?: CompartmentMeshState;
+  foamState?: FoamDesignState;
+  drawerCompartments?: DrawerCompartmentConfig[];
 }
 
 const ALL_LAYERS: Array<{ id: LayerName; label: string; desc: string }> = [
@@ -69,6 +86,11 @@ export function ExportModal({
   activeCompartmentId,
   compartmentLabel = 'Compartment Insert',
   initialTarget = 'box',
+  compartmentMode = 'paper',
+  paperBodies,
+  paperMesh,
+  foamState,
+  drawerCompartments,
 }: ExportModalProps) {
   const [format, setFormat] = useState<ExportFormat>(initialFormat);
   const [exportTarget, setExportTarget] = useState<'box' | 'compartment'>(initialTarget);
@@ -81,6 +103,7 @@ export function ExportModal({
   const [foldPreset, setFoldPreset] = useState<FoldPreset>('100');
   const [scaleMode, setScaleMode] = useState<Model3DScale>('meters');
   const [include3DWrapPbr, setInclude3DWrapPbr] = useState<boolean>(true);
+  const [include3DInserts, setInclude3DInserts] = useState<boolean>(true);
   const [glbWrapRes, setGlbWrapRes] = useState<WrapTextureRes>(() => loadInitialStudioSettings().wrapResolution);
   const [glbAnimMode, setGlbAnimMode] = useState<GlbAnimationMode>('none');
   const [glbAnimDuration, setGlbAnimDuration] = useState<number>(4);
@@ -322,6 +345,33 @@ export function ExportModal({
     decodedImages,
   ]);
 
+  const insertExportData = useMemo<InsertExportData>(
+    () => ({
+      compartmentMode,
+      paperBodies,
+      paperMesh,
+      foamState,
+      drawerCompartments,
+    }),
+    [compartmentMode, paperBodies, paperMesh, foamState, drawerCompartments]
+  );
+
+  const insertSummaryText = useMemo(() => {
+    if (params.style === 'drawer' && drawerCompartments && drawerCompartments.length > 0) {
+      const parts = drawerCompartments.map((slot, i) =>
+        slot.mode === 'foam'
+          ? `D${i + 1}: Foam (${slot.foamState.cutouts.length} cutouts)`
+          : `D${i + 1}: Paper (${slot.paperBodies.filter((b) => b.visible).length} bodies)`
+      );
+      return parts.join(' · ');
+    }
+    if (compartmentMode === 'foam' && foamState) {
+      return `Foam cuboid (${foamState.cutouts.length} cutout${foamState.cutouts.length === 1 ? '' : 's'})`;
+    }
+    const visCount = paperBodies ? paperBodies.filter((b) => b.visible).length : paperMesh ? 1 : 0;
+    return `Paper insert (${visCount} bod${visCount === 1 ? 'y' : 'ies'})`;
+  }, [params.style, drawerCompartments, compartmentMode, foamState, paperBodies, paperMesh]);
+
   const glbResult = useMemo(() => {
     if (!isOpen || format !== 'glb') return null;
     return exportToGlb(params, {
@@ -329,6 +379,8 @@ export function ExportModal({
       scaleMode,
       wrapDesigns,
       includeWrapArtwork: include3DWrapPbr,
+      includeInserts: include3DInserts,
+      inserts: insertExportData,
       surfaceSettings: {
         paperSheen: studioSurface.paperSheen,
         printGloss: studioSurface.printGloss,
@@ -350,6 +402,8 @@ export function ExportModal({
     scaleMode,
     wrapDesigns,
     include3DWrapPbr,
+    include3DInserts,
+    insertExportData,
     studioSurface,
     glbWrapRes,
     bakedWraps,
@@ -365,8 +419,20 @@ export function ExportModal({
       scaleMode,
       wrapDesigns,
       includeWrapArtwork: include3DWrapPbr,
+      includeInserts: include3DInserts,
+      inserts: insertExportData,
     });
-  }, [isOpen, format, params, targetFold, scaleMode, wrapDesigns, include3DWrapPbr]);
+  }, [
+    isOpen,
+    format,
+    params,
+    targetFold,
+    scaleMode,
+    wrapDesigns,
+    include3DWrapPbr,
+    include3DInserts,
+    insertExportData,
+  ]);
 
   const wrapTargetSummaries = useMemo(() => {
     if (!wrapDesigns) return [];
@@ -753,6 +819,24 @@ export function ExportModal({
                       </div>
                     </>
                   )}
+
+                  <label className="flex items-start gap-2.5 text-xs cursor-pointer pt-2 border-t border-[#478433]/25">
+                    <input
+                      type="checkbox"
+                      checked={include3DInserts}
+                      onChange={(e) => setInclude3DInserts(e.target.checked)}
+                      className="mt-0.5 rounded border-[#478433]/42 accent-[#2b614e]"
+                    />
+                    <div className="min-w-0">
+                      <div className="font-semibold text-[#162a18]">
+                        Include Compartment &amp; Foam Inserts
+                      </div>
+                      <div className="text-[11px] text-[#48664d] font-mono">
+                        {insertSummaryText}
+                        {format === 'glb' && glbAnimMode !== 'none' ? ' · animated with tray/drawer' : ''}
+                      </div>
+                    </div>
+                  </label>
                 </div>
 
                 {/* Blender Animation (GLB only) */}

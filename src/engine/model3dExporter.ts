@@ -1,7 +1,12 @@
 import {
+  BufferGeometry,
   CatmullRomCurve3,
+  ExtrudeGeometry,
   Matrix4,
+  Path,
   Quaternion,
+  Shape,
+  ShapeGeometry,
   ShapeUtils,
   TorusGeometry,
   TubeGeometry,
@@ -10,6 +15,11 @@ import {
 } from 'three';
 import {
   BoxParams,
+  CompartmentMeshState,
+  CompartmentMode,
+  DrawerCompartmentConfig,
+  FoamDesignState,
+  PaperCompartmentBody,
   WrapDesignMap,
   WrapSurfaceDesign,
   WrapTargetId,
@@ -25,6 +35,16 @@ import {
   UvQuad,
   Vec3,
 } from './box3dGeometry';
+import {
+  getCavityInteriorBounds,
+  getFaceCutoutsInLocal2D,
+  getSmallestEnclosingLoopIndex2D,
+} from './compartmentMeshEngine';
+import {
+  buildSolidifiedFaceGeometry,
+  computeSheetSolidifyOffsets,
+} from './compartmentSolidify';
+import { buildFoamBooleanTiers } from './foamBooleanEngine';
 import {
   getAvailableWrapTargets,
   getWrapTemplateLayout,
@@ -63,11 +83,21 @@ export interface BakedBoardTextures {
   normalPng: Uint8Array;
 }
 
+export interface InsertExportData {
+  compartmentMode: CompartmentMode;
+  paperBodies?: PaperCompartmentBody[];
+  paperMesh?: CompartmentMeshState;
+  foamState?: FoamDesignState;
+  drawerCompartments?: DrawerCompartmentConfig[];
+}
+
 export interface ExportGlbOptions {
   simProgress?: number;
   scaleMode?: Model3DScale;
   wrapDesigns?: WrapDesignMap;
   includeWrapArtwork?: boolean;
+  includeInserts?: boolean;
+  inserts?: InsertExportData;
   surfaceSettings?: GlbSurfaceSettings;
   prebakedWraps?: Map<WrapTargetId, BakedWrapTextures>;
   prebakedBoard?: BakedBoardTextures | null;
@@ -82,6 +112,8 @@ export interface ExportObjOptions {
   scaleMode?: Model3DScale;
   wrapDesigns?: WrapDesignMap;
   includeWrapArtwork?: boolean;
+  includeInserts?: boolean;
+  inserts?: InsertExportData;
   showFlapsHighlight?: boolean;
 }
 
@@ -961,6 +993,285 @@ function tessellateCordHandles(
   return { cords, grommets };
 }
 
+function bufferGeometryToTris(
+  geo: BufferGeometry,
+  unitScale: number,
+  worldMat?: Mat4
+): TexturedTri[] {
+  const nonIdx = geo.index ? geo.toNonIndexed() : geo;
+  if (!nonIdx.getAttribute('normal')) {
+    nonIdx.computeVertexNormals();
+  }
+  const pos = nonIdx.getAttribute('position');
+  const out: TexturedTri[] = [];
+  if (pos) {
+    for (let i = 0; i < pos.count; i += 3) {
+      let a: Vec3 = { x: pos.getX(i), y: pos.getY(i), z: pos.getZ(i) };
+      let b: Vec3 = { x: pos.getX(i + 1), y: pos.getY(i + 1), z: pos.getZ(i + 1) };
+      let c: Vec3 = { x: pos.getX(i + 2), y: pos.getY(i + 2), z: pos.getZ(i + 2) };
+      if (worldMat) {
+        a = transformPoint(worldMat, a);
+        b = transformPoint(worldMat, b);
+        c = transformPoint(worldMat, c);
+      }
+      a = { x: a.x * unitScale, y: a.y * unitScale, z: a.z * unitScale };
+      b = { x: b.x * unitScale, y: b.y * unitScale, z: b.z * unitScale };
+      c = { x: c.x * unitScale, y: c.y * unitScale, z: c.z * unitScale };
+      out.push({ a, b, c, n: computeTriNormal(a, b, c) });
+    }
+  }
+  if (nonIdx !== geo) nonIdx.dispose();
+  return out;
+}
+
+interface BuiltInsertMesh {
+  name: string;
+  colorHex: string;
+  partGroup: 'insert-paper' | 'insert-foam-body' | 'insert-foam-floor';
+  doubleSided: boolean;
+  tris: TexturedTri[];
+}
+
+interface BuiltInsertSlot {
+  slotIndex: number;
+  name: string;
+  meshes: BuiltInsertMesh[];
+}
+
+function sanitizeNodeName(raw: string, fallback: string): string {
+  const clean = (raw || fallback).trim().replace(/[^a-zA-Z0-9_-]+/g, '_');
+  return clean || fallback;
+}
+
+function buildInsertSlots(
+  params: BoxParams,
+  inserts: InsertExportData | undefined,
+  unitScale: number
+): BuiltInsertSlot[] {
+  if (!inserts) return [];
+
+  const slotConfigs: Array<{
+    slotIndex: number;
+    mode: CompartmentMode;
+    bodies?: PaperCompartmentBody[];
+    fallbackMesh?: CompartmentMeshState;
+    foam?: FoamDesignState;
+  }> =
+    params.style === 'drawer' &&
+    inserts.drawerCompartments &&
+    inserts.drawerCompartments.length > 0
+      ? inserts.drawerCompartments.map((cfg, idx) => ({
+          slotIndex: idx,
+          mode: cfg.mode,
+          bodies: cfg.paperBodies,
+          fallbackMesh: cfg.paperBodies[0]?.mesh,
+          foam: cfg.foamState,
+        }))
+      : [
+          {
+            slotIndex: 0,
+            mode: inserts.compartmentMode,
+            bodies: inserts.paperBodies,
+            fallbackMesh: inserts.paperMesh,
+            foam: inserts.foamState,
+          },
+        ];
+
+  const { innerL, innerW } = getCavityInteriorBounds(params);
+  const builtSlots: BuiltInsertSlot[] = [];
+
+  for (const slot of slotConfigs) {
+    const slotTag = slotConfigs.length > 1 ? `Drawer${slot.slotIndex + 1}` : 'Cavity';
+    const meshes: BuiltInsertMesh[] = [];
+
+    if (slot.mode === 'paper') {
+      const activeBodies: Array<{ name: string; colorHex: string; mesh: CompartmentMeshState }> =
+        slot.bodies && slot.bodies.length > 0
+          ? slot.bodies
+              .filter((b) => b.visible)
+              .map((b, i) => ({
+                name: sanitizeNodeName(b.name, `PaperBody_${i + 1}`),
+                colorHex: b.colorHex || '#f5ebd6',
+                mesh: b.mesh,
+              }))
+          : slot.fallbackMesh
+            ? [{ name: 'PaperInsert', colorHex: '#f5ebd6', mesh: slot.fallbackMesh }]
+            : [];
+
+      for (const body of activeBodies) {
+        const bodyMesh = body.mesh;
+        const bodyIsSolid = Boolean(bodyMesh.isSolidified ?? bodyMesh.isConfirmed ?? false);
+        const paperT = Math.max(
+          0.2,
+          Math.min(6.0, bodyMesh.paperThicknessMm ?? Math.min(params.boardThickness, 3.0))
+        );
+        const useSolidify = bodyIsSolid && paperT >= 0.15;
+        const solidifyMap = useSolidify ? computeSheetSolidifyOffsets(bodyMesh, paperT) : null;
+        const bodyTris: TexturedTri[] = [];
+
+        for (const face of Object.values(bodyMesh.faces)) {
+          const { basis, clipped } = getFaceCutoutsInLocal2D(bodyMesh, face, slot.bodies);
+          const validLoops = clipped.outerLoops.filter((loop) => loop.length >= 3);
+          if (validLoops.length === 0) continue;
+
+          let sheetGeo: BufferGeometry | null = null;
+          if (useSolidify && solidifyMap) {
+            sheetGeo = buildSolidifiedFaceGeometry(
+              bodyMesh,
+              face,
+              solidifyMap,
+              paperT,
+              slot.bodies,
+              true
+            );
+          } else {
+            const shapes: Shape[] = validLoops.map((loop) => {
+              const s = new Shape();
+              s.moveTo(loop[0].x, loop[0].y);
+              for (let i = 1; i < loop.length; i++) s.lineTo(loop[i].x, loop[i].y);
+              s.closePath();
+              return s;
+            });
+            for (const hole of clipped.holes) {
+              const ownerIdx = getSmallestEnclosingLoopIndex2D(hole.center, validLoops);
+              if (ownerIdx >= 0) {
+                const p = new Path();
+                p.absarc(hole.center.x, hole.center.y, hole.r, 0, Math.PI * 2, true);
+                shapes[ownerIdx].holes.push(p);
+              }
+            }
+            for (const pHole of clipped.polyHoles) {
+              if (pHole.ring.length < 3) continue;
+              const ownerIdx = getSmallestEnclosingLoopIndex2D(pHole.ring[0], validLoops);
+              if (ownerIdx >= 0) {
+                const p = new Path();
+                p.moveTo(pHole.ring[0].x, pHole.ring[0].y);
+                for (let i = 1; i < pHole.ring.length; i++) {
+                  p.lineTo(pHole.ring[i].x, pHole.ring[i].y);
+                }
+                p.closePath();
+                shapes[ownerIdx].holes.push(p);
+              }
+            }
+            sheetGeo = new ShapeGeometry(shapes, 20);
+            const posAttr = sheetGeo.getAttribute('position');
+            for (let i = 0; i < posAttr.count; i++) {
+              const lx = posAttr.getX(i);
+              const ly = posAttr.getY(i);
+              const lz = posAttr.getZ(i);
+              posAttr.setXYZ(
+                i,
+                basis.origin.x + basis.uAxis.x * lx + basis.vAxis.x * ly + basis.normal.x * lz,
+                basis.origin.y + basis.uAxis.y * lx + basis.vAxis.y * ly + basis.normal.y * lz,
+                basis.origin.z + basis.uAxis.z * lx + basis.vAxis.z * ly + basis.normal.z * lz
+              );
+            }
+            posAttr.needsUpdate = true;
+            sheetGeo.computeVertexNormals();
+          }
+
+          if (sheetGeo) {
+            bodyTris.push(...bufferGeometryToTris(sheetGeo, unitScale));
+            sheetGeo.dispose();
+          }
+        }
+
+        if (bodyTris.length > 0) {
+          meshes.push({
+            name: `Insert_${slotTag}_${body.name}`,
+            colorHex: body.colorHex,
+            partGroup: 'insert-paper',
+            doubleSided: !useSolidify,
+            tris: bodyTris,
+          });
+        }
+      }
+    } else if (slot.mode === 'foam' && slot.foam) {
+      const tiers = buildFoamBooleanTiers(slot.foam, innerL, innerW);
+      const bodyTris: TexturedTri[] = [];
+      const floorTris: TexturedTri[] = [];
+
+      for (const tier of tiers) {
+        if (tier.elevationY <= 0.2) continue;
+        const dst = tier.cutDepth === 0 ? bodyTris : floorTris;
+
+        for (const poly of tier.polygons) {
+          if (poly.outer.length < 3) continue;
+          const shape = new Shape();
+          poly.outer.forEach(([px, pz], idx) => {
+            if (idx === 0) shape.moveTo(px, -pz);
+            else shape.lineTo(px, -pz);
+          });
+          shape.closePath();
+
+          for (const holePts of poly.holes) {
+            if (holePts.length < 3) continue;
+            const hole = new Path();
+            holePts.forEach(([px, pz], idx) => {
+              if (idx === 0) hole.moveTo(px, -pz);
+              else hole.lineTo(px, -pz);
+            });
+            hole.closePath();
+            shape.holes.push(hole);
+          }
+
+          try {
+            const tierGeom = new ExtrudeGeometry(shape, {
+              depth: tier.elevationY,
+              bevelEnabled: false,
+              curveSegments: 8,
+            });
+            tierGeom.rotateX(-Math.PI / 2);
+            dst.push(...bufferGeometryToTris(tierGeom, unitScale));
+            tierGeom.dispose();
+          } catch {
+            // Skip malformed tier polygon cleanly
+          }
+        }
+      }
+
+      if (bodyTris.length > 0) {
+        meshes.push({
+          name: `Insert_${slotTag}_FoamBody`,
+          colorHex: '#334155',
+          partGroup: 'insert-foam-body',
+          doubleSided: false,
+          tris: bodyTris,
+        });
+      }
+      if (floorTris.length > 0) {
+        meshes.push({
+          name: `Insert_${slotTag}_FoamFloor`,
+          colorHex: '#1e293b',
+          partGroup: 'insert-foam-floor',
+          doubleSided: false,
+          tris: floorTris,
+        });
+      }
+    }
+
+    if (meshes.length > 0) {
+      builtSlots.push({
+        slotIndex: slot.slotIndex,
+        name: `InsertSlot_${slotTag}`,
+        meshes,
+      });
+    }
+  }
+
+  return builtSlots;
+}
+
+function getSlotTransformForScene(
+  scene: ReturnType<typeof buildBox3DScene>,
+  slotIndex: number
+): Mat4 {
+  if (scene.drawerCavityTransforms && scene.drawerCavityTransforms.length > 0) {
+    return scene.drawerCavityTransforms[slotIndex] ?? scene.drawerCavityTransforms[0];
+  }
+  return scene.cavityRootTransform;
+}
+
 function buildAnimationSamples(
   mode: GlbAnimationMode,
   durationSec: number,
@@ -1021,6 +1332,7 @@ export function exportToGlb(
   objectCount: number;
   byteLength: number;
   texturedTargets: string[];
+  insertObjectCount: number;
   animationClipName?: string;
 } {
   const opts: ExportGlbOptions =
@@ -1032,6 +1344,10 @@ export function exportToGlb(
   const scaleMode = opts.scaleMode ?? 'meters';
   const unitScale = scaleMode === 'meters' ? 0.001 : 1.0;
   const includeWrap = opts.includeWrapArtwork !== false;
+  const includeInserts = opts.includeInserts !== false;
+  const builtInsertSlots = includeInserts
+    ? buildInsertSlots(params, opts.inserts, unitScale)
+    : [];
   const prebakedWraps = includeWrap ? opts.prebakedWraps : undefined;
   const prebakedBoard = opts.prebakedBoard ?? null;
   const surface = { ...DEFAULT_GLB_SURFACE_SETTINGS, ...(opts.surfaceSettings ?? {}) };
@@ -1119,30 +1435,52 @@ export function exportToGlb(
     ? addPngTexture('Board_Normal', prebakedBoard.normalPng, 1)
     : undefined;
 
-  // Solid / board materials cache
+  // Solid / board / insert materials cache
   const solidMatMap = new Map<string, number>();
-  const getSolidMaterialIndex = (colorHex: string, partGroup: string): number => {
-    const key = `${partGroup}_${colorHex}`;
+  const getSolidMaterialIndex = (
+    colorHex: string,
+    partGroup: string,
+    doubleSided = false
+  ): number => {
+    const key = `${partGroup}_${colorHex}_${doubleSided ? 'ds' : 'ss'}`;
     const existing = solidMatMap.get(key);
     if (existing !== undefined) return existing;
     const idx = gltfMaterials.length;
     solidMatMap.set(key, idx);
+    const isFoam = partGroup === 'insert-foam-body' || partGroup === 'insert-foam-floor';
     const pbr: Record<string, unknown> = {
       baseColorFactor: hexToLinearSrgb(colorHex),
       metallicFactor: 0.0,
-      roughnessFactor: boardMrTex !== undefined ? 1.0 : 0.88,
+      roughnessFactor: isFoam
+        ? partGroup === 'insert-foam-floor'
+          ? 0.97
+          : 0.96
+        : boardMrTex !== undefined
+          ? 1.0
+          : 0.88,
     };
-    if (boardMrTex !== undefined) {
+    if (!isFoam && boardMrTex !== undefined) {
       pbr.metallicRoughnessTexture = { index: boardMrTex, texCoord: 0 };
     }
     const matDef: Record<string, unknown> = {
       name: `Mat_${partGroup}_${colorHex.replace('#', '')}`,
       pbrMetallicRoughness: pbr,
     };
-    if (boardNormalTex !== undefined) {
+    if (doubleSided) {
+      matDef.doubleSided = true;
+    }
+    if (!isFoam && boardNormalTex !== undefined) {
       matDef.normalTexture = { index: boardNormalTex, texCoord: 0, scale: 0.32 };
     }
-    if (surface.paperSheen > 0.02) {
+    if (isFoam) {
+      extensionsUsed.add('KHR_materials_sheen');
+      matDef.extensions = {
+        KHR_materials_sheen: {
+          sheenColorFactor: [0.04, 0.04, 0.045],
+          sheenRoughnessFactor: 0.92,
+        },
+      };
+    } else if (surface.paperSheen > 0.02) {
       extensionsUsed.add('KHR_materials_sheen');
       const sh = Math.min(1, surface.paperSheen * 0.72);
       matDef.extensions = {
@@ -1428,6 +1766,7 @@ export function exportToGlb(
   }> = [];
 
   let exportedObjectCount = 0;
+  let insertObjectCount = 0;
   let animationClipName: string | undefined;
 
   if (animMode === 'none') {
@@ -1518,6 +1857,39 @@ export function exportToGlb(
         gltfNodes.push({ name: 'CordGrommets', mesh: meshIdx });
         gltfNodes[0].children!.push(nodeIdx);
         exportedObjectCount++;
+      }
+    }
+
+    // Export paper compartment & foam boolean inserts seated inside cavityRootTransform / drawerCavityTransforms
+    for (const slot of builtInsertSlots) {
+      const slotMat = getSlotTransformForScene(scene, slot.slotIndex);
+      const tMat = new Matrix4();
+      const sPos = new Vector3();
+      const sQuat = new Quaternion();
+      const sScale = new Vector3();
+      mat4RowToThree(slotMat, tMat);
+      tMat.decompose(sPos, sQuat, sScale);
+      sQuat.normalize();
+
+      const slotNodeIdx = gltfNodes.length;
+      const slotNode: NodeEntry = {
+        name: slot.name,
+        children: [],
+        translation: [sPos.x * unitScale, sPos.y * unitScale, sPos.z * unitScale],
+        rotation: [sQuat.x, sQuat.y, sQuat.z, sQuat.w],
+        scale: [sScale.x, sScale.y, sScale.z],
+      };
+      gltfNodes.push(slotNode);
+      gltfNodes[0].children!.push(slotNodeIdx);
+
+      for (const m of slot.meshes) {
+        const matIdx = getSolidMaterialIndex(m.colorHex, m.partGroup, m.doubleSided);
+        const meshIdx = packMeshFromPrims(m.name, buildPrimsForTriangles(m.tris, matIdx));
+        const childIdx = gltfNodes.length;
+        gltfNodes.push({ name: m.name, mesh: meshIdx });
+        slotNode.children!.push(childIdx);
+        exportedObjectCount++;
+        insertObjectCount++;
       }
     }
   } else {
@@ -1790,6 +2162,88 @@ export function exportToGlb(
       }
     }
 
+    // Export paper compartment & foam inserts animated along cavityRootTransform / drawerCavityTransforms
+    for (const slot of builtInsertSlots) {
+      const translations: number[] = [];
+      const rotations: number[] = [];
+      const scales: number[] = [];
+      let prevQ: Quaternion | null = null;
+
+      for (const f of frames) {
+        const slotMat = getSlotTransformForScene(f, slot.slotIndex);
+        mat4RowToThree(slotMat, tmpMat);
+        tmpMat.decompose(tmpPos, tmpQuat, tmpScale);
+        tmpQuat.normalize();
+        if (prevQ && prevQ.dot(tmpQuat) < 0) {
+          tmpQuat.set(-tmpQuat.x, -tmpQuat.y, -tmpQuat.z, -tmpQuat.w);
+        }
+        prevQ = tmpQuat.clone();
+
+        translations.push(
+          tmpPos.x * unitScale,
+          tmpPos.y * unitScale,
+          tmpPos.z * unitScale
+        );
+        rotations.push(tmpQuat.x, tmpQuat.y, tmpQuat.z, tmpQuat.w);
+        scales.push(tmpScale.x, tmpScale.y, tmpScale.z);
+      }
+
+      const slotNodeIdx = gltfNodes.length;
+      const slotNode: NodeEntry = {
+        name: slot.name,
+        children: [],
+        translation: [translations[0], translations[1], translations[2]],
+        rotation: [rotations[0], rotations[1], rotations[2], rotations[3]],
+        scale: [scales[0], scales[1], scales[2]],
+      };
+      gltfNodes.push(slotNode);
+      gltfNodes[0].children!.push(slotNodeIdx);
+
+      for (const m of slot.meshes) {
+        const matIdx = getSolidMaterialIndex(m.colorHex, m.partGroup, m.doubleSided);
+        const meshIdx = packMeshFromPrims(m.name, buildPrimsForTriangles(m.tris, matIdx));
+        const childIdx = gltfNodes.length;
+        gltfNodes.push({ name: m.name, mesh: meshIdx });
+        slotNode.children!.push(childIdx);
+        exportedObjectCount++;
+        insertObjectCount++;
+      }
+
+      const itView = appendAlignedBytes(new Uint8Array(new Float32Array(translations).buffer));
+      const itAcc = accessors.length;
+      accessors.push({ bufferView: itView, componentType: 5126, count: times.length, type: 'VEC3' });
+      const itSampler = samplers.length;
+      samplers.push({ input: timeAcc, interpolation: 'LINEAR', output: itAcc });
+      channels.push({ sampler: itSampler, target: { node: slotNodeIdx, path: 'translation' } });
+
+      const irView = appendAlignedBytes(new Uint8Array(new Float32Array(rotations).buffer));
+      const irAcc = accessors.length;
+      accessors.push({ bufferView: irView, componentType: 5126, count: times.length, type: 'VEC4' });
+      const irSampler = samplers.length;
+      samplers.push({ input: timeAcc, interpolation: 'LINEAR', output: irAcc });
+      channels.push({ sampler: irSampler, target: { node: slotNodeIdx, path: 'rotation' } });
+
+      let slotScaleChanges = false;
+      for (let i = 3; i < scales.length; i += 3) {
+        if (
+          Math.abs(scales[i] - scales[0]) > 1e-4 ||
+          Math.abs(scales[i + 1] - scales[1]) > 1e-4 ||
+          Math.abs(scales[i + 2] - scales[2]) > 1e-4
+        ) {
+          slotScaleChanges = true;
+          break;
+        }
+      }
+      if (slotScaleChanges) {
+        const isView = appendAlignedBytes(new Uint8Array(new Float32Array(scales).buffer));
+        const isAcc = accessors.length;
+        accessors.push({ bufferView: isView, componentType: 5126, count: times.length, type: 'VEC3' });
+        const isSampler = samplers.length;
+        samplers.push({ input: timeAcc, interpolation: 'LINEAR', output: isAcc });
+        channels.push({ sampler: isSampler, target: { node: slotNodeIdx, path: 'scale' } });
+      }
+    }
+
     gltfAnimations.push({
       name: clipName,
       samplers,
@@ -1874,6 +2328,7 @@ export function exportToGlb(
     previewText: `// Binary glTF 2.0 (.glb) Container — Ready for Blender
 // Size: ${(totalByteLength / 1024).toFixed(1)} KB | Scale: ${scaleMode}
 // Wrap PBR Surfaces: ${wrapSummary}
+// Inserts Included: ${insertObjectCount > 0 ? `${insertObjectCount} mesh${insertObjectCount > 1 ? 'es' : ''}` : 'None'}
 // Surface Finish: Sheen ${surface.paperSheen.toFixed(2)} | Print Gloss ${surface.printGloss.toFixed(2)} | Roughness ${surface.printRoughness.toFixed(2)} | Relief ${surface.printRelief.toFixed(2)}
 // Animation: ${animSummary}
 // Embedded JSON Manifest:
@@ -1883,6 +2338,7 @@ ${jsonPretty}`,
     objectCount: exportedObjectCount,
     byteLength: totalByteLength,
     texturedTargets,
+    insertObjectCount,
     animationClipName,
   };
 }
@@ -2012,10 +2468,33 @@ export function exportToObj(
     }
   }
 
+  const objInsertSlots =
+    opts.includeInserts !== false ? buildInsertSlots(params, opts.inserts, 1.0) : [];
+  let objInsertCount = 0;
+  for (const slot of objInsertSlots) {
+    const slotMat = getSlotTransformForScene(scene, slot.slotIndex);
+    for (const m of slot.meshes) {
+      lines.push(`o ${m.name}`);
+      currentMtl = '';
+      const worldTris = m.tris.map((t) => {
+        const a = transformPoint(slotMat, t.a);
+        const b = transformPoint(slotMat, t.b);
+        const c = transformPoint(slotMat, t.c);
+        const sa = { x: a.x * unitScale, y: a.y * unitScale, z: a.z * unitScale };
+        const sb = { x: b.x * unitScale, y: b.y * unitScale, z: b.z * unitScale };
+        const sc = { x: c.x * unitScale, y: c.y * unitScale, z: c.z * unitScale };
+        return { a: sa, b: sb, c: sc, n: computeTriNormal(sa, sb, sc) };
+      });
+      emitTris(worldTris, `Mat_${m.partGroup}`);
+      lines.push('');
+      objInsertCount++;
+    }
+  }
+
   return {
     content: lines.join('\n'),
     triangleCount: totalTriangles,
     vertexCount: totalVertices,
-    objectCount: objectOrder.length,
+    objectCount: objectOrder.length + objInsertCount,
   };
 }
