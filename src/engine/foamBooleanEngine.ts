@@ -6,7 +6,7 @@ import {
   FoamDesignState,
   GeneratedDieline,
 } from '../types/dieline';
-import { getCavityInteriorBounds } from './compartmentMeshEngine';
+import { getCavityInteriorBounds, SymmetrizeDirection } from './compartmentMeshEngine';
 
 export function createInitialFoamState(params: BoxParams): FoamDesignState {
   const { innerH, clearance } = getCavityInteriorBounds(params);
@@ -1200,6 +1200,256 @@ export function bakeFoamCutoutArray(
   return { ...foamState, cutouts: nextCutouts };
 }
 
+/**
+ * Symmetrizes all foam cuboid cutouts across `X = axisCoord` or `Z = axisCoord`:
+ * - Expands any array repeat modifiers so mirrored pockets stay geometrically exact.
+ * - Discards cutouts strictly on the opposite side of the mirror plane.
+ * - Keeps centered cutouts once without duplicating them.
+ * - Mirrors kept-side cutouts cleanly to the opposite side.
+ * - Merges axis-straddling rectangles into a single symmetric rectangle, and clips+mirrors
+ *   axis-straddling convex-hull (SDF) cutouts using polygon-clipping union.
+ */
+export function symmetrizeFoamCutouts(
+  foamState: FoamDesignState,
+  direction: SymmetrizeDirection,
+  axisCoord = 0
+): FoamDesignState {
+  const isX = direction === '+x-to--x' || direction === '-x-to-+x';
+  const keepSign = direction === '+x-to--x' || direction === '+z-to--z' ? 1 : -1;
+  const eps = 0.15;
+
+  const makeUniqueId = (base: string, suffix: string, used: Set<string>): string => {
+    let cand = `${base}_${suffix}`;
+    let n = 2;
+    while (used.has(cand)) {
+      cand = `${base}_${suffix}_${n++}`;
+    }
+    used.add(cand);
+    return cand;
+  };
+
+  const formatMirrorLabel = (label: string): string => {
+    const trimmed = label.trim() || 'Cutout';
+    if (/\(M\)$/i.test(trimmed)) return trimmed;
+    return `${trimmed} (M)`;
+  };
+
+  // Pre-expand any array repeats so every individual pocket is symmetrized accurately
+  let expandedState = foamState;
+  for (const c of foamState.cutouts) {
+    if (c.arrayRepeat) {
+      const countX = Math.max(1, c.arrayRepeat.countX || 1);
+      const countZ = Math.max(1, c.arrayRepeat.countZ || 1);
+      if (countX > 1 || countZ > 1) {
+        expandedState = bakeFoamCutoutArray(expandedState, c.id);
+      }
+    }
+  }
+
+  const usedIds = new Set<string>();
+  const nextCutouts: FoamCutout[] = [];
+
+  for (const c of expandedState.cutouts) {
+    const baseClean: FoamCutout = { ...c };
+    delete baseClean.arrayRepeat;
+
+    if (baseClean.kind === 'rect') {
+      const coord = isX ? baseClean.cx : baseClean.cz;
+      const halfSpan = (isX ? baseClean.width : baseClean.depth) * 0.5;
+      const rel = coord - axisCoord;
+      const minRel = rel - halfSpan;
+      const maxRel = rel + halfSpan;
+      const keepMin = keepSign > 0 ? minRel : -maxRel;
+      const keepMax = keepSign > 0 ? maxRel : -minRel;
+
+      // Entirely on discarded side
+      if (keepMax <= eps) continue;
+
+      // Already centered on the mirror axis
+      if (Math.abs(rel) <= eps) {
+        usedIds.add(baseClean.id);
+        nextCutouts.push({
+          ...baseClean,
+          cx: isX ? axisCoord : baseClean.cx,
+          cz: isX ? baseClean.cz : axisCoord,
+        });
+        continue;
+      }
+
+      // Straddles the mirror plane -> merge into one centered symmetric rectangle
+      if (keepMin < -eps) {
+        const symSize = Number(Math.max(4, keepMax * 2).toFixed(2));
+        usedIds.add(baseClean.id);
+        nextCutouts.push({
+          ...baseClean,
+          cx: isX ? axisCoord : baseClean.cx,
+          cz: isX ? baseClean.cz : axisCoord,
+          width: isX ? symSize : baseClean.width,
+          depth: isX ? baseClean.depth : symSize,
+        });
+        continue;
+      }
+
+      // Strictly on kept side -> keep original + mirrored twin
+      usedIds.add(baseClean.id);
+      nextCutouts.push(baseClean);
+      const mirrorId = makeUniqueId(baseClean.id, 'mir', usedIds);
+      nextCutouts.push({
+        ...baseClean,
+        id: mirrorId,
+        cx: isX ? Number((2 * axisCoord - baseClean.cx).toFixed(2)) : baseClean.cx,
+        cz: isX ? baseClean.cz : Number((2 * axisCoord - baseClean.cz).toFixed(2)),
+        label: formatMirrorLabel(baseClean.label),
+      });
+      continue;
+    }
+
+    if (baseClean.kind === 'circle') {
+      const coord = isX ? baseClean.cx : baseClean.cz;
+      const rel = coord - axisCoord;
+      const signedPos = rel * keepSign;
+
+      // Entirely on discarded side
+      if (signedPos + baseClean.radius <= eps) continue;
+
+      // Centered on axis -> keep once
+      if (Math.abs(rel) <= eps) {
+        usedIds.add(baseClean.id);
+        nextCutouts.push({
+          ...baseClean,
+          cx: isX ? axisCoord : baseClean.cx,
+          cz: isX ? baseClean.cz : axisCoord,
+        });
+        continue;
+      }
+
+      // Discarded side center -> skip if strictly past axis without overlapping enough
+      if (signedPos < -eps) continue;
+
+      // On kept side (or straddling from kept side) -> keep + mirror clone
+      usedIds.add(baseClean.id);
+      nextCutouts.push(baseClean);
+      const mirrorId = makeUniqueId(baseClean.id, 'mir', usedIds);
+      nextCutouts.push({
+        ...baseClean,
+        id: mirrorId,
+        cx: isX ? Number((2 * axisCoord - baseClean.cx).toFixed(2)) : baseClean.cx,
+        cz: isX ? baseClean.cz : Number((2 * axisCoord - baseClean.cz).toFixed(2)),
+        label: formatMirrorLabel(baseClean.label),
+      });
+      continue;
+    }
+
+    // SDF / Convex hull contour cutout
+    const firstLoop = baseClean.contours[0];
+    if (!firstLoop || firstLoop.length < 3) continue;
+    let minA = Infinity;
+    let maxA = -Infinity;
+    let sumA = 0;
+    let countA = 0;
+    let maxAbsOther = 0;
+    for (const loop of baseClean.contours) {
+      for (const [x, z] of loop) {
+        const a = isX ? x : z;
+        const other = Math.abs(isX ? z : x);
+        if (a < minA) minA = a;
+        if (a > maxA) maxA = a;
+        if (other > maxAbsOther) maxAbsOther = other;
+        sumA += a;
+        countA += 1;
+      }
+    }
+    const meanRel = sumA / Math.max(1, countA) - axisCoord;
+    const minRel = minA - axisCoord;
+    const maxRel = maxA - axisCoord;
+    const keepMin = keepSign > 0 ? minRel : -maxRel;
+    const keepMax = keepSign > 0 ? maxRel : -minRel;
+
+    if (keepMax <= eps) continue;
+
+    if (keepMin >= -eps) {
+      // Strictly on kept side -> keep + mirror clone
+      usedIds.add(baseClean.id);
+      nextCutouts.push(baseClean);
+      const mirrorId = makeUniqueId(baseClean.id, 'mir', usedIds);
+      nextCutouts.push({
+        ...baseClean,
+        id: mirrorId,
+        label: formatMirrorLabel(baseClean.label),
+        contours: baseClean.contours.map((loop) =>
+          loop
+            .map(([x, z]) => [
+              isX ? Number((2 * axisCoord - x).toFixed(3)) : x,
+              isX ? z : Number((2 * axisCoord - z).toFixed(3)),
+            ] as [number, number])
+            .reverse()
+        ),
+      });
+      continue;
+    }
+
+    // Straddles mirror axis -> clip to kept half-plane & union with mirror
+    const bound = Math.max(50, maxAbsOther + 20, keepMax + 20);
+    const halfRect: Polygon = isX
+      ? [
+          [
+            [keepSign > 0 ? axisCoord : axisCoord - bound, -bound],
+            [keepSign > 0 ? axisCoord + bound : axisCoord, -bound],
+            [keepSign > 0 ? axisCoord + bound : axisCoord, bound],
+            [keepSign > 0 ? axisCoord : axisCoord - bound, bound],
+            [keepSign > 0 ? axisCoord : axisCoord - bound, -bound],
+          ],
+        ]
+      : [
+          [
+            [-bound, keepSign > 0 ? axisCoord : axisCoord - bound],
+            [bound, keepSign > 0 ? axisCoord : axisCoord - bound],
+            [bound, keepSign > 0 ? axisCoord + bound : axisCoord],
+            [-bound, keepSign > 0 ? axisCoord + bound : axisCoord],
+            [-bound, keepSign > 0 ? axisCoord : axisCoord - bound],
+          ],
+        ];
+
+    try {
+      const clippedPolys: Polygon[] = [];
+      for (const loop of baseClean.contours) {
+        const ring = toClosedRing(loop);
+        if (!ring) continue;
+        const inter = polygonClipping.intersection([ring], halfRect);
+        for (const poly of inter) clippedPolys.push(poly);
+      }
+      if (clippedPolys.length === 0) {
+        if (Math.abs(meanRel) <= eps) {
+          usedIds.add(baseClean.id);
+          nextCutouts.push(baseClean);
+        }
+        continue;
+      }
+      const mirroredPolys: Polygon[] = clippedPolys.map((poly) =>
+        poly.map((ring) =>
+          ring
+            .map(([x, z]): [number, number] => [
+              isX ? roundCoord(2 * axisCoord - x) : x,
+              isX ? z : roundCoord(2 * axisCoord - z),
+            ])
+            .reverse()
+        )
+      );
+      const merged = safeUnionAll([...clippedPolys, ...mirroredPolys]);
+      const symContours = multiPolygonToBooleanPolygons(merged).map((bp) => bp.outer);
+      if (symContours.length > 0) {
+        usedIds.add(baseClean.id);
+        nextCutouts.push({ ...baseClean, contours: symContours });
+      }
+    } catch {
+      usedIds.add(baseClean.id);
+      nextCutouts.push(baseClean);
+    }
+  }
+
+  return { ...expandedState, cutouts: nextCutouts };
+}
+
 function cutoutToPolygons(c: FoamCutout): Polygon[] {
   const instances = expandFoamCutoutInstances(c);
   const polys: Polygon[] = [];
@@ -1576,43 +1826,75 @@ export function buildFoamTechnicalDieline(
         ? ` · ${Math.max(1, c.arrayRepeat?.countX ?? 1)}×${Math.max(1, c.arrayRepeat?.countZ ?? 1)} ARRAY`
         : '';
     if (c.kind === 'rect') {
-      entities.push({
-        kind: 'text',
-        layer: 'DIMENSIONS',
-        x: c.cx,
-        y: c.cz - 2.2,
-        text: `${fmt(c.width)} x ${fmt(c.depth)}${arrayTag}`,
-        size: 3.1,
-        align: 'center',
-      });
-      entities.push({
-        kind: 'text',
-        layer: 'DIMENSIONS',
-        x: c.cx,
-        y: c.cz + 2.8,
-        text: `DEPTH ${fmt(c.cutDepth)}${c.cutDepth >= foamState.foamHeight ? ' (THRU)' : ''}`,
-        size: 2.7,
-        align: 'center',
-      });
+      const cleanName = c.label.trim();
+      for (const inst of instances) {
+        const tx = c.cx + inst.dx;
+        const tz = c.cz + inst.dz;
+        if (cleanName) {
+          entities.push({
+            kind: 'text',
+            layer: 'DIMENSIONS',
+            x: tx,
+            y: tz - 5.4,
+            text: cleanName,
+            size: 3.3,
+            align: 'center',
+          });
+        }
+        entities.push({
+          kind: 'text',
+          layer: 'DIMENSIONS',
+          x: tx,
+          y: tz - 1.2,
+          text: `${fmt(c.width)} x ${fmt(c.depth)}`,
+          size: 2.9,
+          align: 'center',
+        });
+        entities.push({
+          kind: 'text',
+          layer: 'DIMENSIONS',
+          x: tx,
+          y: tz + 3.0,
+          text: `DEPTH ${fmt(c.cutDepth)}${c.cutDepth >= foamState.foamHeight ? ' (THRU)' : ''}`,
+          size: 2.5,
+          align: 'center',
+        });
+      }
     } else if (c.kind === 'circle') {
-      entities.push({
-        kind: 'text',
-        layer: 'DIMENSIONS',
-        x: c.cx,
-        y: c.cz - 2.0,
-        text: `DIA ${fmt(c.radius * 2)}${arrayTag}`,
-        size: 3.0,
-        align: 'center',
-      });
-      entities.push({
-        kind: 'text',
-        layer: 'DIMENSIONS',
-        x: c.cx,
-        y: c.cz + 2.6,
-        text: `DEPTH ${fmt(c.cutDepth)}${c.cutDepth >= foamState.foamHeight ? ' (THRU)' : ''}`,
-        size: 2.6,
-        align: 'center',
-      });
+      const cleanName = c.label.trim();
+      for (const inst of instances) {
+        const tx = c.cx + inst.dx;
+        const tz = c.cz + inst.dz;
+        if (cleanName) {
+          entities.push({
+            kind: 'text',
+            layer: 'DIMENSIONS',
+            x: tx,
+            y: tz - 5.2,
+            text: cleanName,
+            size: 3.2,
+            align: 'center',
+          });
+        }
+        entities.push({
+          kind: 'text',
+          layer: 'DIMENSIONS',
+          x: tx,
+          y: tz - 1.1,
+          text: `DIA ${fmt(c.radius * 2)}`,
+          size: 2.8,
+          align: 'center',
+        });
+        entities.push({
+          kind: 'text',
+          layer: 'DIMENSIONS',
+          x: tx,
+          y: tz + 2.9,
+          text: `DEPTH ${fmt(c.cutDepth)}${c.cutDepth >= foamState.foamHeight ? ' (THRU)' : ''}`,
+          size: 2.5,
+          align: 'center',
+        });
+      }
     } else {
       const first = c.contours[0];
       if (first && first.length > 0) {

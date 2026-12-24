@@ -4442,6 +4442,52 @@ export function unfoldCompartmentToDieline(
       }
     }
 
+    const lookupCutoutLabel = (
+      holeId: string,
+      kind: 'circle' | 'rect',
+      localCenter?: Vec2
+    ): string => {
+      if (kind === 'circle') {
+        const hit = state.cutouts.find((c) => holeId === c.id || holeId.startsWith(`${c.id}_`));
+        if (hit?.label?.trim()) return hit.label.trim();
+        if (localCenter) {
+          const p3 = {
+            x: basis.origin.x + basis.uAxis.x * localCenter.x + basis.vAxis.x * localCenter.y,
+            y: basis.origin.y + basis.uAxis.y * localCenter.x + basis.vAxis.y * localCenter.y,
+            z: basis.origin.z + basis.uAxis.z * localCenter.x + basis.vAxis.z * localCenter.y,
+          };
+          for (const c of state.cutouts) {
+            const lbl = c.label?.trim();
+            if (!lbl) continue;
+            const d = Math.hypot(p3.x - c.cx, p3.z - c.cz);
+            if (d <= c.radius + 1.0) return lbl;
+          }
+        }
+        return '';
+      }
+      const hit = (state.rectCutouts ?? []).find(
+        (rc) => holeId === rc.id || holeId.startsWith(`${rc.id}_`)
+      );
+      if (hit?.label?.trim()) return hit.label.trim();
+      if (localCenter) {
+        const p3 = {
+          x: basis.origin.x + basis.uAxis.x * localCenter.x + basis.vAxis.x * localCenter.y,
+          y: basis.origin.y + basis.uAxis.y * localCenter.x + basis.vAxis.y * localCenter.y,
+          z: basis.origin.z + basis.uAxis.z * localCenter.x + basis.vAxis.z * localCenter.y,
+        };
+        for (const rc of state.rectCutouts ?? []) {
+          const lbl = rc.label?.trim();
+          if (!lbl) continue;
+          const cx = rc.center ? rc.center[0] : rc.cx;
+          const cz = rc.center ? rc.center[2] : rc.cz;
+          if (Math.abs(p3.x - cx) <= rc.width * 0.5 + 1.0 && Math.abs(p3.z - cz) <= rc.depth * 0.5 + 1.0) {
+            return lbl;
+          }
+        }
+      }
+      return '';
+    };
+
     const unfoldedHolePolys: Array<Array<[number, number]>> = [];
     for (const hole of clipped.holes) {
       const mappedCenter = mapLocal2DPointToUnfolded(hole.center, basis.verts2D, poly);
@@ -4452,6 +4498,18 @@ export function unfoldCompartmentToDieline(
         cy: mappedCenter.y,
         r: hole.r,
       });
+      const lbl = lookupCutoutLabel(hole.id, 'circle', hole.center);
+      if (lbl) {
+        entities.push({
+          kind: 'text',
+          layer: 'DIMENSIONS',
+          x: mappedCenter.x,
+          y: mappedCenter.y + 1.0,
+          text: lbl,
+          size: Math.max(2.4, Math.min(3.4, hole.r * 0.45)),
+          align: 'center',
+        });
+      }
       cutLengthMm += 2 * Math.PI * hole.r;
       unfoldedHolePolys.push(
         hole.ring.map((pt) => {
@@ -4477,6 +4535,32 @@ export function unfoldCompartmentToDieline(
           y2: p2.y,
         });
         cutLengthMm += len;
+      }
+      let lcx = 0;
+      let lcy = 0;
+      for (const lp of pHole.ring) {
+        lcx += lp.x;
+        lcy += lp.y;
+      }
+      const localCentroid =
+        pHole.ring.length > 0 ? { x: lcx / pHole.ring.length, y: lcy / pHole.ring.length } : undefined;
+      const lbl = lookupCutoutLabel(pHole.id, 'rect', localCentroid);
+      if (lbl && mapped.length >= 3) {
+        let sx = 0;
+        let sy = 0;
+        for (const m of mapped) {
+          sx += m.x;
+          sy += m.y;
+        }
+        entities.push({
+          kind: 'text',
+          layer: 'DIMENSIONS',
+          x: sx / mapped.length,
+          y: sy / mapped.length + 1.0,
+          text: lbl,
+          size: 3.0,
+          align: 'center',
+        });
       }
       unfoldedHolePolys.push(mapped.map((m) => [m.x, m.y]));
     }

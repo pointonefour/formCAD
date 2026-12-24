@@ -163,6 +163,7 @@ import {
   extractMeshSdfCutouts,
   extractSdfContoursFromTriangles,
   getFoamCutoutBaseSize,
+  symmetrizeFoamCutouts,
 } from '../engine/foamBooleanEngine';
 import { CollapsiblePanel, PinnableDropdown } from './ui/CollapsiblePanel';
 
@@ -9913,15 +9914,31 @@ export function CompartmentDesignView({
                           active ? 'bg-indigo-50 border-indigo-400' : 'bg-[#e6f0e1] border-[#478433]/38'
                         }`}
                       >
-                        <div className="flex items-center justify-between gap-1">
-                          <span className="font-semibold text-[#1e3521] truncate">
-                            {c.label || c.id}
+                        <div className="flex items-center justify-between gap-1.5">
+                          <div className="flex items-center gap-1 min-w-0 flex-1">
+                            <input
+                              type="text"
+                              disabled={isConfirmed}
+                              value={c.label ?? ''}
+                              placeholder={c.id}
+                              aria-label={`Circular cutout name ${c.id}`}
+                              onClick={(e) => e.stopPropagation()}
+                              onFocus={armContinuousHistory}
+                              onBlur={disarmContinuousHistory}
+                              onChange={(e) => {
+                                armContinuousHistory();
+                                onChangePaperMesh(
+                                  updateCircleCutout(paperMesh, c.id, { label: e.target.value })
+                                );
+                              }}
+                              className="w-full min-w-0 px-1.5 py-0.5 rounded border border-[#478433]/35 bg-white/75 focus:bg-white focus:border-indigo-500 outline-none font-semibold text-[#1e3521] text-[11px] disabled:opacity-60"
+                            />
                             {c.foldEdgeId && (
-                              <span className="ml-1 px-1 py-0.5 rounded bg-cyan-100 text-cyan-800 text-[9px] font-mono">
+                              <span className="shrink-0 px-1 py-0.5 rounded bg-cyan-100 text-cyan-800 text-[9px] font-mono">
                                 Fold-Split
                               </span>
                             )}
-                          </span>
+                          </div>
                           <div className="flex items-center gap-1">
                             <label
                               onClick={(e) => e.stopPropagation()}
@@ -10229,15 +10246,31 @@ export function CompartmentDesignView({
                           active ? 'bg-indigo-50 border-indigo-400' : 'bg-[#e6f0e1] border-[#478433]/38'
                         }`}
                       >
-                        <div className="flex items-center justify-between gap-1">
-                          <span className="font-semibold text-[#1e3521] truncate">
-                            {rc.label || rc.id}
+                        <div className="flex items-center justify-between gap-1.5">
+                          <div className="flex items-center gap-1 min-w-0 flex-1">
+                            <input
+                              type="text"
+                              disabled={isConfirmed}
+                              value={rc.label ?? ''}
+                              placeholder={rc.id}
+                              aria-label={`Rectangular cutout name ${rc.id}`}
+                              onClick={(e) => e.stopPropagation()}
+                              onFocus={armContinuousHistory}
+                              onBlur={disarmContinuousHistory}
+                              onChange={(e) => {
+                                armContinuousHistory();
+                                onChangePaperMesh(
+                                  updatePaperRectCutout(paperMesh, rc.id, { label: e.target.value })
+                                );
+                              }}
+                              className="w-full min-w-0 px-1.5 py-0.5 rounded border border-[#478433]/35 bg-white/75 focus:bg-white focus:border-indigo-500 outline-none font-semibold text-[#1e3521] text-[11px] disabled:opacity-60"
+                            />
                             {rc.foldEdgeId && (
-                              <span className="ml-1 px-1 py-0.5 rounded bg-cyan-100 text-cyan-800 text-[9px] font-mono">
+                              <span className="shrink-0 px-1 py-0.5 rounded bg-cyan-100 text-cyan-800 text-[9px] font-mono">
                                 Fold-Split
                               </span>
                             )}
-                          </span>
+                          </div>
                           <div className="flex items-center gap-1">
                             <label
                               onClick={(e) => e.stopPropagation()}
@@ -10743,6 +10776,37 @@ export function CompartmentDesignView({
                 </CollapsiblePanel>
 
                 <CollapsiblePanel
+                  panelId="compartment.foamSymmetrize"
+                  title="Symmetrize Foam Cutouts"
+                  priority="high"
+                  summary="Origin X/Z = 0"
+                >
+                  <div className="space-y-2 text-xs">
+                    <p className="text-[11px] text-[#2d4a32] leading-snug">
+                      Mirror rectangular, circular, and hull cutouts across the foam center plane. Axis-straddling rectangles merge symmetrically; array repeats are expanded first.
+                    </p>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      {SYMMETRIZE_DIRECTIONS.map((dir) => (
+                        <button
+                          key={dir.id}
+                          type="button"
+                          disabled={foamState.cutouts.length === 0}
+                          title={dir.desc}
+                          onClick={() => {
+                            if (foamState.cutouts.length === 0) return;
+                            commitFoamState(symmetrizeFoamCutouts(foamState, dir.id, 0));
+                          }}
+                          className="inline-flex items-center justify-center gap-1.5 px-2 py-1.5 rounded-lg border border-[#478433]/38 bg-[#e6f0e1] hover:bg-[#2D5A47] hover:text-white text-[#162a18] font-mono text-[11px] font-semibold cursor-pointer transition-colors disabled:opacity-45"
+                        >
+                          <FlipHorizontal2 className="w-3 h-3 shrink-0" />
+                          <span>{dir.label}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </CollapsiblePanel>
+
+                <CollapsiblePanel
                   panelId="compartment.foamCutouts"
                   title="Foam Cavity Cutouts"
                   priority="high"
@@ -10820,14 +10884,31 @@ export function CompartmentDesignView({
                     return (
                     <div key={c.id} className="p-2.5 border border-[#478433]/38 rounded bg-[#e6f0e1] space-y-1.5 text-[11px]">
                       <div className="flex items-center justify-between gap-1.5">
-                        <span className="font-semibold text-[#162a18] truncate">
-                          {c.label}
+                        <div className="flex items-center gap-1.5 min-w-0 flex-1">
+                          <input
+                            type="text"
+                            value={c.label}
+                            placeholder="Name (e.g. product1)"
+                            aria-label={`Foam cutout name ${c.id}`}
+                            onFocus={armContinuousHistory}
+                            onBlur={disarmContinuousHistory}
+                            onChange={(e) => {
+                              armContinuousHistory();
+                              onChangeFoamState({
+                                ...foamState,
+                                cutouts: foamState.cutouts.map((x) =>
+                                  x.id === c.id ? { ...x, label: e.target.value } : x
+                                ),
+                              });
+                            }}
+                            className="w-full min-w-0 px-1.5 py-0.5 rounded border border-[#478433]/35 bg-white/75 focus:bg-white focus:border-indigo-500 outline-none font-semibold text-[#162a18] text-[11px]"
+                          />
                           {totalInst > 1 && (
-                            <span className="ml-1.5 px-1.5 py-0.5 rounded bg-indigo-50 border border-indigo-200 text-[10px] font-mono text-indigo-700">
+                            <span className="shrink-0 px-1.5 py-0.5 rounded bg-indigo-50 border border-indigo-200 text-[10px] font-mono text-indigo-700">
                               ×{arr?.countX ?? 1}×{arr?.countZ ?? 1}
                             </span>
                           )}
-                        </span>
+                        </div>
                         <div className="flex items-center gap-1.5 shrink-0">
                           <button
                             type="button"
