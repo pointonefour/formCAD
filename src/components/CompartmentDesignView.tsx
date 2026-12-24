@@ -772,14 +772,19 @@ export function CompartmentDesignView({
     startPivotPos: THREE.Vector3;
     startCenter: [number, number, number];
   } | null>(null);
+  const ctrlPressedRef = useRef<boolean>(false);
   const foamCutoutStartSnapshotRef = useRef<{
     baseSnapshot: CompartmentHistorySnapshot;
     baseFoamState: FoamDesignState;
-    cutoutId: string;
+    items: Array<{
+      cutoutId: string;
+      startCenter: [number, number];
+      startCutDepth: number;
+      startContours?: Array<Array<[number, number]>>;
+    }>;
     startPivotPos: THREE.Vector3;
-    startCenter: [number, number];
-    startCutDepth: number;
-    startContours?: Array<Array<[number, number]>>;
+    startAvgCenter: [number, number];
+    startAvgDepth: number;
   } | null>(null);
   const meshStartSnapshotRef = useRef<{
     baseSnapshot: CompartmentHistorySnapshot;
@@ -798,7 +803,14 @@ export function CompartmentDesignView({
   contextMenuRef.current = contextMenu;
 
   useEffect(() => {
+    const syncCtrlMod = (e: KeyboardEvent | MouseEvent) => {
+      ctrlPressedRef.current = e.ctrlKey || e.metaKey;
+    };
+    const onWindowBlur = () => {
+      ctrlPressedRef.current = false;
+    };
     const onKeyDown = (e: KeyboardEvent) => {
+      syncCtrlMod(e);
       const target = e.target as HTMLElement | null;
       const inInput =
         target &&
@@ -891,7 +903,15 @@ export function CompartmentDesignView({
       }
     };
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', syncCtrlMod);
+    window.addEventListener('pointermove', syncCtrlMod, { passive: true });
+    window.addEventListener('blur', onWindowBlur);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', syncCtrlMod);
+      window.removeEventListener('pointermove', syncCtrlMod);
+      window.removeEventListener('blur', onWindowBlur);
+    };
   }, []);
 
   /* ======================================================================== */
@@ -1264,7 +1284,9 @@ export function CompartmentDesignView({
         rawSizeMm: [...m.rawSizeMm] as [number, number, number],
       })),
       selection: selectionRef.current
-        ? selectionRef.current.kind === 'face' || selectionRef.current.kind === 'edge'
+        ? selectionRef.current.kind === 'face' ||
+          selectionRef.current.kind === 'edge' ||
+          selectionRef.current.kind === 'foam-cutout'
           ? { kind: selectionRef.current.kind, ids: [...selectionRef.current.ids] }
           : { ...selectionRef.current }
         : null,
@@ -1442,12 +1464,13 @@ export function CompartmentDesignView({
       }
 
       if (dragging && sel?.kind === 'foam-cutout') {
-        const curF = foamStateRef.current.cutouts.find((c) => c.id === sel.id);
-        if (curF) {
+        const selectedIdSet = new Set(sel.ids);
+        const selectedCutouts = foamStateRef.current.cutouts.filter((c) => selectedIdSet.has(c.id));
+        if (selectedCutouts.length > 0) {
           const clonedFoam: FoamDesignState = {
             ...foamStateRef.current,
             cutouts: foamStateRef.current.cutouts.map((c) =>
-              c.id === curF.id && c.kind === 'sdf'
+              c.kind === 'sdf'
                 ? {
                     ...c,
                     contours: c.contours.map((l) => l.map(([x, z]) => [x, z] as [number, number])),
@@ -1455,17 +1478,25 @@ export function CompartmentDesignView({
                 : { ...c }
             ),
           };
-          foamCutoutStartSnapshotRef.current = {
-            baseSnapshot: captureCurrentSnapshot(),
-            baseFoamState: clonedFoam,
+          const items = selectedCutouts.map((curF) => ({
             cutoutId: curF.id,
-            startPivotPos: circlePivot.position.clone(),
             startCenter: getFoamCutoutCenterXZ(curF),
             startCutDepth: curF.cutDepth,
             startContours:
               curF.kind === 'sdf'
                 ? curF.contours.map((l) => l.map(([x, z]) => [x, z] as [number, number]))
                 : undefined,
+          }));
+          const avgCx = items.reduce((s, it) => s + it.startCenter[0], 0) / items.length;
+          const avgCz = items.reduce((s, it) => s + it.startCenter[1], 0) / items.length;
+          const avgD = items.reduce((s, it) => s + it.startCutDepth, 0) / items.length;
+          foamCutoutStartSnapshotRef.current = {
+            baseSnapshot: captureCurrentSnapshot(),
+            baseFoamState: clonedFoam,
+            items,
+            startPivotPos: circlePivot.position.clone(),
+            startAvgCenter: [avgCx, avgCz],
+            startAvgDepth: avgD,
           };
         }
       } else if (!dragging && foamCutoutStartSnapshotRef.current) {
@@ -1628,36 +1659,105 @@ export function CompartmentDesignView({
         requestRender();
       } else if (sel?.kind === 'foam-cutout' && foamCutoutStartSnapshotRef.current) {
         const snap = foamCutoutStartSnapshotRef.current;
-        const step = snapTargetsRef.current.grid && snapMmRef.current > 0 ? snapMmRef.current : 0;
-        const snapVal = (v: number) => (step > 0 ? Math.round(v / step) * step : v);
+        const foamH = snap.baseFoamState.foamHeight;
         const rawDx = circlePivot.position.x - snap.startPivotPos.x;
         const rawDy = circlePivot.position.y - snap.startPivotPos.y;
         const rawDz = circlePivot.position.z - snap.startPivotPos.z;
-        const nextCx = Number(snapVal(snap.startCenter[0] + rawDx).toFixed(2));
-        const nextCz = Number(snapVal(snap.startCenter[1] + rawDz).toFixed(2));
-        const dx = nextCx - snap.startCenter[0];
-        const dz = nextCz - snap.startCenter[1];
-        const foamH = snap.baseFoamState.foamHeight;
+        const rawCx = snap.startAvgCenter[0] + rawDx;
+        const rawCz = snap.startAvgCenter[1] + rawDz;
         // Dragging Y down deepens the pocket; dragging Y up raises/shallows it
-        const nextDepth = Number(
-          Math.max(1, Math.min(foamH, snapVal(snap.startCutDepth - rawDy))).toFixed(1)
+        const rawAvgDepth = Math.max(1, Math.min(foamH, snap.startAvgDepth - rawDy));
+
+        const excludeIds = new Set(snap.items.map((it) => it.cutoutId));
+        const ctrlHeld = ctrlPressedRef.current;
+        const foamSnap = resolveFoamSnapCandidate3D(
+          rawCx,
+          rawCz,
+          rawAvgDepth,
+          snap.baseFoamState,
+          excludeIds,
+          ctrlHeld
         );
-        if (step > 0) {
-          setActiveSnapLabelSafe(`Grid ${step} mm · X ${nextCx.toFixed(1)} · Z ${nextCz.toFixed(1)} · D ${nextDepth.toFixed(1)}`);
+
+        let nextAvgCx = rawCx;
+        let nextAvgCz = rawCz;
+        let depthDelta = -rawDy;
+        const snapNotes: string[] = [];
+
+        if (foamSnap) {
+          nextAvgCx = foamSnap.x;
+          nextAvgCz = foamSnap.z;
+          if (foamSnap.depth !== undefined) {
+            depthDelta = foamSnap.depth - snap.startAvgDepth;
+          }
+          if (foamSnap.marker) {
+            renderSnapMarker3D(foamSnap.marker);
+          } else {
+            disposeGroup(snapMarkerGroup);
+          }
+          if (foamSnap.guides.length > 0) {
+            for (const g of foamSnap.guides) {
+              const gGeo = new THREE.BufferGeometry().setFromPoints([g.a, g.b]);
+              const gLine = new THREE.Line(
+                gGeo,
+                new THREE.LineDashedMaterial({
+                  color: g.color,
+                  dashSize: 2.5,
+                  gapSize: 1.5,
+                  depthTest: false,
+                  transparent: true,
+                  opacity: 0.92,
+                })
+              );
+              gLine.computeLineDistances();
+              gLine.renderOrder = 39;
+              snapMarkerGroup.add(gLine);
+            }
+          }
+          if (foamSnap.label) snapNotes.push(foamSnap.label);
         } else {
-          setActiveSnapLabelSafe(`X ${nextCx.toFixed(1)} · Z ${nextCz.toFixed(1)} · D ${nextDepth.toFixed(1)}`);
+          disposeGroup(snapMarkerGroup);
+          const step = snapTargetsRef.current.grid && snapMmRef.current > 0 ? snapMmRef.current : 0;
+          if (step > 0) {
+            nextAvgCx = Math.round(rawCx / step) * step;
+            nextAvgCz = Math.round(rawCz / step) * step;
+            depthDelta = Math.round((snap.startAvgDepth - rawDy) / step) * step - snap.startAvgDepth;
+            snapNotes.push(`Grid ${step} mm`);
+          }
         }
+
+        const dx = Number((nextAvgCx - snap.startAvgCenter[0]).toFixed(2));
+        const dz = Number((nextAvgCz - snap.startAvgCenter[1]).toFixed(2));
+        const displayDepth = Number(
+          Math.max(1, Math.min(foamH, snap.startAvgDepth + depthDelta)).toFixed(1)
+        );
+        const prefix = snapNotes.length > 0 ? `${snapNotes.join(' · ')} · ` : '';
+        const countTag = snap.items.length > 1 ? `[${snap.items.length}] ` : '';
+        setActiveSnapLabelSafe(
+          `${countTag}${prefix}X ${nextAvgCx.toFixed(1)} · Z ${nextAvgCz.toFixed(1)} · D ${displayDepth.toFixed(1)}`
+        );
+
+        const itemMap = new Map(snap.items.map((it) => [it.cutoutId, it]));
         const nextFoam: FoamDesignState = {
           ...snap.baseFoamState,
           cutouts: snap.baseFoamState.cutouts.map((c) => {
-            if (c.id !== snap.cutoutId) return c;
+            const it = itemMap.get(c.id);
+            if (!it) return c;
+            const nextDepth = Number(
+              Math.max(1, Math.min(foamH, it.startCutDepth + depthDelta)).toFixed(1)
+            );
             if (c.kind === 'rect' || c.kind === 'circle') {
-              return { ...c, cx: nextCx, cz: nextCz, cutDepth: nextDepth };
+              return {
+                ...c,
+                cx: Number((it.startCenter[0] + dx).toFixed(2)),
+                cz: Number((it.startCenter[1] + dz).toFixed(2)),
+                cutDepth: nextDepth,
+              };
             }
             return {
               ...c,
               cutDepth: nextDepth,
-              contours: (snap.startContours ?? c.contours).map((loop) =>
+              contours: (it.startContours ?? c.contours).map((loop) =>
                 loop.map(([x, z]): [number, number] => [
                   Number((x + dx).toFixed(3)),
                   Number((z + dz).toFixed(3)),
@@ -1920,6 +2020,280 @@ export function CompartmentDesignView({
       );
       cross.renderOrder = 40;
       snapMarkerGroup.add(cross);
+    };
+
+    const resolveFoamSnapCandidate3D = (
+      rawX: number,
+      rawZ: number,
+      rawDepth: number,
+      fState: FoamDesignState,
+      excludeIds: Set<string>,
+      forceAll: boolean
+    ): {
+      x: number;
+      z: number;
+      depth?: number;
+      label: string;
+      marker: SnapCandidate | null;
+      guides: Array<{ a: THREE.Vector3; b: THREE.Vector3; color: number }>;
+    } | null => {
+      const targets = snapTargetsRef.current;
+      const useVertex = forceAll || targets.vertex;
+      const useEdge = forceAll || targets.midpoint || targets.quarter;
+      const useFaceAxis = forceAll || targets.faceCenter;
+      if (!useVertex && !useEdge && !useFaceAxis) return null;
+
+      const spanScale = getCameraSpanScale();
+      const snapRadius = forceAll
+        ? Math.max(4.5, Math.min(14, spanScale * 0.055))
+        : Math.max(2.5, Math.min(9, spanScale * 0.032));
+      const axisRadius = forceAll
+        ? Math.max(3.5, Math.min(10, spanScale * 0.04))
+        : Math.max(2.0, Math.min(6.5, spanScale * 0.025));
+
+      const foamH = fState.foamHeight;
+      const markerY = foamH + 0.55;
+      const halfL = cavityRef.current.innerL / 2;
+      const halfW = cavityRef.current.innerW / 2;
+
+      type PointCand = { x: number; z: number; kind: SnapKind; label: string; score: number };
+      let bestPoint: PointCand | null = null;
+      const considerPt = (
+        px: number,
+        pz: number,
+        kind: SnapKind,
+        label: string,
+        bias: number
+      ) => {
+        const d = Math.hypot(px - rawX, pz - rawZ);
+        if (d > snapRadius) return;
+        const score = d - bias;
+        if (!bestPoint || score < bestPoint.score) {
+          bestPoint = { x: px, z: pz, kind, label, score };
+        }
+      };
+
+      const xAxes: Array<{ val: number; label: string; dist: number; z0: number; z1: number }> = [];
+      const zAxes: Array<{ val: number; label: string; dist: number; x0: number; x1: number }> = [];
+      const registerXAxis = (val: number, label: string, z0: number, z1: number) => {
+        const dist = Math.abs(rawX - val);
+        if (dist <= axisRadius) xAxes.push({ val, label, dist, z0, z1 });
+      };
+      const registerZAxis = (val: number, label: string, x0: number, x1: number) => {
+        const dist = Math.abs(rawZ - val);
+        if (dist <= axisRadius) zAxes.push({ val, label, dist, x0, x1 });
+      };
+
+      const edgeFractions: Array<{ t: number; kind: SnapKind; tag: string; bias: number }> = [
+        { t: 0, kind: 'vertex', tag: '0', bias: 0.45 },
+        { t: 0.25, kind: 'quarter', tag: '1/4', bias: 0.22 },
+        { t: 0.5, kind: 'midpoint', tag: '1/2', bias: 0.34 },
+        { t: 0.75, kind: 'three-quarter', tag: '3/4', bias: 0.22 },
+        { t: 1, kind: 'vertex', tag: '1', bias: 0.45 },
+      ];
+
+      const registerRectEdges = (
+        minX: number,
+        maxX: number,
+        minZ: number,
+        maxZ: number,
+        prefix: string
+      ) => {
+        const edges: Array<[number, number, number, number]> = [
+          [minX, minZ, maxX, minZ],
+          [maxX, minZ, maxX, maxZ],
+          [maxX, maxZ, minX, maxZ],
+          [minX, maxZ, minX, minZ],
+        ];
+        for (const [ax, az, bx, bz] of edges) {
+          for (const f of edgeFractions) {
+            const isEnd = f.t === 0 || f.t === 1;
+            if (isEnd && !useVertex) continue;
+            if (!isEnd) {
+              if (!forceAll) {
+                if (f.t === 0.5 && !targets.midpoint) continue;
+                if ((f.t === 0.25 || f.t === 0.75) && !targets.quarter) continue;
+              }
+              if (!useEdge) continue;
+            }
+            const px = ax + (bx - ax) * f.t;
+            const pz = az + (bz - az) * f.t;
+            const lbl = isEnd ? `${prefix} Corner` : `${prefix} Edge (${f.tag})`;
+            considerPt(px, pz, f.kind, lbl, f.bias);
+          }
+        }
+      };
+
+      // Foam cuboid outer corners, edge subdivisions (0, 1/4, 1/2, 3/4, 1), face center, and center axes
+      registerRectEdges(-halfL, halfL, -halfW, halfW, 'Foam');
+      if (useFaceAxis) {
+        considerPt(0, 0, 'face-center', 'Foam Face Center', 0.4);
+        registerXAxis(0, 'Face Axis X=0', -halfW, halfW);
+        registerZAxis(0, 'Face Axis Z=0', -halfL, halfL);
+      }
+      if (useEdge || useVertex) {
+        registerXAxis(-halfL, 'Foam Edge -X', -halfW, halfW);
+        registerXAxis(halfL, 'Foam Edge +X', -halfW, halfW);
+        registerZAxis(-halfW, 'Foam Edge -Z', -halfL, halfL);
+        registerZAxis(halfW, 'Foam Edge +Z', -halfL, halfL);
+      }
+
+      // Depth snap targets (fractions of foam height + other cutouts' cutDepth)
+      const depthTargets: Array<{ val: number; label: string }> = [
+        { val: foamH * 0.25, label: 'Depth 1/4H' },
+        { val: foamH * 0.5, label: 'Depth 1/2H' },
+        { val: foamH * 0.75, label: 'Depth 3/4H' },
+        { val: foamH, label: 'Through Cut (1H)' },
+      ];
+
+      // Non-selected cutouts (including array instances)
+      for (const c of fState.cutouts) {
+        if (excludeIds.has(c.id)) continue;
+        const baseName = (c.label || c.kind).trim();
+        depthTargets.push({ val: c.cutDepth, label: `Match ${baseName} Depth` });
+        const instances = expandFoamCutoutInstances(c);
+        for (const inst of instances) {
+          let minX = Infinity;
+          let maxX = -Infinity;
+          let minZ = Infinity;
+          let maxZ = -Infinity;
+          let cx = 0;
+          let cz = 0;
+          if (c.kind === 'rect') {
+            cx = c.cx + inst.dx;
+            cz = c.cz + inst.dz;
+            minX = cx - c.width / 2;
+            maxX = cx + c.width / 2;
+            minZ = cz - c.depth / 2;
+            maxZ = cz + c.depth / 2;
+          } else if (c.kind === 'circle') {
+            cx = c.cx + inst.dx;
+            cz = c.cz + inst.dz;
+            minX = cx - c.radius;
+            maxX = cx + c.radius;
+            minZ = cz - c.radius;
+            maxZ = cz + c.radius;
+            if (useVertex) {
+              considerPt(cx - c.radius, cz, 'vertex', `${baseName} Quad -X`, 0.42);
+              considerPt(cx + c.radius, cz, 'vertex', `${baseName} Quad +X`, 0.42);
+              considerPt(cx, cz - c.radius, 'vertex', `${baseName} Quad -Z`, 0.42);
+              considerPt(cx, cz + c.radius, 'vertex', `${baseName} Quad +Z`, 0.42);
+            }
+          } else {
+            for (const loop of c.contours) {
+              for (const [lx, lz] of loop) {
+                const px = lx + inst.dx;
+                const pz = lz + inst.dz;
+                if (px < minX) minX = px;
+                if (px > maxX) maxX = px;
+                if (pz < minZ) minZ = pz;
+                if (pz > maxZ) maxZ = pz;
+              }
+            }
+            if (minX === Infinity) continue;
+            cx = (minX + maxX) * 0.5;
+            cz = (minZ + maxZ) * 0.5;
+          }
+
+          if (useFaceAxis) {
+            considerPt(cx, cz, 'face-center', `${baseName} Center`, 0.36);
+            registerXAxis(cx, `${baseName} Axis X`, -halfW, halfW);
+            registerZAxis(cz, `${baseName} Axis Z`, -halfL, halfL);
+          }
+          registerRectEdges(minX, maxX, minZ, maxZ, baseName);
+        }
+      }
+
+      // Optional Y pocket depth snapping while Ctrl is held
+      let snappedDepth: number | undefined;
+      let depthLabel = '';
+      if (forceAll) {
+        const depthRadius = Math.max(1.5, Math.min(4.0, foamH * 0.08));
+        let bestD = Infinity;
+        for (const dt of depthTargets) {
+          const dd = Math.abs(rawDepth - dt.val);
+          if (dd <= depthRadius && dd < bestD) {
+            bestD = dd;
+            snappedDepth = Number(Math.max(1, Math.min(foamH, dt.val)).toFixed(1));
+            depthLabel = dt.label;
+          }
+        }
+      }
+
+      // Choose best point snap OR X/Z face-axis guide snap
+      const guides: Array<{ a: THREE.Vector3; b: THREE.Vector3; color: number }> = [];
+      let outX = rawX;
+      let outZ = rawZ;
+      const labels: string[] = [];
+      let marker: SnapCandidate | null = null;
+
+      if (bestPoint) {
+        const bp = bestPoint as PointCand;
+        outX = bp.x;
+        outZ = bp.z;
+        labels.push(bp.label);
+        marker = {
+          point: new THREE.Vector3(outX, markerY, outZ),
+          kind: bp.kind,
+          label: bp.label,
+        };
+        if (Math.abs(outX) < 0.01) {
+          guides.push({
+            a: new THREE.Vector3(0, markerY, -halfW),
+            b: new THREE.Vector3(0, markerY, halfW),
+            color: 0xd97706,
+          });
+        }
+        if (Math.abs(outZ) < 0.01) {
+          guides.push({
+            a: new THREE.Vector3(-halfL, markerY, 0),
+            b: new THREE.Vector3(halfL, markerY, 0),
+            color: 0xd97706,
+          });
+        }
+      } else {
+        xAxes.sort((a, b) => a.dist - b.dist);
+        zAxes.sort((a, b) => a.dist - b.dist);
+        const bx = xAxes[0];
+        const bz = zAxes[0];
+        if (bx) {
+          outX = bx.val;
+          labels.push(bx.label);
+          guides.push({
+            a: new THREE.Vector3(bx.val, markerY, bx.z0),
+            b: new THREE.Vector3(bx.val, markerY, bx.z1),
+            color: 0xd97706,
+          });
+        }
+        if (bz) {
+          outZ = bz.val;
+          labels.push(bz.label);
+          guides.push({
+            a: new THREE.Vector3(bz.x0, markerY, bz.val),
+            b: new THREE.Vector3(bz.x1, markerY, bz.val),
+            color: 0x0284c7,
+          });
+        }
+        if (bx || bz) {
+          marker = {
+            point: new THREE.Vector3(outX, markerY, outZ),
+            kind: 'face-center',
+            label: labels.join(' + '),
+          };
+        }
+      }
+
+      if (depthLabel) labels.push(depthLabel);
+      if (!marker && snappedDepth === undefined) return null;
+
+      return {
+        x: Number(outX.toFixed(2)),
+        z: Number(outZ.toFixed(2)),
+        depth: snappedDepth,
+        label: labels.join(' + '),
+        marker,
+        guides,
+      };
     };
 
     const distPointToSeg3D = (
@@ -3826,7 +4200,16 @@ export function CompartmentDesignView({
         (importedHits.length === 0 || foamCutoutHits[0].distance <= importedHits[0].distance + 1.0)
       ) {
         const hitId = foamCutoutHits[0].object.userData.id as string;
-        setSelection({ kind: 'foam-cutout', id: hitId }, true);
+        if (additive) {
+          const curSel = selectionRef.current;
+          const prevIds = curSel?.kind === 'foam-cutout' ? curSel.ids : [];
+          const nextIds = prevIds.includes(hitId)
+            ? prevIds.filter((id) => id !== hitId)
+            : [...prevIds, hitId];
+          setSelection(nextIds.length > 0 ? { kind: 'foam-cutout', ids: nextIds } : null, true);
+        } else {
+          setSelection({ kind: 'foam-cutout', ids: [hitId] }, true);
+        }
         return;
       }
       if (
@@ -5079,10 +5462,12 @@ export function CompartmentDesignView({
       transparent: true,
       opacity: 0.95,
     });
-    const selectedFoamCutoutId = selection?.kind === 'foam-cutout' ? selection.id : null;
+    const selectedFoamCutoutIds = new Set(
+      selection?.kind === 'foam-cutout' ? selection.ids : []
+    );
 
     for (const c of foamState.cutouts) {
-      const isSelected = selectedFoamCutoutId === c.id;
+      const isSelected = selectedFoamCutoutIds.has(c.id);
       const instances = expandFoamCutoutInstances(c);
       for (const inst of instances) {
         const rawLoops: Array<Array<[number, number]>> =
@@ -5489,23 +5874,32 @@ export function CompartmentDesignView({
     }
 
     if (mode === 'foam' && selection?.kind === 'foam-cutout') {
-      const fc = foamState.cutouts.find((c) => c.id === selection.id);
-      if (fc) {
+      const selSet = new Set(selection.ids);
+      const selectedCutouts = foamState.cutouts.filter((c) => selSet.has(c.id));
+      if (selectedCutouts.length > 0) {
         if (!foamCutoutStartSnapshotRef.current) {
-          let cx = 0;
-          let cz = 0;
-          if (fc.kind === 'rect' || fc.kind === 'circle') {
-            cx = fc.cx;
-            cz = fc.cz;
-          } else if (fc.contours[0] && fc.contours[0].length > 0) {
-            for (const p of fc.contours[0]) {
-              cx += p[0];
-              cz += p[1];
+          let sumX = 0;
+          let sumZ = 0;
+          for (const fc of selectedCutouts) {
+            if (fc.kind === 'rect' || fc.kind === 'circle') {
+              sumX += fc.cx;
+              sumZ += fc.cz;
+            } else if (fc.contours[0] && fc.contours[0].length > 0) {
+              let cx = 0;
+              let cz = 0;
+              for (const p of fc.contours[0]) {
+                cx += p[0];
+                cz += p[1];
+              }
+              sumX += cx / fc.contours[0].length;
+              sumZ += cz / fc.contours[0].length;
             }
-            cx /= fc.contours[0].length;
-            cz /= fc.contours[0].length;
           }
-          refs.circlePivot.position.set(cx, foamState.foamHeight + 0.6, cz);
+          refs.circlePivot.position.set(
+            sumX / selectedCutouts.length,
+            foamState.foamHeight + 0.6,
+            sumZ / selectedCutouts.length
+          );
         }
         syncAttachment(refs.circlePivot, 'translate', true, true, true);
         refs.requestRender();
@@ -7261,6 +7655,11 @@ export function CompartmentDesignView({
                   {selection.ids.length} {selection.kind === 'face' ? 'faces' : 'edges'} selected
                 </span>
               )}
+              {selection?.kind === 'foam-cutout' && selection.ids.length > 1 && (
+                <span className="ml-2 px-1.5 py-0.5 rounded bg-cyan-100 text-cyan-900 font-semibold text-[10px]">
+                  {selection.ids.length} cutouts selected
+                </span>
+              )}
               {(mode === 'paper' || selection?.kind === 'foam-cutout') && activeSnapLabel && (
                 <span className="ml-2 px-1.5 py-0.5 rounded bg-[#2D5A47]/15 text-[#235443] font-mono font-semibold text-[10px]">
                   Snap: {activeSnapLabel}
@@ -7273,8 +7672,8 @@ export function CompartmentDesignView({
                       ? 'Non-destructive draft locked. Click "Confirmed (Unlock)" to revise cutouts or topology.'
                       : PAPER_TOOLS.find((t) => t.id === tool)?.shortHint
                     : selection?.kind === 'foam-cutout'
-                      ? 'Drag X/Z arrows to reposition cutout · Drag Y arrow up/down to adjust pocket depth'
-                      : 'Click any cutout to show its 3D Move gizmo (X/Z position, Y depth) or add Rect/Circle cutouts')}
+                      ? 'Drag X/Z to move · Y for depth · Shift+Click multi-select · Hold Ctrl to snap vertex, edge (0, 1/4, 1/2, 3/4, 1), & face axis'
+                      : 'Click cutout for 3D Move gizmo · Shift+Click to multi-select · Hold Ctrl while moving to snap')}
               </span>
             </div>
             {importError && (
@@ -11063,7 +11462,7 @@ export function CompartmentDesignView({
                         label: `Rect ${foamState.cutouts.length + 1}`,
                       };
                       commitFoamState({ ...foamState, cutouts: [...foamState.cutouts, c] });
-                      setSelection({ kind: 'foam-cutout', id: c.id }, true);
+                      setSelection({ kind: 'foam-cutout', ids: [c.id] }, true);
                     }}
                     className="inline-flex items-center justify-center gap-1.5 py-2 px-2 text-xs font-semibold text-[#1e3521] bg-[#e6f0e1] border border-[#478433]/40 hover:bg-[#c9dfc0] rounded cursor-pointer"
                   >
@@ -11083,7 +11482,7 @@ export function CompartmentDesignView({
                         label: `Circle ${foamState.cutouts.length + 1}`,
                       };
                       commitFoamState({ ...foamState, cutouts: [...foamState.cutouts, c] });
-                      setSelection({ kind: 'foam-cutout', id: c.id }, true);
+                      setSelection({ kind: 'foam-cutout', ids: [c.id] }, true);
                     }}
                     className="inline-flex items-center justify-center gap-1.5 py-2 px-2 text-xs font-semibold text-[#1e3521] bg-[#e6f0e1] border border-[#478433]/40 hover:bg-[#c9dfc0] rounded cursor-pointer"
                   >
@@ -11118,11 +11517,25 @@ export function CompartmentDesignView({
                     };
 
                     const isSelectedCutout =
-                      selection?.kind === 'foam-cutout' && selection.id === c.id;
+                      selection?.kind === 'foam-cutout' && selection.ids.includes(c.id);
+                    const toggleCutoutSelection = (shiftHeld: boolean) => {
+                      if (shiftHeld || multiSelectMode) {
+                        const prevIds = selection?.kind === 'foam-cutout' ? selection.ids : [];
+                        const nextIds = prevIds.includes(c.id)
+                          ? prevIds.filter((id) => id !== c.id)
+                          : [...prevIds, c.id];
+                        setSelection(
+                          nextIds.length > 0 ? { kind: 'foam-cutout', ids: nextIds } : null,
+                          true
+                        );
+                      } else {
+                        setSelection({ kind: 'foam-cutout', ids: [c.id] }, true);
+                      }
+                    };
                     return (
                     <div
                       key={c.id}
-                      onClick={() => setSelection({ kind: 'foam-cutout', id: c.id }, true)}
+                      onClick={(e) => toggleCutoutSelection(e.shiftKey)}
                       className={`p-2.5 border rounded space-y-1.5 text-[11px] cursor-pointer transition-colors ${
                         isSelectedCutout
                           ? 'bg-cyan-50/90 border-cyan-500 ring-1 ring-cyan-400/50'
@@ -11161,10 +11574,16 @@ export function CompartmentDesignView({
                             type="button"
                             onClick={(e) => {
                               e.stopPropagation();
-                              setSelection(
-                                isSelectedCutout ? null : { kind: 'foam-cutout', id: c.id },
-                                true
-                              );
+                              if (e.shiftKey || multiSelectMode) {
+                                toggleCutoutSelection(true);
+                              } else {
+                                setSelection(
+                                  isSelectedCutout && selection?.kind === 'foam-cutout' && selection.ids.length === 1
+                                    ? null
+                                    : { kind: 'foam-cutout', ids: [c.id] },
+                                  true
+                                );
+                              }
                             }}
                             title="Show 3D Move Gizmo (X/Z position, Y pocket depth)"
                             className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold border cursor-pointer ${
@@ -11205,7 +11624,13 @@ export function CompartmentDesignView({
                                 ...foamState,
                                 cutouts: foamState.cutouts.filter((x) => x.id !== c.id),
                               });
-                              if (isSelectedCutout) setSelection(null);
+                              if (isSelectedCutout && selection?.kind === 'foam-cutout') {
+                                const remaining = selection.ids.filter((id) => id !== c.id);
+                                setSelection(
+                                  remaining.length > 0 ? { kind: 'foam-cutout', ids: remaining } : null,
+                                  true
+                                );
+                              }
                             }}
                             className="text-red-600 hover:text-red-800 cursor-pointer"
                           >

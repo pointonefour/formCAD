@@ -64,7 +64,7 @@ function cloneCompartmentSelection(
   sel?: CompartmentSelectionSnapshot
 ): CompartmentSelectionSnapshot {
   if (!sel) return null;
-  if (sel.kind === 'face' || sel.kind === 'edge') {
+  if (sel.kind === 'face' || sel.kind === 'edge' || sel.kind === 'foam-cutout') {
     return { kind: sel.kind, ids: [...sel.ids] };
   }
   return { ...sel };
@@ -76,7 +76,7 @@ function areCompartmentSelectionsEqual(
 ): boolean {
   if (a === b) return true;
   if (!a || !b || a.kind !== b.kind) return false;
-  if (a.kind === 'face' || a.kind === 'edge') {
+  if (a.kind === 'face' || a.kind === 'edge' || a.kind === 'foam-cutout') {
     if (b.kind !== a.kind || a.ids.length !== b.ids.length) return false;
     return a.ids.every((id, i) => id === b.ids[i]);
   }
@@ -88,6 +88,10 @@ function sanitizeRestoredSelection(
 ): CompartmentSelectionSnapshot {
   const sel = snap.selection ?? null;
   if (!sel) return null;
+  if (sel.kind === 'foam-cutout') {
+    const validIds = sel.ids.filter((id) => snap.foamState.cutouts.some((c) => c.id === id));
+    return validIds.length > 0 ? { kind: 'foam-cutout', ids: validIds } : null;
+  }
   const body =
     snap.paperBodies.find((b) => b.id === snap.activePaperBodyId) ??
     snap.paperBodies[0];
@@ -108,9 +112,6 @@ function sanitizeRestoredSelection(
   }
   if (sel.kind === 'slot') {
     return (body.mesh.slots ?? []).some((s) => s.id === sel.id) ? { ...sel } : null;
-  }
-  if (sel.kind === 'foam-cutout') {
-    return snap.foamState.cutouts.some((c) => c.id === sel.id) ? { ...sel } : null;
   }
   if (sel.kind === 'mesh') {
     return snap.importedMeshes.some((m) => m.id === sel.id) ? { ...sel } : null;

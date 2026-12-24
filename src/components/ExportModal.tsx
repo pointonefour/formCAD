@@ -1,10 +1,21 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Download, X, Copy, Check } from 'lucide-react';
-import { BoxParams, GeneratedDieline, LayerName, WrapDesignMap } from '../types/dieline';
+import { BoxParams, GeneratedDieline, LayerName, WrapDesignMap, WrapTargetId } from '../types/dieline';
 import { exportToDxf } from '../engine/dxfExporter';
 import { exportToSvg } from '../engine/svgExporter';
 import { exportToPdf, PdfDecodedImage } from '../engine/pdfExporter';
-import { exportToGlb, exportToObj, Model3DScale } from '../engine/model3dExporter';
+import {
+  BakedBoardTextures,
+  BakedWrapTextures,
+  bakeBoardPbrTextures,
+  bakeWrapTexturesForGlb,
+  exportToGlb,
+  exportToObj,
+  GlbAnimationMode,
+  Model3DScale,
+} from '../engine/model3dExporter';
+import { getAvailableWrapTargets } from '../engine/wrapUvEngine';
+import { loadInitialStudioSettings, WrapTextureRes } from './StudioSceneControls';
 import { CollapsiblePanel } from './ui/CollapsiblePanel';
 
 export type ExportFormat = 'pdf' | 'dxf' | 'svg' | 'glb' | 'obj';
@@ -69,6 +80,14 @@ export function ExportModal({
   const [decodedImages, setDecodedImages] = useState<Map<string, PdfDecodedImage>>(() => new Map());
   const [foldPreset, setFoldPreset] = useState<FoldPreset>('100');
   const [scaleMode, setScaleMode] = useState<Model3DScale>('meters');
+  const [include3DWrapPbr, setInclude3DWrapPbr] = useState<boolean>(true);
+  const [glbWrapRes, setGlbWrapRes] = useState<WrapTextureRes>(() => loadInitialStudioSettings().wrapResolution);
+  const [glbAnimMode, setGlbAnimMode] = useState<GlbAnimationMode>('none');
+  const [glbAnimDuration, setGlbAnimDuration] = useState<number>(4);
+  const [bakedWraps, setBakedWraps] = useState<Map<WrapTargetId, BakedWrapTextures> | undefined>(undefined);
+  const [bakedBoard, setBakedBoard] = useState<BakedBoardTextures | null>(null);
+  const [isBaking3D, setIsBaking3D] = useState<boolean>(false);
+  const [studioSurface, setStudioSurface] = useState(() => loadInitialStudioSettings());
   const [selectedLayers, setSelectedLayers] = useState<Set<LayerName>>(
     () =>
       new Set<LayerName>([
@@ -92,6 +111,9 @@ export function ExportModal({
     if (isOpen) {
       setExportTarget(initialTarget);
       setSelectedCompartmentSheetId('all');
+      const latestStudio = loadInitialStudioSettings();
+      setStudioSurface(latestStudio);
+      setGlbWrapRes(latestStudio.wrapResolution);
     }
   }, [isOpen, initialFormat, initialTarget]);
 
@@ -187,6 +209,47 @@ export function ExportModal({
 
   const is3D = format === 'glb' || format === 'obj';
 
+  // Bake wrap artwork (with uploaded photos & image adjustments) + 3D Assembly surface PBR maps for GLB
+  useEffect(() => {
+    if (!isOpen || format !== 'glb' || !include3DWrapPbr) {
+      setBakedWraps(undefined);
+      setBakedBoard(null);
+      setIsBaking3D(false);
+      return;
+    }
+
+    let cancelled = false;
+    setIsBaking3D(true);
+    const surfaceSettings = {
+      paperSheen: studioSurface.paperSheen,
+      printGloss: studioSurface.printGloss,
+      printRoughness: studioSurface.printRoughness,
+      printRelief: studioSurface.printRelief,
+      wrapResolution: glbWrapRes,
+    };
+
+    const wrapPromise = wrapDesigns
+      ? bakeWrapTexturesForGlb(params, wrapDesigns, surfaceSettings)
+      : Promise.resolve(new Map<WrapTargetId, BakedWrapTextures>());
+    const boardPromise = bakeBoardPbrTextures();
+
+    Promise.all([wrapPromise, boardPromise])
+      .then(([wraps, board]) => {
+        if (cancelled) return;
+        setBakedWraps(wraps);
+        setBakedBoard(board);
+        setIsBaking3D(false);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setIsBaking3D(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, format, include3DWrapPbr, params, wrapDesigns, studioSurface, glbWrapRes]);
+
   const targetFold = useMemo(() => {
     if (foldPreset === 'current') return Math.max(0, Math.min(100, currentSimProgress));
     return Number(foldPreset);
@@ -261,13 +324,58 @@ export function ExportModal({
 
   const glbResult = useMemo(() => {
     if (!isOpen || format !== 'glb') return null;
-    return exportToGlb(params, targetFold, scaleMode);
-  }, [isOpen, format, params, targetFold, scaleMode]);
+    return exportToGlb(params, {
+      simProgress: targetFold,
+      scaleMode,
+      wrapDesigns,
+      includeWrapArtwork: include3DWrapPbr,
+      surfaceSettings: {
+        paperSheen: studioSurface.paperSheen,
+        printGloss: studioSurface.printGloss,
+        printRoughness: studioSurface.printRoughness,
+        printRelief: studioSurface.printRelief,
+        wrapResolution: glbWrapRes,
+      },
+      prebakedWraps: bakedWraps,
+      prebakedBoard: bakedBoard,
+      animationMode: glbAnimMode,
+      animationDurationSec: glbAnimDuration,
+      animationFps: 24,
+    });
+  }, [
+    isOpen,
+    format,
+    params,
+    targetFold,
+    scaleMode,
+    wrapDesigns,
+    include3DWrapPbr,
+    studioSurface,
+    glbWrapRes,
+    bakedWraps,
+    bakedBoard,
+    glbAnimMode,
+    glbAnimDuration,
+  ]);
 
   const objResult = useMemo(() => {
     if (!isOpen || format !== 'obj') return null;
-    return exportToObj(params, targetFold, scaleMode);
-  }, [isOpen, format, params, targetFold, scaleMode]);
+    return exportToObj(params, {
+      simProgress: targetFold,
+      scaleMode,
+      wrapDesigns,
+      includeWrapArtwork: include3DWrapPbr,
+    });
+  }, [isOpen, format, params, targetFold, scaleMode, wrapDesigns, include3DWrapPbr]);
+
+  const wrapTargetSummaries = useMemo(() => {
+    if (!wrapDesigns) return [];
+    return getAvailableWrapTargets(params.style).map((t) => {
+      const d = wrapDesigns[t.id];
+      const photos = d ? d.elements.filter((e) => e.kind === 'image').length : 0;
+      return { id: t.id, label: t.label, finish: d?.paperFinish ?? 'matte', photos };
+    });
+  }, [params.style, wrapDesigns]);
 
   if (!isOpen) return null;
 
@@ -294,9 +402,13 @@ export function ExportModal({
       ? 'all-compartments-separated'
       : 'compartment-insert';
   const targetSuffix = exportTarget === 'compartment' ? compartmentSlug : params.style;
-  const fileName = `${fileSlug}-${targetSuffix}-${
-    is3D ? `fold${Math.round(targetFold)}` : drawingMode
-  }.${format}`;
+  const animSuffix =
+    format === 'glb' && glbAnimMode !== 'none'
+      ? `-${glbAnimMode}`
+      : is3D
+        ? `-fold${Math.round(targetFold)}`
+        : `-${drawingMode}`;
+  const fileName = `${fileSlug}-${targetSuffix}${animSuffix}.${format}`;
 
   const previewText =
     format === 'pdf'
@@ -319,7 +431,9 @@ export function ExportModal({
     format === 'pdf' && pdfResult
       ? `${pdfResult.pageWidthMm.toFixed(1)}×${pdfResult.pageHeightMm.toFixed(1)} mm · ${pdfResult.entityCount} vectors · ${kbSize} KB`
       : format === 'glb' && glbResult
-        ? `${glbResult.objectCount} objects · ${glbResult.triangleCount} tris · ${kbSize} KB`
+        ? `${glbResult.objectCount} objects · ${glbResult.triangleCount} tris · ${
+            isBaking3D ? 'baking PBR…' : `${kbSize} KB`
+          }`
         : format === 'obj' && objResult
           ? `${objResult.objectCount} objects · ${objResult.triangleCount} tris · ${kbSize} KB`
           : `${vectorResult?.entityCount ?? 0} entities · ${kbSize} KB`;
@@ -575,41 +689,160 @@ export function ExportModal({
 
             {is3D ? (
               <>
-                {/* Fold & Assembly State */}
-                <div>
-                  <span className="text-xs font-semibold text-[#1e3521] block mb-2">
-                    Fold &amp; Assembly State
-                  </span>
-                  <div className="grid grid-cols-1 gap-1.5">
-                    {(
-                      [
-                        { id: '100', label: '100% Assembled', desc: 'Closed production box ready for rendering' },
-                        {
-                          id: 'current',
-                          label: `Current 3D Sim (${Math.round(currentSimProgress)}%)`,
-                          desc: 'Matches active slider position in 3D Assembly',
-                        },
-                        { id: '72', label: '72% Flaps Tucked', desc: 'Glue flaps seated, lid hovering / open' },
-                        { id: '48', label: '48% Walls 90°', desc: 'Side walls folded upright before flap tuck' },
-                        { id: '0', label: '0% Flat Sheet', desc: 'Unfolded milled board blanks with thickness' },
-                      ] as Array<{ id: FoldPreset; label: string; desc: string }>
-                    ).map((opt) => (
-                      <button
-                        key={opt.id}
-                        type="button"
-                        onClick={() => setFoldPreset(opt.id)}
-                        className={`px-3 py-2 text-left rounded-lg border flex items-center justify-between transition-colors cursor-pointer ${
-                          foldPreset === opt.id
-                            ? 'bg-[#e6f0e1] border-[#2d4a32]/55 text-[#162a18]'
-                            : 'bg-[#ecf4e7]/90 border-[#478433]/38 text-[#2d4a32] hover:bg-[#c9dfc0]'
-                        }`}
-                      >
-                        <span className="text-xs font-semibold font-mono">{opt.label}</span>
-                        <span className="text-[11px] text-[#48664d] ml-2 truncate">{opt.desc}</span>
-                      </button>
-                    ))}
-                  </div>
+                {/* Wrap Artwork, Photos & Surface Finish PBR */}
+                <div className="p-3 rounded-lg border border-[#478433]/38 bg-[#ecf4e7]/88 space-y-2.5">
+                  <label className="flex items-start gap-2.5 text-xs cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={include3DWrapPbr}
+                      onChange={(e) => setInclude3DWrapPbr(e.target.checked)}
+                      className="mt-0.5 rounded border-[#478433]/42 accent-[#2b614e]"
+                    />
+                    <div className="min-w-0">
+                      <div className="font-semibold text-[#162a18]">
+                        Include Wrap Artwork, Photos &amp; Surface PBR
+                      </div>
+                      <div className="text-[11px] text-[#48664d]">
+                        {format === 'glb'
+                          ? 'Embeds wrap colors, edited photos, text, paper finish (normal + roughness), clearcoat gloss, ink relief, and paper sheen.'
+                          : 'Exports UV coordinates (vt) and material slots (usemtl) matching wrap surfaces.'}
+                      </div>
+                    </div>
+                  </label>
+
+                  {include3DWrapPbr && format === 'glb' && (
+                    <>
+                      <div className="flex items-center justify-between text-[11px] pt-1 border-t border-[#478433]/25">
+                        <span className="font-medium text-[#2d4a32]">Texture Resolution</span>
+                        <div className="flex gap-1">
+                          {([2048, 4096] as WrapTextureRes[]).map((res) => (
+                            <button
+                              key={res}
+                              type="button"
+                              onClick={() => setGlbWrapRes(res)}
+                              className={`px-2 py-0.5 rounded font-mono text-[10px] font-semibold border cursor-pointer ${
+                                glbWrapRes === res
+                                  ? 'bg-[#2b614e] text-white border-[#1f4839]'
+                                  : 'bg-[#e6f0e1] text-[#2d4a32] border-[#478433]/38 hover:bg-[#c9dfc0]'
+                              }`}
+                            >
+                              {res}px
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                      {wrapTargetSummaries.length > 0 && (
+                        <div className="flex flex-wrap gap-1.5 text-[10px] font-mono text-[#235443]">
+                          {wrapTargetSummaries.map((wt) => (
+                            <span
+                              key={wt.id}
+                              className="px-1.5 py-0.5 rounded bg-[#d9e9d3] border border-[#478433]/25"
+                            >
+                              {wt.id}: {wt.finish}
+                              {wt.photos > 0 ? ` · ${wt.photos} photo${wt.photos > 1 ? 's' : ''}` : ''}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                      <div className="text-[10px] text-[#48664d] font-mono">
+                        3D Assembly Surface: Sheen {studioSurface.paperSheen.toFixed(2)} · Gloss{' '}
+                        {studioSurface.printGloss.toFixed(2)} · Rough{' '}
+                        {studioSurface.printRoughness.toFixed(2)} · Relief{' '}
+                        {studioSurface.printRelief.toFixed(2)}
+                        {isBaking3D ? ' · Baking textures…' : ''}
+                      </div>
+                    </>
+                  )}
                 </div>
+
+                {/* Blender Animation (GLB only) */}
+                {format === 'glb' && (
+                  <div className="p-3 rounded-lg border border-[#478433]/38 bg-[#ecf4e7]/88 space-y-2">
+                    <span className="text-xs font-semibold text-[#1e3521] block">
+                      Blender Fold / Unfold Animation
+                    </span>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      {(
+                        [
+                          { id: 'none', label: 'Static Pose' },
+                          { id: 'unfold-fold', label: 'Unfold → Fold Loop' },
+                          { id: 'fold', label: 'Fold (0→100%)' },
+                          { id: 'unfold', label: 'Unfold (100→0%)' },
+                        ] as Array<{ id: GlbAnimationMode; label: string }>
+                      ).map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => setGlbAnimMode(opt.id)}
+                          className={`px-2 py-1.5 text-[11px] font-medium rounded-md border cursor-pointer transition-colors ${
+                            glbAnimMode === opt.id
+                              ? 'bg-[#2b614e] text-white border-[#1f4839]'
+                              : 'bg-[#e6f0e1] text-[#2d4a32] border-[#478433]/38 hover:bg-[#c9dfc0]'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                    {glbAnimMode !== 'none' && (
+                      <label className="block pt-1">
+                        <div className="flex items-center justify-between text-[11px] text-[#2d4a32] mb-1">
+                          <span>Duration (24 fps timeline)</span>
+                          <span className="font-mono font-semibold text-[#162a18]">
+                            {glbAnimDuration.toFixed(1)}s ({Math.round(glbAnimDuration * 24)} frames)
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          min={2}
+                          max={10}
+                          step={0.5}
+                          value={glbAnimDuration}
+                          onChange={(e) => setGlbAnimDuration(parseFloat(e.target.value))}
+                          className="w-full accent-[#2b614e] cursor-pointer"
+                        />
+                      </label>
+                    )}
+                  </div>
+                )}
+
+                {/* Fold & Assembly State (used for Static Pose / OBJ) */}
+                {(format !== 'glb' || glbAnimMode === 'none') && (
+                  <div>
+                    <span className="text-xs font-semibold text-[#1e3521] block mb-2">
+                      Fold &amp; Assembly State
+                    </span>
+                    <div className="grid grid-cols-1 gap-1.5">
+                      {(
+                        [
+                          { id: '100', label: '100% Assembled', desc: 'Closed production box ready for rendering' },
+                          {
+                            id: 'current',
+                            label: `Current 3D Sim (${Math.round(currentSimProgress)}%)`,
+                            desc: 'Matches active slider position in 3D Assembly',
+                          },
+                          { id: '72', label: '72% Flaps Tucked', desc: 'Glue flaps seated, lid hovering / open' },
+                          { id: '48', label: '48% Walls 90°', desc: 'Side walls folded upright before flap tuck' },
+                          { id: '0', label: '0% Flat Sheet', desc: 'Unfolded milled board blanks with thickness' },
+                        ] as Array<{ id: FoldPreset; label: string; desc: string }>
+                      ).map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => setFoldPreset(opt.id)}
+                          className={`px-3 py-2 text-left rounded-lg border flex items-center justify-between transition-colors cursor-pointer ${
+                            foldPreset === opt.id
+                              ? 'bg-[#e6f0e1] border-[#2d4a32]/55 text-[#162a18]'
+                              : 'bg-[#ecf4e7]/90 border-[#478433]/38 text-[#2d4a32] hover:bg-[#c9dfc0]'
+                          }`}
+                        >
+                          <span className="text-xs font-semibold font-mono">{opt.label}</span>
+                          <span className="text-[11px] text-[#48664d] ml-2 truncate">{opt.desc}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
 
                 {/* Blender Import Scale */}
                 <div>
@@ -647,7 +880,10 @@ export function ExportModal({
                         ? 'File → Import → glTF 2.0 (.glb/.gltf)'
                         : 'File → Import → Wavefront (.obj)'}
                     </span>
-                    . Grouped components (tray, lid, neck, glue flaps) and flat-shaded cardboard faces are preserved automatically.
+                    .{' '}
+                    {format === 'glb'
+                      ? 'Embedded photos, Principled BSDF sheen/clearcoat/normal maps, window film, and fold animation keyframes import automatically (press Space to play).'
+                      : 'Grouped components and UV coordinates are preserved automatically.'}
                   </p>
                 </div>
               </>
@@ -794,7 +1030,7 @@ export function ExportModal({
                 {inspectionMeta}
               </span>
             </div>
-            <pre className="flex-1 min-h-[240px] max-h-[380px] p-3 bg-[#13221c] text-[#162a18] font-mono text-[11px] leading-relaxed rounded-lg border border-[#478433]/30 overflow-auto">
+            <pre className="flex-1 min-h-[240px] max-h-[380px] p-3 bg-[#13221c] text-[#cde8d2] font-mono text-[11px] leading-relaxed rounded-lg border border-[#478433]/30 overflow-auto">
               {previewText.slice(0, 3500)}
               {previewText.length > 3500 ? '\n... (truncated preview)' : ''}
             </pre>
@@ -831,11 +1067,16 @@ export function ExportModal({
           </button>
           <button
             type="button"
+            disabled={format === 'glb' && isBaking3D}
             onClick={handleDownload}
-            className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[#2b614e] hover:bg-[#225040] rounded-lg transition-colors cursor-pointer shadow-xs"
+            className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[#2b614e] hover:bg-[#225040] disabled:opacity-60 rounded-lg transition-colors cursor-pointer shadow-xs"
           >
             <Download className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>Download {format.toUpperCase()}</span>
+            <span>
+              {format === 'glb' && isBaking3D
+                ? 'Baking PBR Textures…'
+                : `Download ${format.toUpperCase()}`}
+            </span>
           </button>
         </div>
       </div>

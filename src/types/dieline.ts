@@ -490,7 +490,7 @@ export type CompartmentSelectionSnapshot =
   | { kind: 'circle'; id: string }
   | { kind: 'rect'; id: string }
   | { kind: 'slot'; id: string }
-  | { kind: 'foam-cutout'; id: string }
+  | { kind: 'foam-cutout'; ids: string[] }
   | { kind: 'mesh'; id: string }
   | null;
 
