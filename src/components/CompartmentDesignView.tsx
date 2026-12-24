@@ -158,7 +158,10 @@ import {
 } from '../utils/threeAaComposer';
 import {
   bakeFoamCutoutArray,
+  buildCircleContour,
   buildFoamBooleanTiers,
+  buildRoundedRectContour,
+  expandFoamCutoutInstances,
   extractExactPlaneIntersectionContours,
   extractMeshSdfCutouts,
   extractSdfContoursFromTriangles,
@@ -745,6 +748,8 @@ export function CompartmentDesignView({
   commitPaperMeshRef.current = commitPaperMesh;
   const onChangePaperMeshRef = useRef(onChangePaperMesh);
   onChangePaperMeshRef.current = onChangePaperMesh;
+  const onChangeFoamStateRef = useRef(onChangeFoamState);
+  onChangeFoamStateRef.current = onChangeFoamState;
 
   // Keep movePivot, circlePivot & mesh snapshots synced during TransformControls dragging
   const moveStartSnapshotRef = useRef<{
@@ -766,6 +771,15 @@ export function CompartmentDesignView({
     kind: 'circle' | 'rect';
     startPivotPos: THREE.Vector3;
     startCenter: [number, number, number];
+  } | null>(null);
+  const foamCutoutStartSnapshotRef = useRef<{
+    baseSnapshot: CompartmentHistorySnapshot;
+    baseFoamState: FoamDesignState;
+    cutoutId: string;
+    startPivotPos: THREE.Vector3;
+    startCenter: [number, number];
+    startCutDepth: number;
+    startContours?: Array<Array<[number, number]>>;
   } | null>(null);
   const meshStartSnapshotRef = useRef<{
     baseSnapshot: CompartmentHistorySnapshot;
@@ -1258,9 +1272,26 @@ export function CompartmentDesignView({
 
     let pendingPaperState: CompartmentMeshState | null = null;
     let paperCommitRaf = 0;
+    let pendingFoamState: FoamDesignState | null = null;
+    let foamCommitRaf = 0;
     let sliceDragTimer: ReturnType<typeof setTimeout> | null = null;
     let lastSliceDragTick = 0;
     let lastShadowDragTick = 0;
+
+    const getFoamCutoutCenterXZ = (c: FoamCutout): [number, number] => {
+      if (c.kind === 'rect' || c.kind === 'circle') {
+        return [c.cx, c.cz];
+      }
+      const first = c.contours[0];
+      if (!first || first.length === 0) return [0, 0];
+      let sx = 0;
+      let sz = 0;
+      for (const p of first) {
+        sx += p[0];
+        sz += p[1];
+      }
+      return [sx / first.length, sz / first.length];
+    };
 
     const flushPendingPaperCommit = () => {
       if (paperCommitRaf) {
@@ -1287,6 +1318,31 @@ export function CompartmentDesignView({
       });
     };
 
+    const flushPendingFoamCommit = () => {
+      if (foamCommitRaf) {
+        cancelAnimationFrame(foamCommitRaf);
+        foamCommitRaf = 0;
+      }
+      if (pendingFoamState) {
+        const commitState = pendingFoamState;
+        pendingFoamState = null;
+        onChangeFoamStateRef.current(commitState);
+      }
+    };
+
+    const scheduleFoamCommit = (next: FoamDesignState) => {
+      pendingFoamState = next;
+      if (foamCommitRaf) return;
+      foamCommitRaf = requestAnimationFrame(() => {
+        foamCommitRaf = 0;
+        if (pendingFoamState) {
+          const commitState = pendingFoamState;
+          pendingFoamState = null;
+          onChangeFoamStateRef.current(commitState);
+        }
+      });
+    };
+
     transform.addEventListener('dragging-changed', (ev) => {
       orbit.enabled = !ev.value;
       const dragging = Boolean(ev.value);
@@ -1297,6 +1353,7 @@ export function CompartmentDesignView({
 
       if (!dragging) {
         flushPendingPaperCommit();
+        flushPendingFoamCommit();
         disposeGroup(snapMarkerGroup);
         setActiveSnapLabelSafe('');
       }
@@ -1380,6 +1437,40 @@ export function CompartmentDesignView({
       } else if (!dragging && circleStartSnapshotRef.current) {
         const snap = circleStartSnapshotRef.current;
         circleStartSnapshotRef.current = null;
+        onPushHistoryRef.current(snap.baseSnapshot);
+        invalidateShadows();
+      }
+
+      if (dragging && sel?.kind === 'foam-cutout') {
+        const curF = foamStateRef.current.cutouts.find((c) => c.id === sel.id);
+        if (curF) {
+          const clonedFoam: FoamDesignState = {
+            ...foamStateRef.current,
+            cutouts: foamStateRef.current.cutouts.map((c) =>
+              c.id === curF.id && c.kind === 'sdf'
+                ? {
+                    ...c,
+                    contours: c.contours.map((l) => l.map(([x, z]) => [x, z] as [number, number])),
+                  }
+                : { ...c }
+            ),
+          };
+          foamCutoutStartSnapshotRef.current = {
+            baseSnapshot: captureCurrentSnapshot(),
+            baseFoamState: clonedFoam,
+            cutoutId: curF.id,
+            startPivotPos: circlePivot.position.clone(),
+            startCenter: getFoamCutoutCenterXZ(curF),
+            startCutDepth: curF.cutDepth,
+            startContours:
+              curF.kind === 'sdf'
+                ? curF.contours.map((l) => l.map(([x, z]) => [x, z] as [number, number]))
+                : undefined,
+          };
+        }
+      } else if (!dragging && foamCutoutStartSnapshotRef.current) {
+        const snap = foamCutoutStartSnapshotRef.current;
+        foamCutoutStartSnapshotRef.current = null;
         onPushHistoryRef.current(snap.baseSnapshot);
         invalidateShadows();
       }
@@ -1534,6 +1625,48 @@ export function CompartmentDesignView({
                   : {}),
               });
         schedulePaperCommit(next);
+        requestRender();
+      } else if (sel?.kind === 'foam-cutout' && foamCutoutStartSnapshotRef.current) {
+        const snap = foamCutoutStartSnapshotRef.current;
+        const step = snapTargetsRef.current.grid && snapMmRef.current > 0 ? snapMmRef.current : 0;
+        const snapVal = (v: number) => (step > 0 ? Math.round(v / step) * step : v);
+        const rawDx = circlePivot.position.x - snap.startPivotPos.x;
+        const rawDy = circlePivot.position.y - snap.startPivotPos.y;
+        const rawDz = circlePivot.position.z - snap.startPivotPos.z;
+        const nextCx = Number(snapVal(snap.startCenter[0] + rawDx).toFixed(2));
+        const nextCz = Number(snapVal(snap.startCenter[1] + rawDz).toFixed(2));
+        const dx = nextCx - snap.startCenter[0];
+        const dz = nextCz - snap.startCenter[1];
+        const foamH = snap.baseFoamState.foamHeight;
+        // Dragging Y down deepens the pocket; dragging Y up raises/shallows it
+        const nextDepth = Number(
+          Math.max(1, Math.min(foamH, snapVal(snap.startCutDepth - rawDy))).toFixed(1)
+        );
+        if (step > 0) {
+          setActiveSnapLabelSafe(`Grid ${step} mm · X ${nextCx.toFixed(1)} · Z ${nextCz.toFixed(1)} · D ${nextDepth.toFixed(1)}`);
+        } else {
+          setActiveSnapLabelSafe(`X ${nextCx.toFixed(1)} · Z ${nextCz.toFixed(1)} · D ${nextDepth.toFixed(1)}`);
+        }
+        const nextFoam: FoamDesignState = {
+          ...snap.baseFoamState,
+          cutouts: snap.baseFoamState.cutouts.map((c) => {
+            if (c.id !== snap.cutoutId) return c;
+            if (c.kind === 'rect' || c.kind === 'circle') {
+              return { ...c, cx: nextCx, cz: nextCz, cutDepth: nextDepth };
+            }
+            return {
+              ...c,
+              cutDepth: nextDepth,
+              contours: (snap.startContours ?? c.contours).map((loop) =>
+                loop.map(([x, z]): [number, number] => [
+                  Number((x + dx).toFixed(3)),
+                  Number((z + dz).toFixed(3)),
+                ])
+              ),
+            };
+          }),
+        };
+        scheduleFoamCommit(nextFoam);
         requestRender();
       } else if (sel?.kind === 'mesh') {
         const rec = loadedMeshes.get(sel.id);
@@ -3675,11 +3808,27 @@ export function CompartmentDesignView({
         faceHitsAll[0]?.distance ?? Infinity
       );
 
-      // Check imported reference meshes (allow mesh pick in foam mode, or in unlocked select tool when mesh is clearly closer or outside paper)
+      // Check imported reference meshes & foam cutout handles in foam mode (or unlocked select tool in paper mode)
+      const foamCutoutHits =
+        modeRef.current === 'foam'
+          ? raycaster.intersectObjects(
+              foamGroup.children.filter((c) => c.userData.kind === 'foam-cutout'),
+              false
+            )
+          : [];
       const importedHits =
         modeRef.current === 'foam' || (!lockRefMeshesRef.current && toolRef.current === 'select' && !additive)
           ? raycaster.intersectObjects(importedGroup.children, true)
           : [];
+      if (
+        modeRef.current === 'foam' &&
+        foamCutoutHits.length > 0 &&
+        (importedHits.length === 0 || foamCutoutHits[0].distance <= importedHits[0].distance + 1.0)
+      ) {
+        const hitId = foamCutoutHits[0].object.userData.id as string;
+        setSelection({ kind: 'foam-cutout', id: hitId }, true);
+        return;
+      }
       if (
         importedHits.length > 0 &&
         (modeRef.current === 'foam' ||
@@ -3697,7 +3846,7 @@ export function CompartmentDesignView({
       }
 
       if (modeRef.current !== 'paper') {
-        if (importedHits.length === 0) setSelection(null, true);
+        if (importedHits.length === 0 && foamCutoutHits.length === 0) setSelection(null, true);
         return;
       }
 
@@ -4916,8 +5065,65 @@ export function CompartmentDesignView({
       refs.foamGroup.add(fallbackMesh);
     }
 
+    // Add invisible raycastable top-plane pick meshes + crisp selection rim outlines for every foam cutout
+    const hitMat = new THREE.MeshBasicMaterial({
+      color: 0x38bdf8,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const selLineMat = new THREE.LineBasicMaterial({
+      color: 0x06b6d4,
+      depthTest: false,
+      transparent: true,
+      opacity: 0.95,
+    });
+    const selectedFoamCutoutId = selection?.kind === 'foam-cutout' ? selection.id : null;
+
+    for (const c of foamState.cutouts) {
+      const isSelected = selectedFoamCutoutId === c.id;
+      const instances = expandFoamCutoutInstances(c);
+      for (const inst of instances) {
+        const rawLoops: Array<Array<[number, number]>> =
+          c.kind === 'rect'
+            ? [buildRoundedRectContour(c.cx + inst.dx, c.cz + inst.dz, c.width, c.depth, c.cornerRadius)]
+            : c.kind === 'circle'
+              ? [buildCircleContour(c.cx + inst.dx, c.cz + inst.dz, c.radius, 36)]
+              : c.contours.map((loop) => loop.map(([x, z]) => [x + inst.dx, z + inst.dz] as [number, number]));
+
+        for (const pts of rawLoops) {
+          if (pts.length < 3) continue;
+          const shape = new THREE.Shape();
+          pts.forEach(([px, pz], idx) => {
+            if (idx === 0) shape.moveTo(px, -pz);
+            else shape.lineTo(px, -pz);
+          });
+          shape.closePath();
+          const hitGeom = new THREE.ShapeGeometry(shape);
+          hitGeom.rotateX(-Math.PI / 2);
+          const hitMesh = new THREE.Mesh(hitGeom, hitMat);
+          hitMesh.position.y = foamH + 0.15;
+          hitMesh.userData = { kind: 'foam-cutout', id: c.id, sharedMat: true };
+          refs.foamGroup.add(hitMesh);
+
+          if (isSelected) {
+            const ringPts = pts.map(([px, pz]) => new THREE.Vector3(px, foamH + 0.35, pz));
+            ringPts.push(ringPts[0].clone());
+            const ringLine = new THREE.Line(
+              new THREE.BufferGeometry().setFromPoints(ringPts),
+              selLineMat
+            );
+            ringLine.renderOrder = 32;
+            ringLine.userData = { sharedMat: true };
+            refs.foamGroup.add(ringLine);
+          }
+        }
+      }
+    }
+
     refs.invalidateShadows();
-  }, [mode, foamState, cavity]);
+  }, [mode, foamState, cavity, selection]);
 
   /* ======================================================================== */
   /* Sync 3D Extrude Direction Gizmo (Triad + Arrow + Translucent Ghost)      */
@@ -5282,6 +5488,31 @@ export function CompartmentDesignView({
       }
     }
 
+    if (mode === 'foam' && selection?.kind === 'foam-cutout') {
+      const fc = foamState.cutouts.find((c) => c.id === selection.id);
+      if (fc) {
+        if (!foamCutoutStartSnapshotRef.current) {
+          let cx = 0;
+          let cz = 0;
+          if (fc.kind === 'rect' || fc.kind === 'circle') {
+            cx = fc.cx;
+            cz = fc.cz;
+          } else if (fc.contours[0] && fc.contours[0].length > 0) {
+            for (const p of fc.contours[0]) {
+              cx += p[0];
+              cz += p[1];
+            }
+            cx /= fc.contours[0].length;
+            cz /= fc.contours[0].length;
+          }
+          refs.circlePivot.position.set(cx, foamState.foamHeight + 0.6, cz);
+        }
+        syncAttachment(refs.circlePivot, 'translate', true, true, true);
+        refs.requestRender();
+        return;
+      }
+    }
+
     if (mode === 'paper' && !paperMesh.isConfirmed && selection?.kind === 'circle') {
       const circle = paperMesh.cutouts.find((c) => c.id === selection.id);
       if (circle) {
@@ -5382,7 +5613,7 @@ export function CompartmentDesignView({
       refs.transform.detach();
       refs.requestRender();
     }
-  }, [mode, tool, selection, paperMesh, gizmoMode, extrudeDepthMm, edgeExtrudeDelta]);
+  }, [mode, tool, selection, paperMesh, foamState, gizmoMode, extrudeDepthMm, edgeExtrudeDelta]);
 
   /* ======================================================================== */
   /* Visible Mesh Helpers & Foreign 3D Importer (.GLB / .GLTF / .OBJ / .STL)  */
@@ -6438,7 +6669,8 @@ export function CompartmentDesignView({
       selection.kind === 'mesh' ||
       selection.kind === 'circle' ||
       selection.kind === 'rect' ||
-      selection.kind === 'slot'
+      selection.kind === 'slot' ||
+      selection.kind === 'foam-cutout'
     ) {
       return null;
     }
@@ -7029,7 +7261,7 @@ export function CompartmentDesignView({
                   {selection.ids.length} {selection.kind === 'face' ? 'faces' : 'edges'} selected
                 </span>
               )}
-              {mode === 'paper' && activeSnapLabel && (
+              {(mode === 'paper' || selection?.kind === 'foam-cutout') && activeSnapLabel && (
                 <span className="ml-2 px-1.5 py-0.5 rounded bg-[#2D5A47]/15 text-[#235443] font-mono font-semibold text-[10px]">
                   Snap: {activeSnapLabel}
                 </span>
@@ -7040,7 +7272,9 @@ export function CompartmentDesignView({
                     ? isConfirmed
                       ? 'Non-destructive draft locked. Click "Confirmed (Unlock)" to revise cutouts or topology.'
                       : PAPER_TOOLS.find((t) => t.id === tool)?.shortHint
-                    : 'Import a 3D product mesh for Convex Hull cutout or add Rect/Circle cutouts')}
+                    : selection?.kind === 'foam-cutout'
+                      ? 'Drag X/Z arrows to reposition cutout · Drag Y arrow up/down to adjust pocket depth'
+                      : 'Click any cutout to show its 3D Move gizmo (X/Z position, Y depth) or add Rect/Circle cutouts')}
               </span>
             </div>
             {importError && (
@@ -10829,6 +11063,7 @@ export function CompartmentDesignView({
                         label: `Rect ${foamState.cutouts.length + 1}`,
                       };
                       commitFoamState({ ...foamState, cutouts: [...foamState.cutouts, c] });
+                      setSelection({ kind: 'foam-cutout', id: c.id }, true);
                     }}
                     className="inline-flex items-center justify-center gap-1.5 py-2 px-2 text-xs font-semibold text-[#1e3521] bg-[#e6f0e1] border border-[#478433]/40 hover:bg-[#c9dfc0] rounded cursor-pointer"
                   >
@@ -10848,6 +11083,7 @@ export function CompartmentDesignView({
                         label: `Circle ${foamState.cutouts.length + 1}`,
                       };
                       commitFoamState({ ...foamState, cutouts: [...foamState.cutouts, c] });
+                      setSelection({ kind: 'foam-cutout', id: c.id }, true);
                     }}
                     className="inline-flex items-center justify-center gap-1.5 py-2 px-2 text-xs font-semibold text-[#1e3521] bg-[#e6f0e1] border border-[#478433]/40 hover:bg-[#c9dfc0] rounded cursor-pointer"
                   >
@@ -10881,8 +11117,18 @@ export function CompartmentDesignView({
                       });
                     };
 
+                    const isSelectedCutout =
+                      selection?.kind === 'foam-cutout' && selection.id === c.id;
                     return (
-                    <div key={c.id} className="p-2.5 border border-[#478433]/38 rounded bg-[#e6f0e1] space-y-1.5 text-[11px]">
+                    <div
+                      key={c.id}
+                      onClick={() => setSelection({ kind: 'foam-cutout', id: c.id }, true)}
+                      className={`p-2.5 border rounded space-y-1.5 text-[11px] cursor-pointer transition-colors ${
+                        isSelectedCutout
+                          ? 'bg-cyan-50/90 border-cyan-500 ring-1 ring-cyan-400/50'
+                          : 'bg-[#e6f0e1] border-[#478433]/38 hover:border-[#478433]/70'
+                      }`}
+                    >
                       <div className="flex items-center justify-between gap-1.5">
                         <div className="flex items-center gap-1.5 min-w-0 flex-1">
                           <input
@@ -10890,6 +11136,7 @@ export function CompartmentDesignView({
                             value={c.label}
                             placeholder="Name (e.g. product1)"
                             aria-label={`Foam cutout name ${c.id}`}
+                            onClick={(e) => e.stopPropagation()}
                             onFocus={armContinuousHistory}
                             onBlur={disarmContinuousHistory}
                             onChange={(e) => {
@@ -10912,7 +11159,27 @@ export function CompartmentDesignView({
                         <div className="flex items-center gap-1.5 shrink-0">
                           <button
                             type="button"
-                            onClick={() => {
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setSelection(
+                                isSelectedCutout ? null : { kind: 'foam-cutout', id: c.id },
+                                true
+                              );
+                            }}
+                            title="Show 3D Move Gizmo (X/Z position, Y pocket depth)"
+                            className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold border cursor-pointer ${
+                              isSelectedCutout
+                                ? 'bg-cyan-600 border-cyan-700 text-white'
+                                : 'bg-[#e6f0e1] border-[#478433]/38 text-[#243d28] hover:bg-[#c9dfc0]'
+                            }`}
+                          >
+                            <Move className="w-3 h-3" />
+                            <span>Move</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
                               if (!arr && !openFoamRepeatIds[c.id]) {
                                 armContinuousHistory();
                                 updateArray({ countX: 2, countZ: 1 });
@@ -10932,12 +11199,14 @@ export function CompartmentDesignView({
                           </button>
                           <button
                             type="button"
-                            onClick={() =>
+                            onClick={(e) => {
+                              e.stopPropagation();
                               commitFoamState({
                                 ...foamState,
                                 cutouts: foamState.cutouts.filter((x) => x.id !== c.id),
-                              })
-                            }
+                              });
+                              if (isSelectedCutout) setSelection(null);
+                            }}
                             className="text-red-600 hover:text-red-800 cursor-pointer"
                           >
                             <Trash2 className="w-3.5 h-3.5" />

@@ -109,6 +109,9 @@ function sanitizeRestoredSelection(
   if (sel.kind === 'slot') {
     return (body.mesh.slots ?? []).some((s) => s.id === sel.id) ? { ...sel } : null;
   }
+  if (sel.kind === 'foam-cutout') {
+    return snap.foamState.cutouts.some((c) => c.id === sel.id) ? { ...sel } : null;
+  }
   if (sel.kind === 'mesh') {
     return snap.importedMeshes.some((m) => m.id === sel.id) ? { ...sel } : null;
   }
