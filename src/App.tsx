@@ -189,6 +189,9 @@ export default function App() {
   const [thicknessJustChanged, setThicknessJustChanged] = useState(false);
   const [fitSignal, setFitSignal] = useState(0);
   const thicknessPulseTimerRef = useRef<number | null>(null);
+  const lastNonHomeViewRef = useRef<WorkspaceView>(
+    initialActiveProject?.lastActiveView ?? 'dieline'
+  );
 
   // Adjustable 3D preview pane width (middle StageDrawer compensates from 3D width so 2D stays intact)
   const splitContainerRef = useRef<HTMLDivElement>(null);
@@ -1567,13 +1570,22 @@ export default function App() {
         activeStage={activeStage}
         issueCount={validation.issues.length}
         projectName={params.partName}
+        hasActiveProject={Boolean(activeProject)}
         isHome={isHomeActive}
         isPhone={isPhone}
         onGoHome={() => {
+          if (activeView !== 'home') {
+            lastNonHomeViewRef.current = activeView;
+          }
           setActiveStage(null);
           setCommandOpen(false);
           setPendingProposal(null);
           setActiveView('home');
+        }}
+        onResumeProject={() => {
+          const target =
+            lastNonHomeViewRef.current !== 'home' ? lastNonHomeViewRef.current : 'dieline';
+          setActiveView(target);
         }}
         onSelectStage={(stage) => {
           if (activeView !== 'dieline') {
@@ -1601,6 +1613,8 @@ export default function App() {
         {isHomeActive && (
           <EmptyIntentView
             projects={projects}
+            activeProject={activeProject}
+            currentParams={params}
             importError={importError}
             isInterpreting={isInterpreting}
             clarification={clarification}
@@ -1612,6 +1626,12 @@ export default function App() {
             onCancelClarification={() => setClarification(null)}
             onOpenJsonFile={handleTriggerOpenJson}
             onOpenProject={handleSelectProject}
+            onResumeProject={() => {
+              const target =
+                lastNonHomeViewRef.current !== 'home' ? lastNonHomeViewRef.current : 'dieline';
+              setActiveView(target);
+            }}
+            onSelectTemplate={(tplParams) => handleNewProject(tplParams)}
           />
         )}
 

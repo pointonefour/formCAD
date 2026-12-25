@@ -220,12 +220,72 @@
   }
 }
 
+@keyframes fc-welcome-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 18px, 0) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes fc-logo-settle {
+  from {
+    opacity: 0;
+    transform: translate3d(0, -10px, 0) scale(0.92);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes fc-marquee-left {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  100% {
+    transform: translate3d(-50%, 0, 0);
+  }
+}
+
+@keyframes fc-marquee-right {
+  0% {
+    transform: translate3d(-50%, 0, 0);
+  }
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+}
+
 .animate-drawer-in {
   animation: fc-drawer-in 220ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .animate-fade-up {
   animation: fc-fade-up 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.animate-welcome-in {
+  opacity: 0;
+  animation: fc-welcome-in 620ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-logo-settle {
+  opacity: 0;
+  animation: fc-logo-settle 680ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.fc-marquee-track-left {
+  animation: fc-marquee-left var(--fc-marquee-duration, 64s) linear infinite;
+  will-change: transform;
+}
+
+.fc-marquee-track-right {
+  animation: fc-marquee-right var(--fc-marquee-duration, 72s) linear infinite;
+  will-change: transform;
 }
 
 .animate-crease-pulse {

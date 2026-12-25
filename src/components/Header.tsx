@@ -1,4 +1,4 @@
-import { Download, Search } from 'lucide-react';
+import { ArrowRight, Download, Search } from 'lucide-react';
 import { PROJECT_LOGO_URL } from '../engine/projectFile';
 import { WorkStage } from './StageDrawer';
 
@@ -16,9 +16,11 @@ interface HeaderProps {
   activeStage: WorkStage | null;
   issueCount: number;
   projectName?: string;
+  hasActiveProject?: boolean;
   isHome: boolean;
   isPhone?: boolean;
   onGoHome: () => void;
+  onResumeProject?: () => void;
   onSelectStage: (stage: WorkStage) => void;
   onSelectView: (view: WorkspaceView) => void;
   onOpenCommand: () => void;
@@ -37,9 +39,11 @@ export function Header({
   activeView,
   activeStage,
   issueCount,
+  hasActiveProject = false,
   isHome,
   isPhone = false,
   onGoHome,
+  onResumeProject,
   onSelectStage,
   onSelectView,
   onOpenCommand,
@@ -124,6 +128,15 @@ export function Header({
             >
               <Download className="w-3.5 h-3.5" aria-hidden="true" />
               <span>Export</span>
+            </button>
+          ) : hasActiveProject && onResumeProject ? (
+            <button
+              type="button"
+              onClick={onResumeProject}
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-[#fdfbf7] bg-[#5d4d38] hover:bg-[#493c2b] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <span>Resume project</span>
+              <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
             </button>
           ) : (
             <span className="text-xs text-[#736858] whitespace-nowrap shrink-0 hidden sm:inline">
