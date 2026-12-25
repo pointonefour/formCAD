@@ -268,7 +268,7 @@ export function StageDrawer({
               transform: isOpen ? 'translateX(0)' : 'translateX(16px)',
             }
           : {
-              transform: isOpen ? 'translate(0, 0)' : 'translateX(calc(100% + 24px))',
+              transform: isOpen ? 'translate3d(0, 0, 0)' : 'translate3d(0, 100%, 0)',
             }
       }
       className={
@@ -276,11 +276,16 @@ export function StageDrawer({
           ? `w-[336px] shrink-0 h-full bg-[#faf7f0] border-l border-[#d6ccb8] flex flex-col overflow-hidden fc-slide-drawer ${
               isOpen ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
             }`
-          : `fixed md:absolute right-0 md:right-3 bottom-0 md:bottom-3 top-auto md:top-3 w-full md:w-[340px] max-h-[72vh] md:max-h-none z-30 studio-panel rounded-t-2xl md:rounded-xl flex flex-col overflow-hidden fc-slide-drawer ${
+          : `fixed inset-x-0 bottom-0 w-full max-h-[74dvh] pb-[env(safe-area-inset-bottom)] z-50 studio-panel rounded-t-2xl border-b-0 flex flex-col overflow-hidden fc-slide-drawer ${
               isOpen ? 'opacity-100 visible pointer-events-auto' : 'opacity-0 invisible pointer-events-none'
             }`
       }
     >
+      {!embedded && (
+        <div className="pt-2 pb-1 flex justify-center shrink-0" aria-hidden="true">
+          <span className="w-10 h-1 rounded-full bg-[#d6ccb8]" />
+        </div>
+      )}
       {/* Stage Switcher Header */}
       <div className="px-4 py-3 border-b border-[#d6ccb8] flex items-center justify-between gap-2 shrink-0">
         <div className="flex items-center gap-1 p-0.5 bg-[#ebe4d5] rounded-lg" role="tablist">

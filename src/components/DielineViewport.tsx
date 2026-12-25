@@ -161,7 +161,16 @@ export function DielineViewport({
   });
 
   const [isPanning, setIsPanning] = useState(false);
-  const panStartRef = useRef<{ clientX: number; clientY: number; vbX: number; vbY: number } | null>(null);
+  const panStartRef = useRef<{ clientX: number; clientY: number; vbX: number; vbY: number; vbW: number; vbH: number } | null>(null);
+  const activePointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
+  const pinchStartRef = useRef<{
+    dist: number;
+    midX: number;
+    midY: number;
+    vb: { x: number; y: number; w: number; h: number };
+  } | null>(null);
+  const viewBoxRef = useRef(viewBox);
+  viewBoxRef.current = viewBox;
 
   const fitToViewport = useCallback(() => {
     const el = containerRef.current;
@@ -201,7 +210,7 @@ export function DielineViewport({
     fitSignal,
   ]);
 
-  // Keep dieline cleanly framed when split pane or window resizes
+  // Preserve user zoom & center when mobile browser bars / split panes resize; only fit on initial mount
   const lastSizeRef = useRef<{ w: number; h: number }>({ w: 0, h: 0 });
   useEffect(() => {
     const el = containerRef.current;
@@ -213,12 +222,25 @@ export function DielineViewport({
       const w = Math.round(entry.contentRect.width);
       const h = Math.round(entry.contentRect.height);
       if (w < 40 || h < 40) return;
-      if (Math.abs(w - lastSizeRef.current.w) <= 2 && Math.abs(h - lastSizeRef.current.h) <= 2) {
+      const prev = lastSizeRef.current;
+      if (Math.abs(w - prev.w) <= 2 && Math.abs(h - prev.h) <= 2) {
         return;
       }
       lastSizeRef.current = { w, h };
       if (rafId) cancelAnimationFrame(rafId);
-      rafId = requestAnimationFrame(() => fitToViewport());
+      rafId = requestAnimationFrame(() => {
+        if (prev.w === 0 || prev.h === 0) {
+          fitToViewport();
+        } else {
+          // Keep current zoom scale & center instead of snapping back to fit
+          setViewBox((vb) => {
+            const cx = vb.x + vb.w / 2;
+            const cy = vb.y + vb.h / 2;
+            const nextH = (vb.w * h) / w;
+            return { x: cx - vb.w / 2, y: cy - nextH / 2, w: vb.w, h: nextH };
+          });
+        }
+      });
     });
     ro.observe(el);
     return () => {
@@ -401,14 +423,67 @@ export function DielineViewport({
     };
   };
 
-  const handleWheel = (e: React.WheelEvent<SVGSVGElement>) => {
-    e.preventDefault();
-    const pt = toWorldPoint(e.clientX, e.clientY);
-    zoomBy(e.deltaY > 0 ? 1.12 : 0.89, pt.x, pt.y);
+  // Non-passive native wheel listener so trackpad pinch & wheel never hijack page zoom/scroll
+  useEffect(() => {
+    const svg = svgRef.current;
+    if (!svg) return;
+    const onNativeWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const rect = svg.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+      const vb = viewBoxRef.current;
+      const relX = (e.clientX - rect.left) / rect.width;
+      const relY = (e.clientY - rect.top) / rect.height;
+      const ptX = vb.x + relX * vb.w;
+      const ptY = vb.y + relY * vb.h;
+      const factor = e.deltaY > 0 ? 1.12 : 0.89;
+      zoomBy(factor, ptX, ptY);
+    };
+    svg.addEventListener('wheel', onNativeWheel, { passive: false });
+    return () => svg.removeEventListener('wheel', onNativeWheel);
+  }, [zoomBy]);
+
+  const beginPinchIfReady = () => {
+    if (activePointersRef.current.size !== 2) return;
+    const pts = Array.from(activePointersRef.current.values());
+    const dx = pts[1].x - pts[0].x;
+    const dy = pts[1].y - pts[0].y;
+    const dist = Math.max(8, Math.hypot(dx, dy));
+    const midX = (pts[0].x + pts[1].x) * 0.5;
+    const midY = (pts[0].y + pts[1].y) * 0.5;
+    pinchStartRef.current = {
+      dist,
+      midX,
+      midY,
+      vb: { ...viewBoxRef.current },
+    };
+    // Cancel any active single-finger pan or gizmo drag so fingers never fight each other
+    panStartRef.current = null;
+    setIsPanning(false);
+    if (gizmoDragRef.current) {
+      gizmoDragRef.current = null;
+      isDraggingGizmoRef.current = false;
+      setActiveGizmoId(null);
+    }
   };
 
   const handlePointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
-    if (e.button !== 0) return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    activePointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // Ignore capture errors on synthetic pointers
+    }
+
+    // Two-finger pinch-to-zoom takes immediate priority over measure/pan/gizmo
+    if (activePointersRef.current.size === 2) {
+      e.preventDefault();
+      beginPinchIfReady();
+      return;
+    }
+    if (activePointersRef.current.size > 2) return;
+
     if (measureActive && !readOnlyPhone) {
       const rawPt = toWorldPoint(e.clientX, e.clientY);
       const snapped = findSnapPoint(rawPt);
@@ -417,13 +492,16 @@ export function DielineViewport({
       setMeasureHover(null);
       return;
     }
-    e.currentTarget.setPointerCapture(e.pointerId);
+
+    const vb = viewBoxRef.current;
     setIsPanning(true);
     panStartRef.current = {
       clientX: e.clientX,
       clientY: e.clientY,
-      vbX: viewBox.x,
-      vbY: viewBox.y,
+      vbX: vb.x,
+      vbY: vb.y,
+      vbW: vb.w,
+      vbH: vb.h,
     };
   };
 
@@ -450,6 +528,40 @@ export function DielineViewport({
     const svg = svgRef.current;
     if (!svg) return;
     const rect = svg.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+
+    if (activePointersRef.current.has(e.pointerId)) {
+      activePointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    }
+
+    // Anchored two-finger pinch zoom + simultaneous pan (zero oscillation, fixed start snapshot)
+    if (activePointersRef.current.size >= 2 && pinchStartRef.current) {
+      const pts = Array.from(activePointersRef.current.values());
+      const dist = Math.max(8, Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y));
+      const midX = (pts[0].x + pts[1].x) * 0.5;
+      const midY = (pts[0].y + pts[1].y) * 0.5;
+      const start = pinchStartRef.current;
+      const scale = start.dist / dist;
+      const nextW = Math.min(9000, Math.max(35, start.vb.w * scale));
+      const nextH = (nextW / start.vb.w) * start.vb.h;
+
+      const startMidRelX = (start.midX - rect.left) / rect.width;
+      const startMidRelY = (start.midY - rect.top) / rect.height;
+      const worldAnchorX = start.vb.x + startMidRelX * start.vb.w;
+      const worldAnchorY = start.vb.y + startMidRelY * start.vb.h;
+
+      const curMidRelX = (midX - rect.left) / rect.width;
+      const curMidRelY = (midY - rect.top) / rect.height;
+
+      setViewBox({
+        x: worldAnchorX - curMidRelX * nextW,
+        y: worldAnchorY - curMidRelY * nextH,
+        w: nextW,
+        h: nextH,
+      });
+      return;
+    }
+
     const rawPt = toWorldPoint(e.clientX, e.clientY);
     let activePt = rawPt;
 
@@ -534,8 +646,8 @@ export function DielineViewport({
 
     if (isPanning && panStartRef.current) {
       const start = panStartRef.current;
-      const dxWorld = ((e.clientX - start.clientX) / rect.width) * viewBox.w;
-      const dyWorld = ((e.clientY - start.clientY) / rect.height) * viewBox.h;
+      const dxWorld = ((e.clientX - start.clientX) / rect.width) * start.vbW;
+      const dyWorld = ((e.clientY - start.clientY) / rect.height) * start.vbH;
       setViewBox((prev) => ({
         ...prev,
         x: start.vbX - dxWorld,
@@ -552,23 +664,41 @@ export function DielineViewport({
   };
 
   const handlePointerUp = (e: React.PointerEvent<SVGSVGElement>) => {
-    if (gizmoDragRef.current) {
-      try {
-        e.currentTarget.releasePointerCapture(e.pointerId);
-      } catch {
-        // Ignore if not captured
-      }
+    activePointersRef.current.delete(e.pointerId);
+    try {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    } catch {
+      // Ignore if not captured
+    }
+
+    if (activePointersRef.current.size < 2) {
+      pinchStartRef.current = null;
+    }
+
+    if (gizmoDragRef.current && activePointersRef.current.size === 0) {
       gizmoDragRef.current = null;
       isDraggingGizmoRef.current = false;
       setActiveGizmoId(null);
       return;
     }
-    if (isPanning) {
-      try {
-        e.currentTarget.releasePointerCapture(e.pointerId);
-      } catch {
-        // Ignore if not captured
-      }
+
+    // Smooth 2→1 finger handoff so lifting one finger never causes a jump
+    if (activePointersRef.current.size === 1) {
+      const [rem] = Array.from(activePointersRef.current.values());
+      const vb = viewBoxRef.current;
+      setIsPanning(true);
+      panStartRef.current = {
+        clientX: rem.x,
+        clientY: rem.y,
+        vbX: vb.x,
+        vbY: vb.y,
+        vbW: vb.w,
+        vbH: vb.h,
+      };
+      return;
+    }
+
+    if (isPanning || panStartRef.current) {
       setIsPanning(false);
       panStartRef.current = null;
     }
@@ -918,7 +1048,7 @@ export function DielineViewport({
   return (
     <div
       ref={containerRef}
-      className={`relative flex-1 min-w-0 min-h-0 h-full overflow-hidden select-none ${
+      className={`relative flex-1 min-w-0 min-h-0 h-full overflow-hidden select-none touch-none ${
         darkCanvas ? 'bg-[#1c1915]' : 'bg-[#f3eee3]'
       } ${isPreviewing ? 'ring-2 ring-inset ring-[#5d4d38]/60' : ''}`}
     >
@@ -936,7 +1066,6 @@ export function DielineViewport({
               : 'fc-cursor-grab'
         }`}
         viewBox={`${viewBox.x} ${viewBox.y} ${viewBox.w} ${viewBox.h}`}
-        onWheel={handleWheel}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
@@ -1787,8 +1916,35 @@ export function DielineViewport({
         </div>
       )}
 
-      {/* Ergonomic Floating Bottom Canvas Dock (thumb-reachable on tablet) */}
-      <div className="absolute bottom-3 left-1/2 -translate-x-1/2 z-20 max-w-[calc(100%-24px)]">
+      {/* Ergonomic Floating Bottom Canvas Dock (thumb-reachable on phone & tablet) */}
+      <div className="absolute bottom-3 left-1/2 -translate-x-1/2 z-20 max-w-[calc(100%-16px)] pb-[env(safe-area-inset-bottom)]">
+        {/* Layers popover rendered outside overflow-x-auto so it never clips on small screens */}
+        {layersMenuOpen && !readOnlyPhone && (
+          <div className="mb-2 mx-auto w-52 studio-panel rounded-xl p-1.5 space-y-0.5 z-30">
+            {LAYER_META.map((layer) => {
+              const active = visibleLayers.has(layer.id);
+              return (
+                <button
+                  key={layer.id}
+                  type="button"
+                  onClick={() => onToggleLayer(layer.id)}
+                  className="w-full px-2.5 py-2 rounded-md flex items-center justify-between text-xs hover:bg-[#f3eee3] transition-colors cursor-pointer"
+                >
+                  <span className="flex items-center gap-2">
+                    <span className={`w-2 h-2 rounded-full ${active ? layer.dot : 'bg-[#cbc0ab]'}`} />
+                    <span className={active ? 'text-[#252019] font-medium' : 'text-[#736858]'}>
+                      {layer.label}
+                    </span>
+                  </span>
+                  <span className="font-mono text-[10px] text-[#736858]">
+                    {active ? 'On' : 'Off'}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+
         <div className="studio-dock rounded-xl px-1.5 py-1.5 flex items-center gap-1 overflow-x-auto no-scrollbar">
           {!readOnlyPhone && (
             <>
@@ -1852,48 +2008,20 @@ export function DielineViewport({
                 <span className="hidden sm:inline">Measure</span>
               </button>
 
-              <div className="relative shrink-0">
-                <button
-                  type="button"
-                  onClick={() => setLayersMenuOpen((v) => !v)}
-                  aria-expanded={layersMenuOpen}
-                  title="Toggle CAD layers"
-                  className={`h-9 px-2.5 inline-flex items-center gap-1.5 text-xs font-medium rounded-lg whitespace-nowrap transition-colors cursor-pointer ${
-                    layersMenuOpen
-                      ? 'bg-[#ebe4d5] text-[#252019]'
-                      : 'text-[#544c40] hover:bg-[#ebe4d5] hover:text-[#252019]'
-                  }`}
-                >
-                  <Layers className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span className="hidden sm:inline">Layers</span>
-                </button>
-
-                {layersMenuOpen && (
-                  <div className="absolute bottom-11 left-0 w-48 studio-panel rounded-xl p-1.5 space-y-0.5 z-30">
-                    {LAYER_META.map((layer) => {
-                      const active = visibleLayers.has(layer.id);
-                      return (
-                        <button
-                          key={layer.id}
-                          type="button"
-                          onClick={() => onToggleLayer(layer.id)}
-                          className="w-full px-2.5 py-1.5 rounded-md flex items-center justify-between text-xs hover:bg-[#f3eee3] transition-colors cursor-pointer"
-                        >
-                          <span className="flex items-center gap-2">
-                            <span className={`w-2 h-2 rounded-full ${active ? layer.dot : 'bg-[#cbc0ab]'}`} />
-                            <span className={active ? 'text-[#252019] font-medium' : 'text-[#736858]'}>
-                              {layer.label}
-                            </span>
-                          </span>
-                          <span className="font-mono text-[10px] text-[#736858]">
-                            {active ? 'On' : 'Off'}
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
+              <button
+                type="button"
+                onClick={() => setLayersMenuOpen((v) => !v)}
+                aria-expanded={layersMenuOpen}
+                title="Toggle CAD layers"
+                className={`h-9 px-2.5 inline-flex items-center gap-1.5 text-xs font-medium rounded-lg whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                  layersMenuOpen
+                    ? 'bg-[#ebe4d5] text-[#252019]'
+                    : 'text-[#544c40] hover:bg-[#ebe4d5] hover:text-[#252019]'
+                }`}
+              >
+                <Layers className="w-3.5 h-3.5" aria-hidden="true" />
+                <span className="hidden sm:inline">Layers</span>
+              </button>
 
               <span className="w-px h-5 bg-[#d6ccb8] mx-0.5 shrink-0" aria-hidden="true" />
             </>

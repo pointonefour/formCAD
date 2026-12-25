@@ -33,12 +33,15 @@
     background-color: #f3eee3;
     color-scheme: light;
     font-feature-settings: "tnum" 0, "cv02" 1;
+    overscroll-behavior: none;
   }
 
   body {
     margin: 0;
     background-color: #f3eee3;
     color: #252019;
+    overscroll-behavior: none;
+    -webkit-tap-highlight-color: transparent;
   }
 
   h1, h2, h3, .font-display {

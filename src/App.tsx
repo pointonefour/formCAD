@@ -1468,7 +1468,7 @@ export default function App() {
 
   const handleInspectIssue = (issue: DielineIssue) => {
     setFocusedIssueId(issue.id);
-    if (!isPhone) setActiveStage('check');
+    setActiveStage('check');
   };
 
   const [customPresets, setCustomPresets] = useState<SavedPreset[]>(() => {
@@ -1555,7 +1555,7 @@ export default function App() {
   };
 
   return (
-    <div className="h-screen overflow-hidden flex flex-col bg-[#f3eee3] text-[#252019]">
+    <div className="h-dvh overflow-hidden flex flex-col bg-[#f3eee3] text-[#252019]">
       <input
         ref={fileInputRef}
         type="file"
@@ -1667,14 +1667,14 @@ export default function App() {
                   handleChangeParams({ ...latestDocSnapshotRef.current.params, ...patch }, recordUndo)
                 }
                 show3DPreview={show3DPreview}
-                onToggle3DPreview={() => setShow3DPreview((v) => !v)}
+                onToggle3DPreview={isPhone ? undefined : () => setShow3DPreview((v) => !v)}
                 wrapDesigns={wrapDesigns}
-                readOnlyPhone={isPhone}
+                readOnlyPhone={false}
               />
             </div>
 
-            {/* Middle Sliding Control Panel — compensates from 3D preview width */}
-            {!isPhone && (
+            {/* Control Panel: middle slide-in panel on desktop/tablet, bottom sheet on mobile */}
+            {!isPhone ? (
               <div
                 style={{ width: targetDrawerWidth }}
                 aria-hidden={!isStageDrawerOpen}
@@ -1701,6 +1701,33 @@ export default function App() {
                   embedded
                 />
               </div>
+            ) : (
+              <>
+                <div
+                  aria-hidden={!activeStage}
+                  onClick={() => setActiveStage(null)}
+                  className={`fixed inset-0 z-40 bg-[#252019]/28 fc-backdrop-fade ${
+                    activeStage ? 'opacity-100 visible pointer-events-auto' : 'opacity-0 invisible pointer-events-none'
+                  }`}
+                />
+                <StageDrawer
+                  stage={activeStage}
+                  params={params}
+                  scope={scope}
+                  dieline={dieline}
+                  issues={validation.issues}
+                  focusedIssueId={focusedIssueId}
+                  onSelectStage={setActiveStage}
+                  onChangeParams={(next) => handleChangeParams(next, true)}
+                  onChangeScope={setScope}
+                  onFocusIssue={(id) => setFocusedIssueId(id)}
+                  onOpenExport={() => {
+                    setActiveStage(null);
+                    setExportOpen(true);
+                  }}
+                  onDeleteProject={activeProjectId ? () => handleDeleteProject(activeProjectId) : undefined}
+                />
+              </>
             )}
 
             {/* Resizable Divider Handle between 2D/Panel and 3D Preview */}
@@ -1904,7 +1931,7 @@ export default function App() {
       </main>
 
       {/* Command Surface (⌘K) with Live Preview Diff & Clarifying Question */}
-      {!isHomeActive && !isPhone && (
+      {!isHomeActive && (
         <CommandSurface
           isOpen={commandOpen}
           isInterpreting={isInterpreting}
