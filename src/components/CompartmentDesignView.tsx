@@ -60,7 +60,9 @@ import {
 } from '../utils/cameraPrefs';
 import {
   createDepthMappedFloor,
+  createSceneBackgroundGradientTexture,
   DepthFloorHandle,
+  updateSceneBackgroundGradientTexture,
 } from '../utils/studioFloorShader';
 import {
   BoxParams,
@@ -725,6 +727,7 @@ export function CompartmentDesignView({
     rimLight: THREE.DirectionalLight;
     grid: THREE.GridHelper;
     depthFloor: DepthFloorHandle;
+    bgGradientTex: THREE.DataTexture;
     isSoftwareGl: boolean;
     boxGroup: THREE.Group;
     paperGroup: THREE.Group;
@@ -934,9 +937,13 @@ export function CompartmentDesignView({
 
     const initStudio = studioRef.current;
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(initStudio.bgColor);
+    const bgGradientTex = createSceneBackgroundGradientTexture(
+      initStudio.bgColor,
+      initStudio.bgColor2
+    );
+    scene.background = bgGradientTex;
     if (initStudio.fogEnabled) {
-      scene.fog = new THREE.Fog(initStudio.bgColor, 620, 1450);
+      scene.fog = new THREE.Fog(initStudio.bgColor2, 620, 1450);
     }
 
     const width = container.clientWidth || 800;
@@ -1061,7 +1068,8 @@ export function CompartmentDesignView({
 
     const depthFloor = createDepthMappedFloor(950);
     depthFloor.update({
-      bgHex: initStudio.bgColor,
+      color1Hex: initStudio.bgColor,
+      color2Hex: initStudio.bgColor2,
       keyAzimuthDeg: initStudio.keyAzimuthDeg,
       keyIntensity: initStudio.keyIntensity,
       ambientIntensity: initStudio.ambientIntensity,
@@ -1070,7 +1078,7 @@ export function CompartmentDesignView({
     });
     scene.add(depthFloor.mesh);
 
-    const initLightBg = isLightHexColor(initStudio.bgColor);
+    const initLightBg = isLightHexColor(initStudio.bgColor2);
     const grid = new THREE.GridHelper(
       600,
       30,
@@ -1272,6 +1280,7 @@ export function CompartmentDesignView({
       rimLight,
       grid,
       depthFloor,
+      bgGradientTex,
       isSoftwareGl,
       boxGroup,
       paperGroup,
@@ -4757,6 +4766,7 @@ export function CompartmentDesignView({
       Object.values(paperMaterials).forEach((m) => m.dispose());
       aaPipeline.dispose();
       sceneRefs.current?.depthFloor.dispose();
+      sceneRefs.current?.bgGradientTex.dispose();
       envTarget.dispose();
       renderer.dispose();
       if (renderer.domElement.parentNode === container) {
@@ -4788,8 +4798,12 @@ export function CompartmentDesignView({
     if (!refs) return;
     const { scene, renderer, hemi, ambient, keyLight, fillLight, rimLight, isSoftwareGl } = refs;
 
-    scene.background = new THREE.Color(studio.bgColor);
-    scene.fog = studio.fogEnabled ? new THREE.Fog(studio.bgColor, 620, 1450) : null;
+    updateSceneBackgroundGradientTexture(
+      refs.bgGradientTex,
+      studio.bgColor,
+      studio.bgColor2
+    );
+    scene.fog = studio.fogEnabled ? new THREE.Fog(studio.bgColor2, 620, 1450) : null;
     renderer.toneMappingExposure = studio.exposure;
     scene.environmentIntensity = studio.envIntensity;
 
@@ -4813,7 +4827,7 @@ export function CompartmentDesignView({
     fillLight.intensity = studio.fillIntensity;
     rimLight.intensity = studio.rimIntensity;
 
-    const lightBg = isLightHexColor(studio.bgColor);
+    const lightBg = isLightHexColor(studio.bgColor2);
     const oldGrid = refs.grid;
     const prevLight = Boolean(oldGrid.userData.isLightBg);
     if (prevLight !== lightBg) {
@@ -4837,7 +4851,8 @@ export function CompartmentDesignView({
     }
 
     refs.depthFloor.update({
-      bgHex: studio.bgColor,
+      color1Hex: studio.bgColor,
+      color2Hex: studio.bgColor2,
       keyAzimuthDeg: studio.keyAzimuthDeg,
       keyIntensity: studio.keyIntensity,
       ambientIntensity: studio.ambientIntensity,
@@ -7657,7 +7672,13 @@ export function CompartmentDesignView({
 
         {/* Center 3D CAD Column: Canvas Viewport + Bottom Viewport Controls Panel */}
         <div className="flex-1 flex flex-col min-h-[380px] min-w-0">
-          <div ref={viewportStageRef} className="relative flex-1 min-h-[340px] bg-[#35413b] overflow-hidden">
+          <div
+            ref={viewportStageRef}
+            className="relative flex-1 min-h-[340px] overflow-hidden"
+            style={{
+              background: `linear-gradient(180deg, ${studio.bgColor} 0%, ${studio.bgColor2} 100%)`,
+            }}
+          >
             <div ref={mountRef} className="absolute inset-0 overflow-hidden" />
 
           {/* Interactive 3D Camera Orientation Gizmo */}

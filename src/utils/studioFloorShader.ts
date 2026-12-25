@@ -5,7 +5,8 @@ export interface DepthFloorHandle {
   material: THREE.ShaderMaterial;
   geometry: THREE.CircleGeometry;
   update: (opts: {
-    bgHex: string;
+    color1Hex: string;
+    color2Hex: string;
     keyAzimuthDeg: number;
     keyIntensity: number;
     ambientIntensity: number;
@@ -15,43 +16,113 @@ export interface DepthFloorHandle {
   dispose: () => void;
 }
 
-const _bgColor = new THREE.Color();
+const _col1 = new THREE.Color();
+const _col2 = new THREE.Color();
 const _centerColor = new THREE.Color();
 const _midColor = new THREE.Color();
 const _edgeColor = new THREE.Color();
-const _hsl = { h: 0, s: 0, l: 0 };
+const _horizonColor = new THREE.Color();
+const _hsl1 = { h: 0, s: 0, l: 0 };
+const _hsl2 = { h: 0, s: 0, l: 0 };
 
 function computeFloorPalette(
-  bgHex: string,
+  color1Hex: string,
+  color2Hex: string,
   keyIntensity: number,
   ambientIntensity: number
 ) {
-  _bgColor.set(bgHex);
-  _bgColor.getHSL(_hsl);
-  const isLight = _hsl.l >= 0.45;
+  _col1.set(color1Hex);
+  _col2.set(color2Hex);
+  _col1.getHSL(_hsl1);
+  _col2.getHSL(_hsl2);
+
+  const isLight1 = _hsl1.l >= 0.45;
   const lightBoost = THREE.MathUtils.clamp(
-    0.72 + keyIntensity * 0.14 + ambientIntensity * 0.1,
-    0.65,
-    1.18
+    0.76 + keyIntensity * 0.14 + ambientIntensity * 0.1,
+    0.68,
+    1.16
   );
 
-  if (isLight) {
-    // Near the box: crisp warm lifted studio pool; farther out: visibly drops in light value
-    _centerColor.setHSL(_hsl.h, Math.min(0.28, _hsl.s * 0.72), Math.min(0.985, (_hsl.l + 0.085) * lightBoost));
-    _midColor.setHSL(_hsl.h, Math.min(0.32, _hsl.s * 0.96 + 0.02), Math.max(0.56, _hsl.l - 0.13));
-    _edgeColor.setHSL(_hsl.h, Math.min(0.36, _hsl.s + 0.04), Math.max(0.28, _hsl.l - 0.34));
-  } else {
-    // Dark cyclorama: luminous warm pool beneath box decaying smoothly into deep studio shadow
-    _centerColor.setHSL(_hsl.h, Math.min(0.24, _hsl.s * 0.8 + 0.03), Math.min(0.46, (_hsl.l + 0.19) * lightBoost));
-    _midColor.setHSL(_hsl.h, Math.min(0.26, _hsl.s + 0.02), Math.max(0.05, _hsl.l - 0.03));
-    _edgeColor.setHSL(_hsl.h, _hsl.s, Math.max(0.015, _hsl.l * 0.42));
+  // Inner lit studio pool driven by Color 1 (brighter near subject)
+  _centerColor.setHSL(
+    _hsl1.h,
+    _hsl1.s * 0.85,
+    isLight1
+      ? Math.min(0.99, (_hsl1.l + 0.06) * lightBoost)
+      : Math.min(0.62, (_hsl1.l + 0.16) * lightBoost)
+  );
+
+  // Midground blends smoothly from Color 1 toward Color 2 with softened luminance
+  _midColor.copy(_col1).lerp(_col2, 0.52);
+  _midColor.multiplyScalar(isLight1 ? 0.92 : 0.86);
+
+  // Farther outer ground value drops further into deep Color 2 tone
+  _edgeColor.copy(_col2).multiplyScalar(_hsl2.l >= 0.45 ? 0.68 : 0.52);
+
+  // Outer rim feathers cleanly into the bottom backdrop Color 2
+  _horizonColor.copy(_col2);
+}
+
+/**
+ * Generates / updates a smooth vertical 2-color studio backdrop texture
+ * (top = Color 1, bottom = Color 2) with subtle anti-banding dither.
+ */
+export function createSceneBackgroundGradientTexture(
+  color1Hex: string,
+  color2Hex: string
+): THREE.DataTexture {
+  const height = 256;
+  const data = new Uint8Array(2 * height * 4);
+  const tex = new THREE.DataTexture(data, 2, height, THREE.RGBAFormat);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.minFilter = THREE.LinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  updateSceneBackgroundGradientTexture(tex, color1Hex, color2Hex);
+  return tex;
+}
+
+const _gradTop = new THREE.Color();
+const _gradBottom = new THREE.Color();
+const _gradSample = new THREE.Color();
+
+export function updateSceneBackgroundGradientTexture(
+  tex: THREE.DataTexture,
+  color1Hex: string,
+  color2Hex: string
+): void {
+  const width = tex.image.width || 2;
+  const height = tex.image.height || 256;
+  const data = tex.image.data as Uint8Array;
+  // DataTexture row 0 is bottom of viewport, row height-1 is top of viewport
+  _gradTop.set(color1Hex);
+  _gradBottom.set(color2Hex);
+
+  for (let y = 0; y < height; y++) {
+    const v = y / Math.max(1, height - 1); // 0 = bottom (Color 2), 1 = top (Color 1)
+    const smoothT = v * v * (3 - 2 * v);
+    _gradSample.copy(_gradBottom).lerp(_gradTop, smoothT);
+    const rF = Math.pow(Math.max(0, _gradSample.r), 1 / 2.2) * 255;
+    const gF = Math.pow(Math.max(0, _gradSample.g), 1 / 2.2) * 255;
+    const bF = Math.pow(Math.max(0, _gradSample.b), 1 / 2.2) * 255;
+    for (let x = 0; x < width; x++) {
+      // Ordered subtle dither prevents 8-bit gradient banding
+      const dither = (((x + y) & 1) - 0.5) * 0.8;
+      const idx = (y * width + x) * 4;
+      data[idx] = Math.max(0, Math.min(255, Math.round(rF + dither)));
+      data[idx + 1] = Math.max(0, Math.min(255, Math.round(gF + dither)));
+      data[idx + 2] = Math.max(0, Math.min(255, Math.round(bF + dither)));
+      data[idx + 3] = 255;
+    }
   }
+  tex.needsUpdate = true;
 }
 
 /**
  * Creates a smooth radial depth-mapped studio floor whose light value attenuates
- * organically with distance from the subject (brighter near the box, darker farther away),
- * fading cleanly into the scene background with anti-banding dithering.
+ * organically with distance from the subject (brighter near the box using Color 1,
+ * falling off darker toward Color 2 farther away) with anti-banding dithering.
  */
 export function createDepthMappedFloor(initialRadius = 1800): DepthFloorHandle {
   const geometry = new THREE.CircleGeometry(1, 96);
@@ -93,18 +164,18 @@ export function createDepthMappedFloor(initialRadius = 1800): DepthFloorHandle {
         // Photographic inverse-square-inspired depth falloff:
         // brightest right beneath the subject, progressively darker farther away
         float rNorm = clamp(dist, 0.0, 1.0);
-        float nearFalloff = smoothstep(0.0, 0.56, rNorm);
-        float farFalloff = smoothstep(0.24, 0.94, rNorm);
-        float rimFade = 1.0 - smoothstep(0.76, 1.0, length(vLocalXZ));
+        float nearFalloff = smoothstep(0.0, 0.54, rNorm);
+        float farFalloff = smoothstep(0.22, 0.92, rNorm);
+        float rimFade = 1.0 - smoothstep(0.74, 1.0, length(vLocalXZ));
 
         // Exponential light-value decay curve
-        float lightValue = mix(1.0, 0.36, pow(rNorm, 1.15));
+        float lightValue = mix(1.0, 0.34, pow(rNorm, 1.15));
         vec3 grad = mix(uCenterColor, uMidColor, nearFalloff);
         grad = mix(grad, uEdgeColor, farFalloff);
-        grad *= mix(0.86, 1.04, lightValue);
+        grad *= mix(0.84, 1.04, lightValue);
 
-        // Feather outer edge into the studio backdrop seamlessly
-        float alpha = rimFade * 0.88;
+        // Feather outer edge seamlessly into Color 2 backdrop
+        float alpha = rimFade * 0.9;
         vec3 finalCol = mix(uBgColor, grad, rimFade);
 
         // Tiny anti-banding dither (+/- 0.6/255)
@@ -128,19 +199,20 @@ export function createDepthMappedFloor(initialRadius = 1800): DepthFloorHandle {
   mesh.frustumCulled = false;
 
   const update: DepthFloorHandle['update'] = ({
-    bgHex,
+    color1Hex,
+    color2Hex,
     keyAzimuthDeg,
     keyIntensity,
     ambientIntensity,
     radius,
     centerY,
   }) => {
-    computeFloorPalette(bgHex, keyIntensity, ambientIntensity);
+    computeFloorPalette(color1Hex, color2Hex, keyIntensity, ambientIntensity);
     const az = THREE.MathUtils.degToRad(keyAzimuthDeg);
     material.uniforms.uCenterColor.value.copy(_centerColor);
     material.uniforms.uMidColor.value.copy(_midColor);
     material.uniforms.uEdgeColor.value.copy(_edgeColor);
-    material.uniforms.uBgColor.value.copy(_bgColor);
+    material.uniforms.uBgColor.value.copy(_horizonColor);
     // Offset bright pool slightly toward the key light so the gradient reads directional & physical
     material.uniforms.uKeyOffset.value.set(Math.sin(az) * 0.085, Math.cos(az) * 0.085);
     const safeR = Math.max(200, radius);

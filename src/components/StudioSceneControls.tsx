@@ -1,4 +1,4 @@
-import { Grid3x3, RotateCcw } from 'lucide-react';
+import { ArrowLeftRight, Grid3x3, RotateCcw } from 'lucide-react';
 
 export type WrapTextureRes = 2048 | 4096;
 export type StudioPresetId = 'blender-dark' | 'blender-grey' | 'studio-light' | 'soft-sage';
@@ -6,6 +6,7 @@ export type StudioPresetId = 'blender-dark' | 'blender-grey' | 'studio-light' | 
 export interface StudioSceneSettings {
   presetId: StudioPresetId | 'custom';
   bgColor: string;
+  bgColor2: string;
   showGrid: boolean;
   fogEnabled: boolean;
   keyColor: string;
@@ -33,7 +34,8 @@ export const STUDIO_PRESETS: Record<StudioPresetId, { label: string; settings: S
     label: 'Blender Dark',
     settings: {
       presetId: 'blender-dark',
-      bgColor: '#262626',
+      bgColor: '#353535',
+      bgColor2: '#171717',
       showGrid: false,
       fogEnabled: false,
       keyColor: '#fff6ea',
@@ -58,7 +60,8 @@ export const STUDIO_PRESETS: Record<StudioPresetId, { label: string; settings: S
     label: 'Blender Grey',
     settings: {
       presetId: 'blender-grey',
-      bgColor: '#707070',
+      bgColor: '#828282',
+      bgColor2: '#525252',
       showGrid: false,
       fogEnabled: false,
       keyColor: '#fff8ef',
@@ -83,7 +86,8 @@ export const STUDIO_PRESETS: Record<StudioPresetId, { label: string; settings: S
     label: 'Light',
     settings: {
       presetId: 'studio-light',
-      bgColor: '#f0eade',
+      bgColor: '#f6f1e6',
+      bgColor2: '#d8ccb8',
       showGrid: true,
       fogEnabled: false,
       keyColor: '#fff5e6',
@@ -108,7 +112,8 @@ export const STUDIO_PRESETS: Record<StudioPresetId, { label: string; settings: S
     label: 'Cardboard',
     settings: {
       presetId: 'soft-sage',
-      bgColor: '#5c5346',
+      bgColor: '#6d6253',
+      bgColor2: '#3f372c',
       showGrid: true,
       fogEnabled: true,
       keyColor: '#fff1dc',
@@ -131,14 +136,25 @@ export const STUDIO_PRESETS: Record<StudioPresetId, { label: string; settings: S
   },
 };
 
-export const BG_SWATCHES = ['#262626', '#707070', '#f0eade', '#5c5346', '#252019', '#fdfbf7'];
+export const BG_GRADIENT_SWATCHES: Array<{ label: string; c1: string; c2: string }> = [
+  { label: 'Dark Studio', c1: '#353535', c2: '#171717' },
+  { label: 'Neutral Grey', c1: '#828282', c2: '#525252' },
+  { label: 'Warm Paper', c1: '#f6f1e6', c2: '#d8ccb8' },
+  { label: 'Cardboard', c1: '#6d6253', c2: '#3f372c' },
+  { label: 'Espresso Noir', c1: '#2f271e', c2: '#15110c' },
+  { label: 'Soft Sage', c1: '#e6ece4', c2: '#c5d0c2' },
+];
 
 export function loadInitialStudioSettings(): StudioSceneSettings {
   try {
     const raw = window.localStorage.getItem(STUDIO_SETTINGS_STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<StudioSceneSettings>;
-      return { ...STUDIO_PRESETS['blender-dark'].settings, ...parsed };
+      const merged = { ...STUDIO_PRESETS['blender-dark'].settings, ...parsed };
+      if (!parsed.bgColor2) {
+        merged.bgColor2 = merged.bgColor;
+      }
+      return merged;
     }
   } catch {
     // ignore storage errors
@@ -199,38 +215,85 @@ export function StudioSceneControls({
         })}
       </div>
 
-      {/* Background Color Picker & Swatches */}
-      <div className="space-y-1.5">
+      {/* Background Gradient (Color 1 & Color 2) + Dual Swatches */}
+      <div className="space-y-2">
         <div className="flex items-center justify-between gap-2">
-          <span className="font-medium text-[#4d453a]">Background</span>
-          <div className="flex items-center gap-1.5">
-            <span className="font-mono text-[10px] text-[#6b6152] uppercase">
-              {studio.bgColor}
-            </span>
+          <span className="font-medium text-[#4d453a]">Background Gradient</span>
+          <button
+            type="button"
+            title="Swap Color 1 & Color 2"
+            onClick={() =>
+              onUpdateStudio({ bgColor: studio.bgColor2, bgColor2: studio.bgColor })
+            }
+            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border border-[#c4b8a1]/40 bg-[#f4efe4] hover:bg-[#dcd2be] text-[10px] text-[#4d453a] cursor-pointer"
+          >
+            <ArrowLeftRight className="w-2.5 h-2.5" aria-hidden="true" />
+            <span>Swap</span>
+          </button>
+        </div>
+
+        <div
+          className="h-2.5 w-full rounded border border-[#c4b8a1]/45"
+          style={{
+            background: `linear-gradient(90deg, ${studio.bgColor} 0%, ${studio.bgColor2} 100%)`,
+          }}
+        />
+
+        <div className="grid grid-cols-2 gap-1.5">
+          <label className="flex items-center justify-between gap-1.5 px-2 py-1 rounded border border-[#c4b8a1]/35 bg-[#f4efe4]/80 cursor-pointer">
+            <div className="min-w-0">
+              <span className="block text-[9px] text-[#6b6152] leading-tight">Color 1</span>
+              <span className="font-mono text-[10px] text-[#252019] uppercase">
+                {studio.bgColor}
+              </span>
+            </div>
             <input
               type="color"
-              aria-label="3D scene background color"
+              aria-label="3D scene background gradient Color 1"
               value={studio.bgColor}
               onChange={(e) => onUpdateStudio({ bgColor: e.target.value })}
-              className="w-6 h-5 rounded border border-[#c4b8a1]/40 bg-transparent cursor-pointer p-0"
+              className="w-6 h-5 rounded border border-[#c4b8a1]/40 bg-transparent cursor-pointer p-0 shrink-0"
             />
-          </div>
+          </label>
+          <label className="flex items-center justify-between gap-1.5 px-2 py-1 rounded border border-[#c4b8a1]/35 bg-[#f4efe4]/80 cursor-pointer">
+            <div className="min-w-0">
+              <span className="block text-[9px] text-[#6b6152] leading-tight">Color 2</span>
+              <span className="font-mono text-[10px] text-[#252019] uppercase">
+                {studio.bgColor2}
+              </span>
+            </div>
+            <input
+              type="color"
+              aria-label="3D scene background gradient Color 2"
+              value={studio.bgColor2}
+              onChange={(e) => onUpdateStudio({ bgColor2: e.target.value })}
+              className="w-6 h-5 rounded border border-[#c4b8a1]/40 bg-transparent cursor-pointer p-0 shrink-0"
+            />
+          </label>
         </div>
+
         <div className="flex items-center gap-1.5">
-          {BG_SWATCHES.map((sw) => (
-            <button
-              key={sw}
-              type="button"
-              title={sw}
-              onClick={() => onUpdateStudio({ bgColor: sw })}
-              className={`w-5 h-5 rounded border cursor-pointer transition-transform ${
-                studio.bgColor.toLowerCase() === sw.toLowerCase()
-                  ? 'border-[#252019] ring-1 ring-[#5d4d38] scale-110'
-                  : 'border-[#c4b8a1]/40 hover:scale-105'
-              }`}
-              style={{ backgroundColor: sw }}
-            />
-          ))}
+          {BG_GRADIENT_SWATCHES.map((sw) => {
+            const active =
+              studio.bgColor.toLowerCase() === sw.c1.toLowerCase() &&
+              studio.bgColor2.toLowerCase() === sw.c2.toLowerCase();
+            return (
+              <button
+                key={sw.label}
+                type="button"
+                title={`${sw.label} (${sw.c1} → ${sw.c2})`}
+                onClick={() => onUpdateStudio({ bgColor: sw.c1, bgColor2: sw.c2 })}
+                className={`w-6 h-5 rounded border cursor-pointer transition-transform ${
+                  active
+                    ? 'border-[#252019] ring-1 ring-[#5d4d38] scale-110'
+                    : 'border-[#c4b8a1]/40 hover:scale-105'
+                }`}
+                style={{
+                  background: `linear-gradient(135deg, ${sw.c1} 0%, ${sw.c2} 100%)`,
+                }}
+              />
+            );
+          })}
         </div>
       </div>
 

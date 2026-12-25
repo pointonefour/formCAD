@@ -52,7 +52,9 @@ import {
 } from '../utils/cameraPrefs';
 import {
   createDepthMappedFloor,
+  createSceneBackgroundGradientTexture,
   DepthFloorHandle,
+  updateSceneBackgroundGradientTexture,
 } from '../utils/studioFloorShader';
 import {
   buildBox3DScene,
@@ -394,6 +396,7 @@ export function Assembly3DView({
     floorMesh: THREE.Mesh;
     floorMat: THREE.ShadowMaterial;
     depthFloor: DepthFloorHandle;
+    bgGradientTex: THREE.DataTexture;
     gridHelper: THREE.GridHelper;
     hemiLight: THREE.HemisphereLight;
     keyLight: THREE.DirectionalLight;
@@ -495,9 +498,13 @@ export function Assembly3DView({
     container.appendChild(renderer.domElement);
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(initStudio.bgColor);
+    const bgGradientTex = createSceneBackgroundGradientTexture(
+      initStudio.bgColor,
+      initStudio.bgColor2
+    );
+    scene.background = bgGradientTex;
     scene.fog = initStudio.fogEnabled
-      ? new THREE.Fog(initStudio.bgColor, sceneScaleRef * 5.2, sceneScaleRef * 14)
+      ? new THREE.Fog(initStudio.bgColor2, sceneScaleRef * 5.2, sceneScaleRef * 14)
       : null;
 
     const pmremGen = new THREE.PMREMGenerator(renderer);
@@ -600,7 +607,8 @@ export function Assembly3DView({
 
     const depthFloor = createDepthMappedFloor(Math.max(1200, sceneScaleRef * 5.2));
     depthFloor.update({
-      bgHex: initStudio.bgColor,
+      color1Hex: initStudio.bgColor,
+      color2Hex: initStudio.bgColor2,
       keyAzimuthDeg: initStudio.keyAzimuthDeg,
       keyIntensity: initStudio.keyIntensity,
       ambientIntensity: initStudio.ambientIntensity,
@@ -969,6 +977,7 @@ export function Assembly3DView({
       floorMesh,
       floorMat,
       depthFloor,
+      bgGradientTex,
       gridHelper,
       hemiLight,
       keyLight,
@@ -1020,6 +1029,7 @@ export function Assembly3DView({
       floorGeo.dispose();
       floorMat.dispose();
       depthFloor.dispose();
+      bgGradientTex.dispose();
       gridHelper.geometry.dispose();
       gridMats.forEach((m) => m.dispose());
 
@@ -1078,15 +1088,19 @@ export function Assembly3DView({
     const ctx = threeCtxRef.current;
     if (!ctx) return;
 
-    ctx.scene.background = new THREE.Color(studio.bgColor);
+    updateSceneBackgroundGradientTexture(
+      ctx.bgGradientTex,
+      studio.bgColor,
+      studio.bgColor2
+    );
     ctx.scene.fog = studio.fogEnabled
-      ? new THREE.Fog(studio.bgColor, sceneScaleRef * 5.2, sceneScaleRef * 14)
+      ? new THREE.Fog(studio.bgColor2, sceneScaleRef * 5.2, sceneScaleRef * 14)
       : null;
     ctx.scene.environmentIntensity = studio.envIntensity;
     ctx.renderer.toneMappingExposure = studio.exposure;
 
     ctx.gridHelper.visible = studio.showGrid;
-    const isLightBg = isLightHexColor(studio.bgColor);
+    const isLightBg = isLightHexColor(studio.bgColor2);
     const gridMats = Array.isArray(ctx.gridHelper.material)
       ? ctx.gridHelper.material
       : [ctx.gridHelper.material];
@@ -1134,7 +1148,8 @@ export function Assembly3DView({
 
     ctx.floorMat.opacity = studio.shadowOpacity;
     ctx.depthFloor.update({
-      bgHex: studio.bgColor,
+      color1Hex: studio.bgColor,
+      color2Hex: studio.bgColor2,
       keyAzimuthDeg: studio.keyAzimuthDeg,
       keyIntensity: studio.keyIntensity,
       ambientIntensity: studio.ambientIntensity,
@@ -3275,7 +3290,9 @@ material.specularColorBlended = mix(material.specularColor, material.diffuseColo
     return (
       <div
         className="relative flex-1 min-w-0 min-h-0 h-full overflow-hidden select-none"
-        style={{ backgroundColor: studio.bgColor }}
+        style={{
+          background: `linear-gradient(180deg, ${studio.bgColor} 0%, ${studio.bgColor2} 100%)`,
+        }}
       >
         <div
           ref={viewportRef}
@@ -3546,7 +3563,9 @@ material.specularColorBlended = mix(material.specularColor, material.diffuseColo
           {/* Interactive Three.js Viewport */}
           <div
             className="flex-1 relative select-none rounded-[6px] border border-[#c4b8a1]/80 shadow-[0_6px_20px_-8px_rgba(37,32,25,0.32)] overflow-hidden"
-            style={{ backgroundColor: studio.bgColor }}
+            style={{
+              background: `linear-gradient(180deg, ${studio.bgColor} 0%, ${studio.bgColor2} 100%)`,
+            }}
           >
             <div
               ref={viewportRef}
