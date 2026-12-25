@@ -1577,18 +1577,27 @@ export function renderWrapTextureToCanvas(
   ctx.translate(pxW / 2, pxH / 2);
   ctx.scale(pxPerMm, pxPerMm);
 
+  const applyTextTransform = (str: string, mode?: WrapElement['textTransform']) => {
+    if (mode === 'uppercase') return str.toUpperCase();
+    if (mode === 'lowercase') return str.toLowerCase();
+    if (mode === 'capitalize') {
+      return str.replace(/\b\w/g, (ch) => ch.toUpperCase());
+    }
+    return str;
+  };
+
   for (const el of design.elements) {
+    if (el.hidden) continue;
     ctx.save();
     ctx.globalAlpha = Math.max(0, Math.min(1, el.opacity ?? 1));
     ctx.translate(el.x, el.y);
     ctx.rotate(((el.rotation || 0) * Math.PI) / 180);
 
     if (el.kind === 'rect') {
-      ctx.fillStyle = el.color;
+      const hw = el.width / 2;
+      const hh = el.height / 2;
       const r = el.borderRadius ?? 0;
       if (r > 0) {
-        const hw = el.width / 2;
-        const hh = el.height / 2;
         const rr = Math.min(r, hw, hh);
         ctx.beginPath();
         ctx.moveTo(-hw + rr, -hh);
@@ -1601,10 +1610,39 @@ export function renderWrapTextureToCanvas(
         ctx.lineTo(-hw, -hh + rr);
         ctx.quadraticCurveTo(-hw, -hh, -hw + rr, -hh);
         ctx.closePath();
-        ctx.fill();
       } else {
-        ctx.fillRect(-el.width / 2, -el.height / 2, el.width, el.height);
+        ctx.beginPath();
+        ctx.rect(-hw, -hh, el.width, el.height);
       }
+      if (el.color && el.color !== 'transparent') {
+        ctx.fillStyle = el.color;
+        ctx.fill();
+      }
+      if (el.strokeWidth && el.strokeWidth > 0 && el.strokeColor) {
+        ctx.strokeStyle = el.strokeColor;
+        ctx.lineWidth = el.strokeWidth;
+        ctx.stroke();
+      }
+    } else if (el.kind === 'ellipse') {
+      ctx.beginPath();
+      ctx.ellipse(0, 0, Math.max(0.5, el.width / 2), Math.max(0.5, el.height / 2), 0, 0, Math.PI * 2);
+      if (el.color && el.color !== 'transparent') {
+        ctx.fillStyle = el.color;
+        ctx.fill();
+      }
+      if (el.strokeWidth && el.strokeWidth > 0 && el.strokeColor) {
+        ctx.strokeStyle = el.strokeColor;
+        ctx.lineWidth = el.strokeWidth;
+        ctx.stroke();
+      }
+    } else if (el.kind === 'line') {
+      ctx.strokeStyle = el.color || '#0F172A';
+      ctx.lineWidth = Math.max(0.25, el.height || el.strokeWidth || 0.6);
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(-el.width / 2, 0);
+      ctx.lineTo(el.width / 2, 0);
+      ctx.stroke();
     } else if (el.kind === 'image' && el.imageDataUrl) {
       const img = imageMap.get(el.imageDataUrl);
       if (img && img.complete && img.naturalWidth > 0) {
@@ -1616,32 +1654,47 @@ export function renderWrapTextureToCanvas(
         ctx.drawImage(source, -el.width / 2, -el.height / 2, el.width, el.height);
       }
     } else if (el.kind === 'text' && el.text) {
-      // Render in true canvas pixel space so browsers perform full high-res glyph rasterization
-      // instead of quantizing/hinting tiny millimeter font sizes (e.g. 3.5px–10px).
       ctx.scale(1 / pxPerMm, 1 / pxPerMm);
       const fontSizeMm = Math.max(1.5, el.fontSize ?? 10);
       const fontSizePx = Math.max(4, fontSizeMm * pxPerMm);
       const weight = el.fontWeight ?? '600';
       const family = el.fontFamily ?? 'Plus Jakarta Sans, sans-serif';
+      const align = el.textAlign ?? 'center';
+      const lh = fontSizePx * (el.lineHeight ?? 1.2);
+      const transformed = applyTextTransform(el.text, el.textTransform);
+      const lines = transformed.split('\n');
+      const totalH = (lines.length - 1) * lh;
+      const anchorX =
+        align === 'left'
+          ? -(el.width / 2) * pxPerMm
+          : align === 'right'
+            ? (el.width / 2) * pxPerMm
+            : 0;
       ctx.fillStyle = el.color;
       ctx.font = `${weight} ${fontSizePx.toFixed(2)}px ${family}`;
-      ctx.textAlign = 'center';
+      ctx.textAlign = align;
       ctx.textBaseline = 'middle';
 
       const spacingPx = (el.letterSpacing ?? 0) * pxPerMm;
-      if (Math.abs(spacingPx) > 0.25) {
-        const chars = Array.from(el.text);
-        const widths = chars.map((c) => ctx.measureText(c).width);
-        const totalW =
-          widths.reduce((a, b) => a + b, 0) + spacingPx * Math.max(0, chars.length - 1);
-        let cursor = -totalW / 2;
-        for (let i = 0; i < chars.length; i++) {
-          ctx.fillText(chars[i], cursor + widths[i] / 2, 0);
-          cursor += widths[i] + spacingPx;
+      lines.forEach((lineStr, li) => {
+        const yOff = -totalH / 2 + li * lh;
+        if (Math.abs(spacingPx) > 0.25) {
+          const chars = Array.from(lineStr);
+          const widths = chars.map((c) => ctx.measureText(c).width);
+          const totalW =
+            widths.reduce((a, b) => a + b, 0) + spacingPx * Math.max(0, chars.length - 1);
+          let cursor =
+            align === 'left' ? anchorX : align === 'right' ? anchorX - totalW : -totalW / 2;
+          ctx.textAlign = 'center';
+          for (let i = 0; i < chars.length; i++) {
+            ctx.fillText(chars[i], cursor + widths[i] / 2, yOff);
+            cursor += widths[i] + spacingPx;
+          }
+          ctx.textAlign = align;
+        } else {
+          ctx.fillText(lineStr, anchorX, yOff);
         }
-      } else {
-        ctx.fillText(el.text, 0, 0);
-      }
+      });
     }
 
     ctx.restore();
@@ -1726,6 +1779,10 @@ export function renderWrapPrintMaskToCanvas(
     ctx.translate(el.x, el.y);
     ctx.rotate(((el.rotation || 0) * Math.PI) / 180);
 
+    if (el.hidden) {
+      ctx.restore();
+      continue;
+    }
     if (el.kind === 'rect') {
       ctx.fillStyle = '#ffffff';
       const r = el.borderRadius ?? 0;
@@ -1745,9 +1802,33 @@ export function renderWrapPrintMaskToCanvas(
         ctx.quadraticCurveTo(-hw, -hh, -hw + rr, -hh);
         ctx.closePath();
         ctx.fill();
-      } else {
+      } else if (el.color && el.color !== 'transparent') {
         ctx.fillRect(-el.width / 2, -el.height / 2, el.width, el.height);
       }
+      if (el.strokeWidth && el.strokeWidth > 0 && el.strokeColor) {
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = el.strokeWidth;
+        ctx.strokeRect(-el.width / 2, -el.height / 2, el.width, el.height);
+      }
+    } else if (el.kind === 'ellipse') {
+      ctx.beginPath();
+      ctx.ellipse(0, 0, Math.max(0.5, el.width / 2), Math.max(0.5, el.height / 2), 0, 0, Math.PI * 2);
+      if (el.color && el.color !== 'transparent') {
+        ctx.fillStyle = '#ffffff';
+        ctx.fill();
+      }
+      if (el.strokeWidth && el.strokeWidth > 0 && el.strokeColor) {
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = el.strokeWidth;
+        ctx.stroke();
+      }
+    } else if (el.kind === 'line') {
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = Math.max(0.25, el.height || el.strokeWidth || 0.6);
+      ctx.beginPath();
+      ctx.moveTo(-el.width / 2, 0);
+      ctx.lineTo(el.width / 2, 0);
+      ctx.stroke();
     } else if (el.kind === 'image' && el.imageDataUrl) {
       const img = imageMap.get(el.imageDataUrl);
       if (img && img.complete && img.naturalWidth > 0) {
@@ -1764,25 +1845,31 @@ export function renderWrapPrintMaskToCanvas(
       const fontSizePx = Math.max(4, fontSizeMm * pxPerMm);
       const weight = el.fontWeight ?? '600';
       const family = el.fontFamily ?? 'Plus Jakarta Sans, sans-serif';
+      const lines = el.text.split('\n');
+      const lh = fontSizePx * (el.lineHeight ?? 1.2);
+      const totalH = (lines.length - 1) * lh;
       ctx.fillStyle = '#ffffff';
       ctx.font = `${weight} ${fontSizePx.toFixed(2)}px ${family}`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
 
       const spacingPx = (el.letterSpacing ?? 0) * pxPerMm;
-      if (Math.abs(spacingPx) > 0.25) {
-        const chars = Array.from(el.text);
-        const widths = chars.map((c) => ctx.measureText(c).width);
-        const totalW =
-          widths.reduce((a, b) => a + b, 0) + spacingPx * Math.max(0, chars.length - 1);
-        let cursor = -totalW / 2;
-        for (let i = 0; i < chars.length; i++) {
-          ctx.fillText(chars[i], cursor + widths[i] / 2, 0);
-          cursor += widths[i] + spacingPx;
+      lines.forEach((lineStr, li) => {
+        const yOff = -totalH / 2 + li * lh;
+        if (Math.abs(spacingPx) > 0.25) {
+          const chars = Array.from(lineStr);
+          const widths = chars.map((c) => ctx.measureText(c).width);
+          const totalW =
+            widths.reduce((a, b) => a + b, 0) + spacingPx * Math.max(0, chars.length - 1);
+          let cursor = -totalW / 2;
+          for (let i = 0; i < chars.length; i++) {
+            ctx.fillText(chars[i], cursor + widths[i] / 2, yOff);
+            cursor += widths[i] + spacingPx;
+          }
+        } else {
+          ctx.fillText(lineStr, 0, yOff);
         }
-      } else {
-        ctx.fillText(el.text, 0, 0);
-      }
+      });
     }
 
     ctx.restore();

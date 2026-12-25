@@ -5,6 +5,7 @@ import {
   CadLine,
   CadText,
   ComponentSummary,
+  DielineGizmoAnchors,
   GeneratedDieline,
   LayerName,
   PartScope,
@@ -21,6 +22,8 @@ import {
   formatDim,
   getDefaultWindowPanel,
 } from './presets';
+
+let activeGizmoCollector: DielineGizmoAnchors | null = null;
 
 function addPreviewWindowEntity(
   entities: CadEntity[],
@@ -39,6 +42,31 @@ function addPreviewWindowEntity(
   const cx = rotate90 ? panelCx + cutout.offsetY : panelCx + cutout.offsetX;
   const cy = rotate90 ? panelCy - cutout.offsetX : panelCy + cutout.offsetY;
   const unit = params.unit;
+
+  if (activeGizmoCollector && layer === 'CUT' && !rotate90) {
+    const effMargin = Math.min(5, panelW * 0.18, panelH * 0.18);
+    const maxLength = Math.max(6, panelW - effMargin * 2);
+    const maxWidth = Math.max(6, panelH - effMargin * 2);
+    const maxOffX = Math.max(0, (panelW - cutout.length) / 2 - effMargin);
+    const maxOffY = Math.max(0, (panelH - cutout.width) / 2 - effMargin);
+    activeGizmoCollector.window = {
+      shape: cutout.shape,
+      panelCx,
+      panelCy,
+      panelW,
+      panelH,
+      cx,
+      cy,
+      length: cutout.length,
+      width: cutout.width,
+      radius: cutout.r,
+      maxLength,
+      maxWidth,
+      maxOffX,
+      maxOffY,
+      cornerRadius: cutout.cornerRadius,
+    };
+  }
 
   if (cutout.shape === 'circle') {
     entities.push({
@@ -1070,6 +1098,57 @@ function buildRigidTray(opts: TrayGeometryOptions): {
   addDim(entities, fx0, by0, fx1, by0, -6, `FLOOR: ${formatDim(floorSpanX, unit, 1)} ${unit}`);
   addDim(entities, bx0, fy0, fx0, fy0, -5, `WALL: ${formatDim(wallExtend, unit, 1)} ${unit}`);
 
+  if (
+    activeGizmoCollector &&
+    activeGizmoCollector.dimensions.length === 0 &&
+    (partCode === 'BASE-01' || partCode === 'TRAY-01' || partCode === 'DRAWER-01')
+  ) {
+    activeGizmoCollector.dimensions.push(
+      {
+        id: 'length',
+        label: 'L',
+        axis: 'x',
+        x1: fx0,
+        y1: cy,
+        x2: fx1,
+        y2: cy,
+        offset: 0,
+        sign: 1,
+        scale: 2,
+        min: 30,
+        max: 600,
+      },
+      {
+        id: 'width',
+        label: 'W',
+        axis: 'y',
+        x1: cx,
+        y1: fy0,
+        x2: cx,
+        y2: fy1,
+        offset: 0,
+        sign: 1,
+        scale: 2,
+        min: 30,
+        max: 600,
+      },
+      {
+        id: 'height',
+        label: 'H',
+        axis: 'x',
+        x1: fx0,
+        y1: cy,
+        x2: bx0,
+        y2: cy,
+        offset: 0,
+        sign: -1,
+        scale: 1,
+        min: 12,
+        max: 350,
+      }
+    );
+  }
+
   let maxY = by1;
   let minX = bx0;
   let maxX = bx1;
@@ -1942,6 +2021,54 @@ function buildReverseTuckCarton(
   addDim(entities, X(m.x1), Y(m.y1), X(m.x2), Y(m.y1), 8, `SIDE: ${formatDim(m.pSide, unit, 1)} ${unit}`);
   addDim(entities, X(m.x0), Y(m.y0), X(m.x0), Y(m.y1), -12, `BODY H: ${formatDim(m.bodyH, unit, 1)} ${unit}`);
 
+  if (activeGizmoCollector && activeGizmoCollector.dimensions.length === 0) {
+    const midBodyY = Y((m.y0 + m.y1) / 2);
+    activeGizmoCollector.dimensions.push(
+      {
+        id: 'length',
+        label: 'L',
+        axis: 'x',
+        x1: X(m.x2),
+        y1: midBodyY,
+        x2: X(m.x3),
+        y2: midBodyY,
+        offset: 0,
+        sign: 1,
+        scale: 1,
+        min: 20,
+        max: 600,
+      },
+      {
+        id: 'width',
+        label: 'W',
+        axis: 'x',
+        x1: X(m.x1),
+        y1: midBodyY,
+        x2: X(m.x2),
+        y2: midBodyY,
+        offset: 0,
+        sign: 1,
+        scale: 1,
+        min: 15,
+        max: 600,
+      },
+      {
+        id: 'height',
+        label: 'H',
+        axis: 'y',
+        x1: X((m.x2 + m.x3) / 2),
+        y1: Y(m.y0),
+        x2: X((m.x2 + m.x3) / 2),
+        y2: Y(m.y1),
+        offset: 0,
+        sign: 1,
+        scale: 1,
+        min: 15,
+        max: 600,
+      }
+    );
+  }
+
   // Direct-print artwork clip polygon matching outer carton blank
   const clipPolygon: Array<[number, number]> = [
     ...(m.glueLap > 0 ? [[X(m.x0), Y(m.y0 + m.glueTaper)] as [number, number]] : []),
@@ -2156,6 +2283,54 @@ function buildPaperBagDieline(
   addDim(entities, X(m.x1), Y(m.yTopEdge), X(m.x2), Y(m.yTopEdge), -12, `FRONT: ${formatDim(m.pFront, unit, 1)} ${unit}`);
   addDim(entities, X(m.x2), Y(m.yTopEdge), X(m.x3), Y(m.yTopEdge), -12, `GUSSET: ${formatDim(m.pGusset, unit, 1)} ${unit}`);
   addDim(entities, X(m.x3), Y(m.yTopCrease), X(m.x3), Y(m.yBotCrease), 6, `BODY H: ${formatDim(m.bodyH, unit, 1)} ${unit}`);
+
+  if (activeGizmoCollector && activeGizmoCollector.dimensions.length === 0) {
+    const midBagY = Y((m.yTopCrease + m.yBotCrease) / 2);
+    activeGizmoCollector.dimensions.push(
+      {
+        id: 'length',
+        label: 'L',
+        axis: 'x',
+        x1: X(m.x1),
+        y1: midBagY,
+        x2: X(m.x2),
+        y2: midBagY,
+        offset: 0,
+        sign: 1,
+        scale: 1,
+        min: 30,
+        max: 600,
+      },
+      {
+        id: 'width',
+        label: 'W',
+        axis: 'x',
+        x1: X(m.x2),
+        y1: midBagY,
+        x2: X(m.x3),
+        y2: midBagY,
+        offset: 0,
+        sign: 1,
+        scale: 1,
+        min: 20,
+        max: 400,
+      },
+      {
+        id: 'height',
+        label: 'H',
+        axis: 'y',
+        x1: X(m.x5),
+        y1: Y(m.yTopCrease),
+        x2: X(m.x5),
+        y2: Y(m.yBotCrease),
+        offset: 0,
+        sign: 1,
+        scale: 1,
+        min: 40,
+        max: 600,
+      }
+    );
+  }
 
   const { cutLengthMm, creaseLengthMm } = measureLengths(entities);
 
@@ -2854,6 +3029,54 @@ function buildRollEndFrontTuckBox(
     `DEPTH: ${formatDim(m.baseD, unit, 1)} ${unit}`
   );
 
+  if (activeGizmoCollector && activeGizmoCollector.dimensions.length === 0) {
+    const baseMidY = Y((m.yBaseTop + m.yBaseBot) / 2);
+    activeGizmoCollector.dimensions.push(
+      {
+        id: 'length',
+        label: 'L',
+        axis: 'x',
+        x1: X(m.xBaseLeft),
+        y1: baseMidY,
+        x2: X(m.xBaseRight),
+        y2: baseMidY,
+        offset: 0,
+        sign: 1,
+        scale: 2,
+        min: 30,
+        max: 600,
+      },
+      {
+        id: 'width',
+        label: 'W',
+        axis: 'y',
+        x1: cx,
+        y1: Y(m.yBaseTop),
+        x2: cx,
+        y2: Y(m.yBaseBot),
+        offset: 0,
+        sign: 1,
+        scale: 2,
+        min: 30,
+        max: 600,
+      },
+      {
+        id: 'height',
+        label: 'H',
+        axis: 'y',
+        x1: X(m.xBaseRight),
+        y1: Y(m.yBaseBot),
+        x2: X(m.xBaseRight),
+        y2: Y(m.yFrontEnd),
+        offset: 0,
+        sign: 1,
+        scale: 1,
+        min: 15,
+        max: 350,
+      }
+    );
+  }
+
   const clipPolygon: Array<[number, number]> = [
     ...sampledTuck,
     ...sampledRightEar.slice(1),
@@ -3211,6 +3434,54 @@ function buildGableBox(
     `WALL H: ${formatDim(m.bodyH, unit, 1)} ${unit}`
   );
 
+  if (activeGizmoCollector && activeGizmoCollector.dimensions.length === 0) {
+    const midGableY = Y((m.yEavesTop + m.yBotCrease) / 2);
+    activeGizmoCollector.dimensions.push(
+      {
+        id: 'length',
+        label: 'L',
+        axis: 'x',
+        x1: X(m.x1),
+        y1: midGableY,
+        x2: X(m.x2),
+        y2: midGableY,
+        offset: 0,
+        sign: 1,
+        scale: 1,
+        min: 40,
+        max: 600,
+      },
+      {
+        id: 'width',
+        label: 'W',
+        axis: 'x',
+        x1: X(m.x2),
+        y1: midGableY,
+        x2: X(m.x3),
+        y2: midGableY,
+        offset: 0,
+        sign: 1,
+        scale: 1,
+        min: 30,
+        max: 450,
+      },
+      {
+        id: 'height',
+        label: 'H',
+        axis: 'y',
+        x1: X(m.x0),
+        y1: Y(m.yEavesTop),
+        x2: X(m.x0),
+        y2: Y(m.yBotCrease),
+        offset: 0,
+        sign: 1,
+        scale: 1,
+        min: 30,
+        max: 500,
+      }
+    );
+  }
+
   const { cutLengthMm, creaseLengthMm } = measureLengths(entities);
 
   return {
@@ -3438,6 +3709,9 @@ export function generateRigidBoxDieline(params: BoxParams, scope: PartScope = 'a
   const entities: CadEntity[] = [];
   const components: ComponentSummary[] = [];
   const wrapPlacements: WrapPlacement[] = [];
+  const gizmos: DielineGizmoAnchors = { dimensions: [] };
+  activeGizmoCollector = gizmos;
+  try {
   const T = params.boardThickness;
   const wT = params.wrapThickness;
   const clear = params.fitClearance;
@@ -3727,6 +4001,7 @@ export function generateRigidBoxDieline(params: BoxParams, scope: PartScope = 'a
     sheetBounds,
     components,
     wrapPlacements,
+    gizmos,
     compensationSummary: {
       method: isSheetStock ? 'double-crease' : params.creaseMethod,
       boardThickness: T,
@@ -3738,4 +4013,7 @@ export function generateRigidBoxDieline(params: BoxParams, scope: PartScope = 'a
       lidInnerOffset: isSheetStock ? 0 : lidInnerOffset,
     },
   };
+  } finally {
+    activeGizmoCollector = null;
+  }
 }

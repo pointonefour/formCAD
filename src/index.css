@@ -1,45 +1,53 @@
 @import "tailwindcss";
 
 @theme {
-  --font-display: "Outfit", "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif;
-  --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  --font-display: "IBM Plex Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-sans: "IBM Plex Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 
-  /* Exact color grading sampled from Slide_16_9_-_1_43c9212d.pdf */
-  --color-pdf-grad-top: #bedab0;
-  --color-pdf-grad-bottom: #397965;
-  --color-pdf-panel: #d8e8d1;
-  --color-pdf-panel-soft: #e6f0e1;
-  --color-pdf-panel-well: #ecf4e7;
-  --color-pdf-panel-hover: #c9dfc0;
-  --color-pdf-border: #478433;
-  --color-pdf-border-soft: rgba(71, 132, 51, 0.34);
-  --color-pdf-mint: #b2ea95;
-  --color-pdf-mint-hover: #a2e281;
-  --color-pdf-bar: #adcea1;
-  --color-pdf-ink: #162a18;
-  --color-pdf-ink-secondary: #2d4a32;
-  --color-pdf-ink-muted: #48664d;
-  --color-pdf-accent: #2b614e;
-  --color-pdf-accent-hover: #225040;
+  /* Warm Light Beige & Unsaturated Cardboard Khaki Design System */
+  --color-canvas: #f3eee3;
+  --color-surface: #faf7f0;
+  --color-surface-subtle: #ebe4d5;
+  --color-surface-hover: #dfd6c3;
+  --color-border-hairline: #d6ccb8;
+  --color-border-strong: #bdb097;
+  --color-ink: #252019;
+  --color-ink-secondary: #544c40;
+  --color-ink-muted: #736858;
+  --color-accent: #5d4d38;
+  --color-accent-hover: #493c2b;
+  --color-accent-soft: #efe8db;
+  --color-warn: #b45309;
+  --color-warn-soft: #fbf4e4;
+  --color-danger: #b91c1c;
+  --color-danger-soft: #fbeee9;
+  --color-ok: #4a6144;
+  --color-ok-soft: #f0eee5;
 }
 
 @layer base {
   html {
     font-family: var(--font-sans);
-    color: #162a18;
-    background-color: #bedab0;
+    color: #252019;
+    background-color: #f3eee3;
     color-scheme: light;
+    font-feature-settings: "tnum" 0, "cv02" 1;
   }
 
   body {
     margin: 0;
-    background-color: #bedab0;
-    color: #162a18;
+    background-color: #f3eee3;
+    color: #252019;
   }
 
   h1, h2, h3, .font-display {
     font-family: var(--font-display);
+  }
+
+  :focus-visible {
+    outline: 2px solid #5d4d38;
+    outline-offset: 2px;
   }
 
   input[type="number"]::-webkit-inner-spin-button,
@@ -52,65 +60,185 @@
     -moz-appearance: textfield;
   }
 
+  input, textarea {
+    caret-color: #252019;
+  }
+
   select option {
-    background-color: #ecf4e7;
-    color: #162a18;
+    background-color: #fdfbf7;
+    color: #252019;
   }
 }
 
-/* Signature vertical sage-mist to eucalyptus-teal canvas gradient from PDF */
-.sage-atmosphere {
-  background-color: #7ea98a;
-  background-image: linear-gradient(180deg, #bedab0 0%, #397965 100%);
-  background-attachment: fixed;
+/* High-contrast crosshair cursor visible on both light beige and dark canvases */
+.fc-cursor-crosshair {
+  cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'%3E%3Cpath d='M12 2v8M12 14v8M2 12h8M14 12h8' stroke='%23fdfbf7' stroke-width='4' stroke-linecap='round'/%3E%3Cpath d='M12 2v8M12 14v8M2 12h8M14 12h8' stroke='%23252019' stroke-width='2' stroke-linecap='round'/%3E%3Ccircle cx='12' cy='12' r='2' fill='%235d4d38' stroke='%23fdfbf7' stroke-width='1'/%3E%3C/svg%3E") 12 12, crosshair;
 }
 
-/* Primary floating parchment-sage panels (Top Bar, Left/Right Sidebars, Cards) */
+.fc-cursor-grab {
+  cursor: grab;
+}
+
+.fc-cursor-grabbing {
+  cursor: grabbing;
+}
+
+.fc-adaptive-cursor-active,
+.fc-adaptive-cursor-active * {
+  cursor: none !important;
+}
+
+/* Harmonized warm cardboard/khaki studio surfaces */
+.sage-atmosphere {
+  background-color: #f3eee3;
+}
+
 .sage-glass,
 .pdf-panel {
-  background-color: rgba(216, 232, 209, 0.94);
-  border-color: #478433;
-  box-shadow: 0 2px 10px -4px rgba(20, 50, 34, 0.14);
+  background-color: #faf7f0;
+  border-color: #d6ccb8;
+  box-shadow: 0 1px 2px rgba(37, 32, 25, 0.05);
 }
 
 .sage-glass-subtle {
-  background-color: rgba(216, 232, 209, 0.86);
-  border-color: rgba(71, 132, 51, 0.65);
+  background-color: rgba(250, 247, 240, 0.95);
+  border-color: #d6ccb8;
 }
 
-/* Floating top-center mint-pistachio pill toolbar (matches PDF hero accent pill) */
 .pdf-mint-pill {
-  background-color: #b2ea95;
-  border: 1px solid rgba(25, 45, 22, 0.78);
-  color: #162a18;
-  box-shadow:
-    0 6px 18px -6px rgba(18, 48, 32, 0.28),
-    inset 0 1px 0 rgba(255, 255, 255, 0.45);
+  background-color: rgba(253, 251, 247, 0.96);
+  border: 1px solid #d1c6b2;
+  color: #252019;
+  box-shadow: 0 8px 24px -14px rgba(37, 32, 25, 0.22);
 }
 
-/* Slim floating bottom status/control strip (matches PDF bottom bar) */
 .pdf-bottom-bar {
-  background-color: rgba(173, 206, 161, 0.92);
-  border: 1px solid rgba(71, 132, 51, 0.35);
-  color: #162a18;
-  box-shadow: 0 2px 8px -3px rgba(15, 42, 28, 0.18);
+  background-color: rgba(250, 247, 240, 0.96);
+  border: 1px solid #d6ccb8;
+  color: #252019;
+  box-shadow: 0 4px 16px -10px rgba(37, 32, 25, 0.16);
 }
 
-/* Surface safe for active WebGL canvas overlays (no backdrop-filter stall) */
 .sage-hud-surface {
-  background-color: rgba(216, 232, 209, 0.95);
-  border-color: #478433;
-  color: #162a18;
-  box-shadow:
-    0 10px 26px -10px rgba(14, 38, 25, 0.32),
-    inset 0 1px 0 rgba(255, 255, 255, 0.45);
+  background-color: rgba(253, 251, 247, 0.96);
+  border-color: #d1c6b2;
+  color: #252019;
+  box-shadow: 0 8px 24px -14px rgba(37, 32, 25, 0.22);
+}
+
+/* Crisp studio floating chrome */
+.studio-panel {
+  background-color: #faf7f0;
+  border: 1px solid #d6ccb8;
+  box-shadow: 0 12px 32px -16px rgba(37, 32, 25, 0.22), 0 1px 2px rgba(37, 32, 25, 0.05);
+}
+
+.studio-dock {
+  background-color: rgba(253, 251, 247, 0.96);
+  border: 1px solid #d1c6b2;
+  box-shadow: 0 10px 28px -14px rgba(37, 32, 25, 0.22), 0 1px 2px rgba(37, 32, 25, 0.05);
 }
 
 .tabular-nums {
-  font-variant-numeric: tabular-nums;
+  font-variant-numeric: tabular-nums lining-nums;
 }
 
-/* Clean botanical scrollbar */
+/* Explicit Tailwind-v4-safe transitions (includes standalone `translate` + `width` + `opacity`) */
+.fc-slide-panel {
+  transition-property: width, min-width, max-width, flex-basis, transform, translate, opacity, margin, border-width;
+  transition-duration: 320ms;
+  transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: width, transform, opacity;
+}
+
+.fc-slide-drawer {
+  transition-property: transform, translate, opacity;
+  transition-duration: 320ms;
+  transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform, translate, opacity;
+}
+
+.fc-backdrop-fade {
+  transition-property: opacity, visibility;
+  transition-duration: 280ms;
+  transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.fc-collapse-grid {
+  transition-property: grid-template-rows, opacity;
+  transition-duration: 260ms;
+  transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.fc-no-transition {
+  transition: none !important;
+}
+
+@keyframes fc-drawer-in {
+  from {
+    opacity: 0;
+    transform: translateX(12px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes fc-fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes fc-pulse-ring {
+  0% {
+    opacity: 0.95;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.4;
+    transform: scale(1.06);
+  }
+  100% {
+    opacity: 0.95;
+    transform: scale(1);
+  }
+}
+
+@keyframes fc-shimmer {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(100%);
+  }
+}
+
+.animate-drawer-in {
+  animation: fc-drawer-in 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.animate-fade-up {
+  animation: fc-fade-up 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.animate-crease-pulse {
+  animation: fc-pulse-ring 700ms ease-in-out 2;
+  transform-origin: center;
+  transform-box: fill-box;
+}
+
+.animate-shimmer {
+  animation: fc-shimmer 1.1s infinite linear;
+}
+
+/* Quiet warm scrollbar */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
@@ -121,12 +249,12 @@
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(45, 74, 50, 0.28);
+  background: rgba(93, 77, 56, 0.22);
   border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(43, 97, 78, 0.55);
+  background: rgba(93, 77, 56, 0.42);
 }
 
 .no-scrollbar::-webkit-scrollbar {

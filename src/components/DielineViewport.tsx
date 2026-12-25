@@ -1,5 +1,18 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Maximize2, Minus, Plus, Grid, Moon, Sun, Layers } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  AlertTriangle,
+  Box,
+  Grid,
+  Layers,
+  Maximize2,
+  Minus,
+  Moon,
+  Move,
+  Plus,
+  Ruler,
+  Sun,
+  Tag,
+} from 'lucide-react';
 import {
   BoxParams,
   CadDimension,
@@ -9,61 +22,155 @@ import {
 } from '../types/dieline';
 import { formatDim } from '../engine/presets';
 import { createDefaultWrapDesigns, hasCustomWrapDesign } from '../engine/wrapUvEngine';
-import { CollapsiblePanel, PinnableDropdown } from './ui/CollapsiblePanel';
+import { DielineIssue, DielineValidationResult } from '../engine/dielineValidator';
+
+export type CanvasStudioShortcut = 'dieline' | 'assembly3d' | 'wrap' | 'compartment' | 'spec';
 
 interface DielineViewportProps {
   dieline: GeneratedDieline;
   params: BoxParams;
+  validation: DielineValidationResult;
   visibleLayers: Set<LayerName>;
+  showCreaseAnnotations: boolean;
+  showPanelLabels: boolean;
+  measureActive: boolean;
+  showGrid: boolean;
+  isPreviewing?: boolean;
+  focusedIssueId?: string | null;
+  thicknessJustChanged?: boolean;
+  fitSignal?: number;
   onToggleLayer: (layer: LayerName) => void;
+  onToggleCreaseAnnotations: () => void;
+  onTogglePanelLabels: () => void;
+  onToggleMeasure: () => void;
+  onToggleGrid: () => void;
+  onOpenEngineer: () => void;
+  onInspectIssue: (issue: DielineIssue) => void;
+  onApplyInvalidFix: (patch: Partial<BoxParams>) => void;
+  onUpdateParams?: (patch: Partial<BoxParams>, recordUndo?: boolean) => void;
+  show3DPreview?: boolean;
+  onToggle3DPreview?: () => void;
+  onSwitchStudio?: (view: CanvasStudioShortcut) => void;
   wrapDesigns?: WrapDesignMap;
+  readOnlyPhone?: boolean;
 }
 
-const LAYER_META: Array<{ id: LayerName; label: string; colorClass: string; strokeLight: string; strokeDark: string; primary?: boolean }> = [
-  { id: 'CUT', label: 'Cut', colorClass: 'bg-red-600', strokeLight: '#DC2626', strokeDark: '#F87171', primary: true },
-  { id: 'CREASE', label: 'Crease', colorClass: 'bg-blue-600', strokeLight: '#2563EB', strokeDark: '#60A5FA', primary: true },
-  { id: 'FOLD', label: 'Fold', colorClass: 'bg-violet-600', strokeLight: '#7C3AED', strokeDark: '#A78BFA', primary: true },
-  { id: 'V_GROOVE', label: 'V-Groove', colorClass: 'bg-cyan-600', strokeLight: '#0891B2', strokeDark: '#22D3EE', primary: true },
-  { id: 'WRAP_CUT', label: 'Wrap', colorClass: 'bg-amber-600', strokeLight: '#D97706', strokeDark: '#FBBF24', primary: true },
-  { id: 'ADVERT_ZONE', label: 'Advert Zone', colorClass: 'bg-emerald-600', strokeLight: '#16A34A', strokeDark: '#4ADE80' },
-  { id: 'BLEED', label: 'Bleed', colorClass: 'bg-pink-600', strokeLight: '#DB2777', strokeDark: '#F472B6' },
-  { id: 'DIMENSIONS', label: 'Dims', colorClass: 'bg-slate-600', strokeLight: '#475569', strokeDark: '#94A3B8' },
-  { id: 'TITLE_BLOCK', label: 'Title Block', colorClass: 'bg-[#5c7265]', strokeLight: '#16211B', strokeDark: '#CBD5E1' },
+const LAYER_META: Array<{
+  id: LayerName;
+  label: string;
+  dot: string;
+  strokeLight: string;
+  strokeDark: string;
+}> = [
+  { id: 'CUT', label: 'Cut', dot: 'bg-[#dc2626]', strokeLight: '#111315', strokeDark: '#f4f4f5' },
+  { id: 'CREASE', label: 'Crease', dot: 'bg-[#1d4ed8]', strokeLight: '#1d4ed8', strokeDark: '#60a5fa' },
+  { id: 'FOLD', label: 'Fold', dot: 'bg-[#7c3aed]', strokeLight: '#6d28d9', strokeDark: '#a78bfa' },
+  { id: 'V_GROOVE', label: 'V-Groove', dot: 'bg-[#0891b2]', strokeLight: '#0e7490', strokeDark: '#22d3ee' },
+  { id: 'WRAP_CUT', label: 'Wrap', dot: 'bg-[#d97706]', strokeLight: '#b45309', strokeDark: '#fbbf24' },
+  { id: 'ADVERT_ZONE', label: 'Safe Zone', dot: 'bg-[#16a34a]', strokeLight: '#15803d', strokeDark: '#4ade80' },
+  { id: 'BLEED', label: 'Bleed', dot: 'bg-[#db2777]', strokeLight: '#be185d', strokeDark: '#f472b6' },
+  { id: 'DIMENSIONS', label: 'Dimensions', dot: 'bg-[#64748b]', strokeLight: '#6c737b', strokeDark: '#94a3b8' },
+  { id: 'TITLE_BLOCK', label: 'Title Block', dot: 'bg-[#475569]', strokeLight: '#4a5056', strokeDark: '#cbd5e1' },
 ];
 
 export function DielineViewport({
   dieline,
   params,
+  validation,
   visibleLayers,
+  showCreaseAnnotations,
+  showPanelLabels,
+  measureActive,
+  showGrid,
+  isPreviewing = false,
+  focusedIssueId = null,
+  thicknessJustChanged = false,
+  fitSignal = 0,
   onToggleLayer,
+  onToggleCreaseAnnotations,
+  onTogglePanelLabels,
+  onToggleMeasure,
+  onToggleGrid,
+  onOpenEngineer,
+  onInspectIssue,
+  onApplyInvalidFix,
+  onUpdateParams,
+  show3DPreview = true,
+  onToggle3DPreview,
   wrapDesigns,
+  readOnlyPhone = false,
 }: DielineViewportProps) {
   const containerRef = useRef<HTMLDivElement>(null);
-  const [darkCanvas, setDarkCanvas] = useState(true);
-  const [showGrid, setShowGrid] = useState(true);
-  const cursorXRef = useRef<HTMLSpanElement>(null);
-  const cursorYRef = useRef<HTMLSpanElement>(null);
-  const defaultWrapDesigns = useMemo(() => createDefaultWrapDesigns(), []);
+  const svgRef = useRef<SVGSVGElement>(null);
+  const [darkCanvas, setDarkCanvas] = useState(false);
+  const [layersMenuOpen, setLayersMenuOpen] = useState(false);
+  const [showGizmos, setShowGizmos] = useState(true);
+  const [hoveredGizmoId, setHoveredGizmoId] = useState<string | null>(null);
+  const [activeGizmoId, setActiveGizmoId] = useState<string | null>(null);
+  const isDraggingGizmoRef = useRef(false);
+  const gizmoDragRef = useRef<{
+    id: string;
+    kind:
+      | 'dim-length'
+      | 'dim-width'
+      | 'dim-height'
+      | 'win-move'
+      | 'win-len-e'
+      | 'win-len-w'
+      | 'win-wid-n'
+      | 'win-wid-s'
+      | 'win-corner-se'
+      | 'win-radius-e'
+      | 'win-radius-n';
+    startX: number;
+    startY: number;
+    startParam: number;
+    startWinLen: number;
+    startWinWid: number;
+    startWinOffX: number;
+    startWinOffY: number;
+    maxWinLen: number;
+    maxWinWid: number;
+    maxOffX: number;
+    maxOffY: number;
+    sign: 1 | -1;
+    scale: 1 | 2;
+    min: number;
+    max: number;
+    didRecordUndo: boolean;
+  } | null>(null);
+  const [measurePts, setMeasurePts] = useState<Array<{ x: number; y: number }>>([]);
+  const [measureHover, setMeasureHover] = useState<{ x: number; y: number } | null>(null);
+  const [snapEnabled, setSnapEnabled] = useState(true);
+  const [snapTarget, setSnapTarget] = useState<{
+    x: number;
+    y: number;
+    kind: 'vertex' | 'midpoint' | 'edge' | 'face';
+  } | null>(null);
+  const [hoveredIssueId, setHoveredIssueId] = useState<string | null>(null);
+  const cursorRef = useRef<HTMLSpanElement>(null);
 
+  const defaultWrapDesigns = useMemo(() => createDefaultWrapDesigns(), []);
   const activeBounds = visibleLayers.has('TITLE_BLOCK') ? dieline.sheetBounds : dieline.bounds;
 
   const [viewBox, setViewBox] = useState<{ x: number; y: number; w: number; h: number }>({
-    x: activeBounds.minX - 20,
-    y: activeBounds.minY - 20,
-    w: activeBounds.width + 40,
-    h: activeBounds.height + 40,
+    x: activeBounds.minX - 40,
+    y: activeBounds.minY - 40,
+    w: activeBounds.width + 80,
+    h: activeBounds.height + 80,
   });
 
   const [isPanning, setIsPanning] = useState(false);
   const panStartRef = useRef<{ clientX: number; clientY: number; vbX: number; vbY: number } | null>(null);
 
-  const fitToViewport = () => {
+  const fitToViewport = useCallback(() => {
     const el = containerRef.current;
-    const cw = el?.clientWidth || 1000;
-    const ch = el?.clientHeight || 700;
-    const pad = 24;
-    const targetW = activeBounds.width + pad * 2;
-    const targetH = activeBounds.height + pad * 2;
+    const cw = el?.clientWidth || 1200;
+    const ch = el?.clientHeight || 760;
+    const padX = Math.max(28, activeBounds.width * 0.14);
+    const padY = Math.max(36, activeBounds.height * 0.22);
+    const targetW = activeBounds.width + padX * 2;
+    const targetH = activeBounds.height + padY * 2;
     const aspectCanvas = cw / ch;
     const aspectDrawing = targetW / targetH;
 
@@ -74,18 +181,13 @@ export function DielineViewport({
     } else {
       finalH = targetW / aspectCanvas;
     }
-
     const cx = activeBounds.minX + activeBounds.width / 2;
     const cy = activeBounds.minY + activeBounds.height / 2;
-    setViewBox({
-      x: cx - finalW / 2,
-      y: cy - finalH / 2,
-      w: finalW,
-      h: finalH,
-    });
-  };
+    setViewBox({ x: cx - finalW / 2, y: cy - finalH / 2, w: finalW, h: finalH });
+  }, [activeBounds.minX, activeBounds.minY, activeBounds.width, activeBounds.height]);
 
   useEffect(() => {
+    if (isDraggingGizmoRef.current) return;
     fitToViewport();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
@@ -96,11 +198,183 @@ export function DielineViewport({
     params.includeWrap,
     visibleLayers.has('TITLE_BLOCK'),
     dieline.components.length,
+    fitSignal,
   ]);
 
-  const zoomBy = (factor: number, anchorX?: number, anchorY?: number) => {
+  // Keep dieline cleanly framed when split pane or window resizes
+  const lastSizeRef = useRef<{ w: number; h: number }>({ w: 0, h: 0 });
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    let rafId = 0;
+    const ro = new ResizeObserver((entries) => {
+      const entry = entries[0];
+      if (!entry) return;
+      const w = Math.round(entry.contentRect.width);
+      const h = Math.round(entry.contentRect.height);
+      if (w < 40 || h < 40) return;
+      if (Math.abs(w - lastSizeRef.current.w) <= 2 && Math.abs(h - lastSizeRef.current.h) <= 2) {
+        return;
+      }
+      lastSizeRef.current = { w, h };
+      if (rafId) cancelAnimationFrame(rafId);
+      rafId = requestAnimationFrame(() => fitToViewport());
+    });
+    ro.observe(el);
+    return () => {
+      if (rafId) cancelAnimationFrame(rafId);
+      ro.disconnect();
+    };
+  }, [fitToViewport]);
+
+  // Clear measure points and snap target when measure mode exits
+  useEffect(() => {
+    if (!measureActive) {
+      setMeasurePts([]);
+      setMeasureHover(null);
+      setSnapTarget(null);
+    }
+  }, [measureActive]);
+
+  useEffect(() => {
+    if (!snapEnabled) setSnapTarget(null);
+  }, [snapEnabled]);
+
+  // Precompute snap targets once per dieline / layer change for fast O(n) pointer snapping
+  const snapIndex = useMemo(() => {
+    const vertices: Array<{ x: number; y: number }> = [];
+    const midpoints: Array<{ x: number; y: number }> = [];
+    const faceCenters: Array<{ x: number; y: number }> = [];
+    const segments: Array<{ x1: number; y1: number; x2: number; y2: number; lenSq: number }> = [];
+    const seenVerts = new Set<string>();
+
+    const addVertex = (x: number, y: number) => {
+      const k = `${Math.round(x * 10)},${Math.round(y * 10)}`;
+      if (seenVerts.has(k)) return;
+      seenVerts.add(k);
+      vertices.push({ x, y });
+    };
+
+    const snapLayers = new Set<LayerName>(['CUT', 'CREASE', 'FOLD', 'V_GROOVE', 'WRAP_CUT']);
+
+    for (const e of dieline.entities) {
+      if (!visibleLayers.has(e.layer)) continue;
+      if (e.kind === 'text' && e.layer !== 'TITLE_BLOCK') {
+        faceCenters.push({ x: e.x, y: e.y });
+        continue;
+      }
+      if (!snapLayers.has(e.layer)) continue;
+
+      if (e.kind === 'line') {
+        addVertex(e.x1, e.y1);
+        addVertex(e.x2, e.y2);
+        const dx = e.x2 - e.x1;
+        const dy = e.y2 - e.y1;
+        const lenSq = dx * dx + dy * dy;
+        if (lenSq > 1e-4) {
+          segments.push({ x1: e.x1, y1: e.y1, x2: e.x2, y2: e.y2, lenSq });
+          midpoints.push({ x: (e.x1 + e.x2) / 2, y: (e.y1 + e.y2) / 2 });
+        }
+      } else if (e.kind === 'circle') {
+        faceCenters.push({ x: e.cx, y: e.cy });
+        addVertex(e.cx + e.r, e.cy);
+        addVertex(e.cx - e.r, e.cy);
+        addVertex(e.cx, e.cy + e.r);
+        addVertex(e.cx, e.cy - e.r);
+      } else if (e.kind === 'arc') {
+        addVertex(e.cx, e.cy);
+        addVertex(e.cx + e.r * Math.cos(e.startAngle), e.cy + e.r * Math.sin(e.startAngle));
+        addVertex(e.cx + e.r * Math.cos(e.endAngle), e.cy + e.r * Math.sin(e.endAngle));
+        const midAngle = (e.startAngle + e.endAngle) / 2;
+        midpoints.push({
+          x: e.cx + e.r * Math.cos(midAngle),
+          y: e.cy + e.r * Math.sin(midAngle),
+        });
+      }
+    }
+
+    for (const p of dieline.wrapPlacements) {
+      faceCenters.push({ x: p.centerX, y: p.centerY });
+    }
+
+    // Sheet bounding box corners & center
+    addVertex(activeBounds.minX, activeBounds.minY);
+    addVertex(activeBounds.minX + activeBounds.width, activeBounds.minY);
+    addVertex(activeBounds.minX + activeBounds.width, activeBounds.minY + activeBounds.height);
+    addVertex(activeBounds.minX, activeBounds.minY + activeBounds.height);
+    faceCenters.push({
+      x: activeBounds.minX + activeBounds.width / 2,
+      y: activeBounds.minY + activeBounds.height / 2,
+    });
+
+    return { vertices, midpoints, faceCenters, segments };
+  }, [dieline.entities, dieline.wrapPlacements, visibleLayers, activeBounds]);
+
+  const findSnapPoint = useCallback(
+    (pt: { x: number; y: number }): { x: number; y: number; kind: 'vertex' | 'midpoint' | 'edge' | 'face' } | null => {
+      if (!snapEnabled) return null;
+      const radius = viewBox.w * 0.018;
+      const vSqLimit = radius * radius;
+      const mSqLimit = (radius * 0.9) * (radius * 0.9);
+      const eSqLimit = (radius * 0.8) * (radius * 0.8);
+
+      // 1. Vertex priority
+      let bestVert: { x: number; y: number } | null = null;
+      let bestVertSq = vSqLimit;
+      for (const v of snapIndex.vertices) {
+        const dSq = (v.x - pt.x) ** 2 + (v.y - pt.y) ** 2;
+        if (dSq < bestVertSq) {
+          bestVertSq = dSq;
+          bestVert = v;
+        }
+      }
+      if (bestVert) return { ...bestVert, kind: 'vertex' };
+
+      // 2. Midpoint / Face Center priority
+      let bestMF: { x: number; y: number; kind: 'midpoint' | 'face' } | null = null;
+      let bestMFSq = mSqLimit;
+      for (const m of snapIndex.midpoints) {
+        const dSq = (m.x - pt.x) ** 2 + (m.y - pt.y) ** 2;
+        if (dSq < bestMFSq) {
+          bestMFSq = dSq;
+          bestMF = { ...m, kind: 'midpoint' };
+        }
+      }
+      for (const f of snapIndex.faceCenters) {
+        const dSq = (f.x - pt.x) ** 2 + (f.y - pt.y) ** 2;
+        if (dSq < bestMFSq) {
+          bestMFSq = dSq;
+          bestMF = { ...f, kind: 'face' };
+        }
+      }
+      if (bestMF) return bestMF;
+
+      // 3. Edge perpendicular projection
+      let bestEdge: { x: number; y: number } | null = null;
+      let bestEdgeSq = eSqLimit;
+      for (const s of snapIndex.segments) {
+        const t = Math.max(
+          0,
+          Math.min(1, ((pt.x - s.x1) * (s.x2 - s.x1) + (pt.y - s.y1) * (s.y2 - s.y1)) / s.lenSq)
+        );
+        const px = s.x1 + t * (s.x2 - s.x1);
+        const py = s.y1 + t * (s.y2 - s.y1);
+        const dSq = (px - pt.x) ** 2 + (py - pt.y) ** 2;
+        if (dSq < bestEdgeSq) {
+          bestEdgeSq = dSq;
+          bestEdge = { x: px, y: py };
+        }
+      }
+      if (bestEdge) return { ...bestEdge, kind: 'edge' };
+
+      return null;
+    },
+    [snapEnabled, snapIndex, viewBox.w]
+  );
+
+  const zoomBy = useCallback((factor: number, anchorX?: number, anchorY?: number) => {
     setViewBox((prev) => {
-      const nextW = Math.min(8000, Math.max(40, prev.w * factor));
+      const nextW = Math.min(9000, Math.max(35, prev.w * factor));
       const nextH = (nextW / prev.w) * prev.h;
       const ax = anchorX ?? prev.x + prev.w / 2;
       const ay = anchorY ?? prev.y + prev.h / 2;
@@ -113,22 +387,37 @@ export function DielineViewport({
         h: nextH,
       };
     });
+  }, []);
+
+  const toWorldPoint = (clientX: number, clientY: number) => {
+    const svg = svgRef.current;
+    if (!svg) return { x: 0, y: 0 };
+    const rect = svg.getBoundingClientRect();
+    const relX = (clientX - rect.left) / rect.width;
+    const relY = (clientY - rect.top) / rect.height;
+    return {
+      x: viewBox.x + relX * viewBox.w,
+      y: viewBox.y + relY * viewBox.h,
+    };
   };
 
   const handleWheel = (e: React.WheelEvent<SVGSVGElement>) => {
     e.preventDefault();
-    const svg = e.currentTarget;
-    const rect = svg.getBoundingClientRect();
-    const relX = (e.clientX - rect.left) / rect.width;
-    const relY = (e.clientY - rect.top) / rect.height;
-    const worldX = viewBox.x + relX * viewBox.w;
-    const worldY = viewBox.y + relY * viewBox.h;
-    const factor = e.deltaY > 0 ? 1.12 : 0.89;
-    zoomBy(factor, worldX, worldY);
+    const pt = toWorldPoint(e.clientX, e.clientY);
+    zoomBy(e.deltaY > 0 ? 1.12 : 0.89, pt.x, pt.y);
   };
 
-  const handleMouseDown = (e: React.MouseEvent<SVGSVGElement>) => {
+  const handlePointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
     if (e.button !== 0) return;
+    if (measureActive && !readOnlyPhone) {
+      const rawPt = toWorldPoint(e.clientX, e.clientY);
+      const snapped = findSnapPoint(rawPt);
+      const pt = snapped ? { x: snapped.x, y: snapped.y } : rawPt;
+      setMeasurePts((prev) => (prev.length >= 2 ? [pt] : [...prev, pt]));
+      setMeasureHover(null);
+      return;
+    }
+    e.currentTarget.setPointerCapture(e.pointerId);
     setIsPanning(true);
     panStartRef.current = {
       clientX: e.clientX,
@@ -138,22 +427,115 @@ export function DielineViewport({
     };
   };
 
-  const handleMouseMove = (e: React.MouseEvent<SVGSVGElement>) => {
-    const svg = e.currentTarget;
+  const beginGizmoDrag = (
+    e: React.PointerEvent<SVGGElement>,
+    spec: Omit<NonNullable<typeof gizmoDragRef.current>, 'startX' | 'startY' | 'didRecordUndo'>
+  ) => {
+    if (e.button !== 0 || !onUpdateParams || readOnlyPhone) return;
+    e.stopPropagation();
+    e.preventDefault();
+    const pt = toWorldPoint(e.clientX, e.clientY);
+    svgRef.current?.setPointerCapture(e.pointerId);
+    isDraggingGizmoRef.current = true;
+    gizmoDragRef.current = {
+      ...spec,
+      startX: pt.x,
+      startY: pt.y,
+      didRecordUndo: false,
+    };
+    setActiveGizmoId(spec.id);
+  };
+
+  const handlePointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
+    const svg = svgRef.current;
+    if (!svg) return;
     const rect = svg.getBoundingClientRect();
-    const relX = (e.clientX - rect.left) / rect.width;
-    const relY = (e.clientY - rect.top) / rect.height;
-    const cx = viewBox.x + relX * viewBox.w - activeBounds.minX;
-    const cy = viewBox.y + relY * viewBox.h - activeBounds.minY;
-    if (cursorXRef.current) cursorXRef.current.textContent = formatDim(cx, params.unit, 1);
-    if (cursorYRef.current) cursorYRef.current.textContent = formatDim(cy, params.unit, 1);
+    const rawPt = toWorldPoint(e.clientX, e.clientY);
+    let activePt = rawPt;
+
+    // Active 2D Gizmo Dragging (updates params, StageDrawer, and 3D preview live)
+    const drag = gizmoDragRef.current;
+    if (drag && onUpdateParams) {
+      const dx = rawPt.x - drag.startX;
+      const dy = rawPt.y - drag.startY;
+      const snapStep = e.shiftKey ? 5 : 0.5;
+      const roundVal = (v: number) => Math.round(v / snapStep) * snapStep;
+      const recordUndo = !drag.didRecordUndo;
+      drag.didRecordUndo = true;
+
+      if (drag.kind === 'dim-length') {
+        const next = Math.max(drag.min, Math.min(drag.max, roundVal(drag.startParam + dx * drag.sign * drag.scale)));
+        onUpdateParams({ length: next }, recordUndo);
+      } else if (drag.kind === 'dim-width') {
+        const delta = drag.id === 'width-x' ? dx : dy;
+        const next = Math.max(drag.min, Math.min(drag.max, roundVal(drag.startParam + delta * drag.sign * drag.scale)));
+        onUpdateParams({ width: next }, recordUndo);
+      } else if (drag.kind === 'dim-height') {
+        const delta = drag.id === 'height-x' ? dx : dy;
+        const next = Math.max(drag.min, Math.min(drag.max, roundVal(drag.startParam + delta * drag.sign * drag.scale)));
+        onUpdateParams({ height: next }, recordUndo);
+      } else if (drag.kind === 'win-move') {
+        const offX = Math.max(-drag.maxOffX, Math.min(drag.maxOffX, roundVal(drag.startWinOffX + dx)));
+        const offY = Math.max(-drag.maxOffY, Math.min(drag.maxOffY, roundVal(drag.startWinOffY + dy)));
+        onUpdateParams({ windowOffsetX: offX, windowOffsetY: offY }, recordUndo);
+      } else if (drag.kind === 'win-len-e' || drag.kind === 'win-len-w') {
+        const s = drag.kind === 'win-len-e' ? 1 : -1;
+        const nextLen = Math.max(6, Math.min(drag.maxWinLen, roundVal(drag.startWinLen + dx * s * 2)));
+        onUpdateParams({ windowLength: nextLen }, recordUndo);
+      } else if (drag.kind === 'win-wid-s' || drag.kind === 'win-wid-n') {
+        const s = drag.kind === 'win-wid-s' ? 1 : -1;
+        const nextWid = Math.max(6, Math.min(drag.maxWinWid, roundVal(drag.startWinWid + dy * s * 2)));
+        onUpdateParams({ windowWidth: nextWid }, recordUndo);
+      } else if (drag.kind === 'win-corner-se') {
+        const nextLen = Math.max(6, Math.min(drag.maxWinLen, roundVal(drag.startWinLen + dx * 2)));
+        const nextWid = Math.max(6, Math.min(drag.maxWinWid, roundVal(drag.startWinWid + dy * 2)));
+        onUpdateParams({ windowLength: nextLen, windowWidth: nextWid }, recordUndo);
+      } else if (drag.kind === 'win-radius-e' || drag.kind === 'win-radius-n') {
+        const delta = drag.kind === 'win-radius-e' ? dx : -dy;
+        const maxDia = Math.min(drag.maxWinLen, drag.maxWinWid);
+        const nextDia = Math.max(6, Math.min(maxDia, roundVal(drag.startWinLen + delta * 2)));
+        onUpdateParams({ windowLength: nextDia, windowWidth: nextDia }, recordUndo);
+      }
+
+      if (cursorRef.current) {
+        const relX = formatDim(rawPt.x - activeBounds.minX, params.unit, 1);
+        const relY = formatDim(rawPt.y - activeBounds.minY, params.unit, 1);
+        cursorRef.current.textContent = `${relX}, ${relY} ${params.unit}`;
+      }
+      return;
+    }
+
+    if (measureActive && !readOnlyPhone) {
+      const snapped = findSnapPoint(rawPt);
+      if (snapped) activePt = { x: snapped.x, y: snapped.y };
+      setSnapTarget((prev) => {
+        if (!prev && !snapped) return prev;
+        if (
+          prev &&
+          snapped &&
+          prev.kind === snapped.kind &&
+          Math.abs(prev.x - snapped.x) < 1e-3 &&
+          Math.abs(prev.y - snapped.y) < 1e-3
+        ) {
+          return prev;
+        }
+        return snapped;
+      });
+      if (measurePts.length === 1) {
+        setMeasureHover(activePt);
+      }
+    }
+
+    if (cursorRef.current) {
+      const relX = formatDim(activePt.x - activeBounds.minX, params.unit, 1);
+      const relY = formatDim(activePt.y - activeBounds.minY, params.unit, 1);
+      cursorRef.current.textContent = `${relX}, ${relY} ${params.unit}`;
+    }
 
     if (isPanning && panStartRef.current) {
       const start = panStartRef.current;
-      const dxPx = e.clientX - start.clientX;
-      const dyPx = e.clientY - start.clientY;
-      const dxWorld = (dxPx / rect.width) * viewBox.w;
-      const dyWorld = (dyPx / rect.height) * viewBox.h;
+      const dxWorld = ((e.clientX - start.clientX) / rect.width) * viewBox.w;
+      const dyWorld = ((e.clientY - start.clientY) / rect.height) * viewBox.h;
       setViewBox((prev) => ({
         ...prev,
         x: start.vbX - dxWorld,
@@ -162,36 +544,82 @@ export function DielineViewport({
     }
   };
 
-  const handleMouseUp = () => {
-    setIsPanning(false);
-    panStartRef.current = null;
+  const handlePointerLeave = () => {
+    if (measureActive) {
+      setSnapTarget(null);
+      if (measurePts.length === 1) setMeasureHover(null);
+    }
   };
 
-  const baseStroke = useMemo(() => Math.max(0.35, viewBox.w * 0.0014), [viewBox.w]);
+  const handlePointerUp = (e: React.PointerEvent<SVGSVGElement>) => {
+    if (gizmoDragRef.current) {
+      try {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      } catch {
+        // Ignore if not captured
+      }
+      gizmoDragRef.current = null;
+      isDraggingGizmoRef.current = false;
+      setActiveGizmoId(null);
+      return;
+    }
+    if (isPanning) {
+      try {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      } catch {
+        // Ignore if not captured
+      }
+      setIsPanning(false);
+      panStartRef.current = null;
+    }
+  };
+
+  const handleCanvasKeyDown = (e: React.KeyboardEvent<SVGSVGElement>) => {
+    const step = (e.shiftKey ? 0.2 : 0.08) * viewBox.w;
+    if (e.key === 'ArrowLeft') {
+      e.preventDefault();
+      setViewBox((prev) => ({ ...prev, x: prev.x - step }));
+    } else if (e.key === 'ArrowRight') {
+      e.preventDefault();
+      setViewBox((prev) => ({ ...prev, x: prev.x + step }));
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      setViewBox((prev) => ({ ...prev, y: prev.y - step }));
+    } else if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      setViewBox((prev) => ({ ...prev, y: prev.y + step }));
+    } else if (e.key === '+' || e.key === '=') {
+      e.preventDefault();
+      zoomBy(0.8);
+    } else if (e.key === '-' || e.key === '_') {
+      e.preventDefault();
+      zoomBy(1.25);
+    } else if (e.key.toLowerCase() === 'f') {
+      e.preventDefault();
+      fitToViewport();
+    }
+  };
+
+  const baseStroke = useMemo(() => Math.max(0.32, viewBox.w * 0.00145), [viewBox.w]);
 
   const zoomPercent = useMemo(() => {
-    const cw = containerRef.current?.clientWidth || 1000;
+    const cw = containerRef.current?.clientWidth || 1200;
     return Math.round((cw / (viewBox.w * 3.7795)) * 100);
   }, [viewBox.w]);
 
-  const totals = useMemo(() => {
-    const totalCut = dieline.components.reduce((acc, c) => acc + c.cutLengthMm, 0);
-    const totalCrease = dieline.components.reduce((acc, c) => acc + c.creaseLengthMm, 0);
-    const totalArea = dieline.components.reduce((acc, c) => acc + c.areaSqM, 0);
-    return { totalCut, totalCrease, totalArea };
-  }, [dieline.components]);
-
   const strokeColorFor = (layer: LayerName) => {
     const meta = LAYER_META.find((m) => m.id === layer);
-    return darkCanvas ? meta?.strokeDark ?? '#E2E8F0' : meta?.strokeLight ?? '#16211B';
+    if (isPreviewing && layer === 'CUT') return '#1d4ed8';
+    return darkCanvas ? meta?.strokeDark ?? '#e2e8f0' : meta?.strokeLight ?? '#111315';
   };
 
   const dashFor = (layer: LayerName) => {
+    if (isPreviewing && layer === 'CUT') return `${baseStroke * 5} ${baseStroke * 2.5}`;
     if (layer === 'CREASE') return `${baseStroke * 5} ${baseStroke * 3}`;
-    if (layer === 'FOLD') return `${baseStroke * 2.4} ${baseStroke * 1.9}`;
-    if (layer === 'V_GROOVE') return `${baseStroke * 6} ${baseStroke * 2} ${baseStroke * 1.5} ${baseStroke * 2}`;
+    if (layer === 'FOLD') return `${baseStroke * 2.4} ${baseStroke * 1.8}`;
+    if (layer === 'V_GROOVE') return `${baseStroke * 6} ${baseStroke * 2} ${baseStroke * 1.4} ${baseStroke * 2}`;
     if (layer === 'ADVERT_ZONE') return `${baseStroke * 4} ${baseStroke * 2.5}`;
-    if (layer === 'BLEED') return `${baseStroke * 1.5} ${baseStroke * 2.5}`;
+    if (layer === 'BLEED') return `${baseStroke * 1.6} ${baseStroke * 2.4}`;
     return undefined;
   };
 
@@ -213,7 +641,7 @@ export function DielineViewport({
     const overhang = 2.0 * sign;
     const gap = 1.5 * sign;
     const aLen = 2.4;
-    const aW = 0.8;
+    const aW = 0.75;
 
     const midX = (p1x + p2x) / 2 + nx * (dim.offset >= 0 ? 2.6 : -2.6);
     const midY = (p1y + p2y) / 2 + ny * (dim.offset >= 0 ? 2.6 : -2.6);
@@ -223,7 +651,7 @@ export function DielineViewport({
     const col = strokeColorFor('DIMENSIONS');
 
     return (
-      <g key={`dim-${idx}`} stroke={col} strokeWidth={baseStroke * 0.65} fill="none">
+      <g key={`dim-${idx}`} stroke={col} strokeWidth={baseStroke * 0.62} fill="none">
         <line x1={dim.x1 + nx * gap} y1={dim.y1 + ny * gap} x2={p1x + nx * overhang} y2={p1y + ny * overhang} />
         <line x1={dim.x2 + nx * gap} y1={dim.y2 + ny * gap} x2={p2x + nx * overhang} y2={p2y + ny * overhang} />
         <line x1={p1x} y1={p1y} x2={p2x} y2={p2y} />
@@ -236,9 +664,9 @@ export function DielineViewport({
         <text
           x={midX}
           y={midY}
-          fill={darkCanvas ? '#CBD5E1' : '#334155'}
+          fill={darkCanvas ? '#cbd5e1' : '#4a5056'}
           stroke="none"
-          fontFamily="JetBrains Mono, monospace"
+          fontFamily="IBM Plex Mono, monospace"
           fontSize={2.8}
           textAnchor="middle"
           dominantBaseline="central"
@@ -250,201 +678,290 @@ export function DielineViewport({
     );
   };
 
-  return (
-    <div className="flex-1 flex flex-col gap-3 min-w-0 min-h-0 lg:h-full">
-      {/* Upper Row: Center Open Canvas (with Floating Mint Pill) + Right Floating Inspector Panel */}
-      <div className="flex-1 flex flex-col xl:flex-row gap-3 min-w-0 min-h-0">
-        {/* Center Stage over vertical sage-to-teal gradient */}
-        <div className="flex-1 flex flex-col gap-2.5 min-w-0 min-h-[420px] lg:min-h-0">
-          {/* Top-center Floating Mint Pill Toolbar */}
-          <div className="flex items-center justify-center shrink-0 z-20">
-            <div className="pdf-mint-pill rounded-[14px] px-2.5 py-1.5 flex flex-wrap items-center justify-center gap-1.5 max-w-full">
-              {LAYER_META.filter((l) => l.primary).map((layer) => {
-                const active = visibleLayers.has(layer.id);
-                return (
-                  <button
-                    key={layer.id}
-                    type="button"
-                    onClick={() => onToggleLayer(layer.id)}
-                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                      active
-                        ? 'bg-[#2b614e] border-[#1f4839] text-[#f1f7ee]'
-                        : 'bg-[#d8e8d1]/75 border-[#2d4a32]/35 text-[#2d4a32] hover:bg-[#ecf4e7] hover:text-[#162a18]'
-                    }`}
-                  >
-                    <span
-                      className={`w-2 h-2 rounded-xs ${active ? layer.colorClass : 'bg-[#7d997b]'}`}
-                      aria-hidden="true"
-                    />
-                    <span>{layer.label}</span>
-                  </button>
-                );
-              })}
+  const activeMeasureEnd = measurePts[1] ?? measureHover;
+  const measureDxMm =
+    measurePts[0] && activeMeasureEnd ? Math.abs(activeMeasureEnd.x - measurePts[0].x) : null;
+  const measureDyMm =
+    measurePts[0] && activeMeasureEnd ? Math.abs(activeMeasureEnd.y - measurePts[0].y) : null;
+  const measureDistMm =
+    measurePts[0] && activeMeasureEnd
+      ? Math.hypot(activeMeasureEnd.x - measurePts[0].x, activeMeasureEnd.y - measurePts[0].y)
+      : null;
 
-              <PinnableDropdown
-                panelId="dieline.layers"
-                label="Layers"
-                icon={<Layers className="w-3.5 h-3.5" />}
-                badge={`${visibleLayers.size}/${LAYER_META.length}`}
-                align="right"
-                onMintPill={true}
-                widthClass="w-64"
-              >
-                <div className="grid grid-cols-2 gap-1.5">
-                  {LAYER_META.map((layer) => {
-                    const active = visibleLayers.has(layer.id);
-                    return (
-                      <button
-                        key={layer.id}
-                        type="button"
-                        onClick={() => onToggleLayer(layer.id)}
-                        className={`inline-flex items-center gap-2 px-2.5 py-1.5 text-xs font-medium rounded-md border transition-colors text-left cursor-pointer ${
-                          active
-                            ? 'bg-[#b2ea95] border-[#2d4a32]/55 text-[#162a18]'
-                            : 'bg-[#e6f0e1] border-[#478433]/30 text-[#48664d] hover:bg-[#c9dfc0]'
-                        }`}
-                      >
-                        <span
-                          className={`w-2 h-2 rounded-xs shrink-0 ${active ? layer.colorClass : 'bg-[#94ab92]'}`}
-                        />
-                        <span className="truncate">{layer.label}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </PinnableDropdown>
+  const comp = dieline.compensationSummary;
+  const u = params.unit;
+  const activeIssueId = hoveredIssueId ?? focusedIssueId;
+  const badgeScale = Math.max(1.2, viewBox.w / 460);
 
-              <span className="w-px h-4 bg-[#2d4a32]/30 mx-0.5 hidden sm:inline-block" aria-hidden="true" />
-
-              <button
-                type="button"
-                onClick={() => setShowGrid((g) => !g)}
-                className={`p-1.5 rounded-lg border transition-colors cursor-pointer ${
-                  showGrid
-                    ? 'bg-[#2b614e] border-[#1f4839] text-[#f1f7ee]'
-                    : 'bg-[#d8e8d1]/75 border-[#2d4a32]/35 text-[#2d4a32] hover:bg-[#ecf4e7]'
-                }`}
-                title="Toggle drafting grid"
-                aria-label="Toggle drafting grid"
-              >
-                <Grid className="w-3.5 h-3.5" />
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setDarkCanvas((d) => !d)}
-                className="p-1.5 rounded-lg border border-[#2d4a32]/35 bg-[#d8e8d1]/75 text-[#2d4a32] hover:bg-[#ecf4e7] hover:text-[#162a18] transition-colors cursor-pointer"
-                title={darkCanvas ? 'Switch to Light Paper Sheet' : 'Switch to Dark CAD Sheet'}
-                aria-label="Toggle canvas theme"
-              >
-                {darkCanvas ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
-              </button>
-
-              <div className="inline-flex items-center border border-[#2d4a32]/40 rounded-lg bg-[#d8e8d1]/85 overflow-hidden">
-                <button
-                  type="button"
-                  onClick={() => zoomBy(1.25)}
-                  className="p-1.5 text-[#2d4a32] hover:text-[#162a18] hover:bg-[#ecf4e7] cursor-pointer"
-                  title="Zoom out"
-                  aria-label="Zoom out"
-                >
-                  <Minus className="w-3.5 h-3.5" />
-                </button>
-                <span className="px-2 text-[11px] font-mono font-semibold tabular-nums text-[#162a18] border-x border-[#2d4a32]/25">
-                  {zoomPercent}%
-                </span>
-                <button
-                  type="button"
-                  onClick={() => zoomBy(0.8)}
-                  className="p-1.5 text-[#2d4a32] hover:text-[#162a18] hover:bg-[#ecf4e7] cursor-pointer"
-                  title="Zoom in"
-                  aria-label="Zoom in"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                </button>
-                <button
-                  type="button"
-                  onClick={fitToViewport}
-                  className="p-1.5 text-[#2d4a32] hover:text-[#162a18] hover:bg-[#ecf4e7] border-l border-[#2d4a32]/25 cursor-pointer"
-                  title="Fit drawing to screen"
-                  aria-label="Fit drawing to screen"
-                >
-                  <Maximize2 className="w-3.5 h-3.5" />
-                </button>
-              </div>
-            </div>
-          </div>
-
-          {/* Main Interactive CAD Canvas */}
-          <div
-            ref={containerRef}
-            className={`relative flex-1 rounded-[6px] border border-[#478433]/80 shadow-[0_6px_20px_-8px_rgba(14,42,27,0.32)] overflow-hidden ${
-              darkCanvas ? 'bg-[#172821]' : 'bg-[#edf3ea]'
-            }`}
-          >
-            <svg
-              className={`w-full h-full block ${isPanning ? 'cursor-grabbing' : 'cursor-crosshair'}`}
-          viewBox={`${viewBox.x} ${viewBox.y} ${viewBox.w} ${viewBox.h}`}
-          onWheel={handleWheel}
-          onMouseDown={handleMouseDown}
-          onMouseMove={handleMouseMove}
-          onMouseUp={handleMouseUp}
-          onMouseLeave={handleMouseUp}
-        >
-          <defs>
-            <pattern id="cad-grid-minor" width="10" height="10" patternUnits="userSpaceOnUse">
-              <path
-                d="M 10 0 L 0 0 0 10"
-                fill="none"
-                stroke={darkCanvas ? '#1B2822' : '#DFE7E0'}
-                strokeWidth={baseStroke * 0.4}
-              />
-            </pattern>
-            <pattern id="cad-grid-major" width="50" height="50" patternUnits="userSpaceOnUse">
-              <rect width="50" height="50" fill="url(#cad-grid-minor)" />
-              <path
-                d="M 50 0 L 0 0 0 50"
-                fill="none"
-                stroke={darkCanvas ? '#2A3C33' : '#C9D6CB'}
-                strokeWidth={baseStroke * 0.65}
-              />
-            </pattern>
-            {wrapDesigns &&
-              dieline.wrapPlacements.map((p, idx) => {
-                const showArtwork =
-                  p.targetId === 'carton'
-                    ? visibleLayers.has('CUT') || visibleLayers.has('WRAP_CUT')
-                    : visibleLayers.has('WRAP_CUT');
-                if (!showArtwork) return null;
-                return (
-                  <clipPath key={`clip-${p.targetId}-${idx}`} id={`cad-wrap-clip-${idx}`}>
-                    <polygon points={p.outline.map(([px, py]) => `${px},${py}`).join(' ')} />
-                  </clipPath>
-                );
-              })}
-          </defs>
-
+  // Memoize embedded wrap artwork so hover/snap/measure updates never re-map images or text
+  const wrapArtworkLayer = useMemo(() => {
+    if (!wrapDesigns) return null;
+    return dieline.wrapPlacements.map((p, idx) => {
+      const showArtwork =
+        p.targetId === 'carton'
+          ? visibleLayers.has('CUT') || visibleLayers.has('WRAP_CUT')
+          : visibleLayers.has('WRAP_CUT');
+      if (!showArtwork) return null;
+      const design = wrapDesigns[p.targetId];
+      const defaultColor = defaultWrapDesigns[p.targetId]?.paperColor ?? '#f8fafc';
+      if (!design || !hasCustomWrapDesign(design, defaultColor)) return null;
+      return (
+        <g key={`wrap-art-${p.targetId}-${idx}`} clipPath={`url(#cad-wrap-clip-${idx})`} pointerEvents="none">
           <rect
-            x={activeBounds.minX}
-            y={activeBounds.minY}
-            width={activeBounds.width}
-            height={activeBounds.height}
-            fill={darkCanvas ? '#141E1A' : '#FFFFFF'}
-            stroke={darkCanvas ? '#2A3C33' : '#C6D4C8'}
-            strokeWidth={baseStroke * 0.8}
+            x={p.centerX - p.width / 2 - 2}
+            y={p.centerY - p.height / 2 - 2}
+            width={p.width + 4}
+            height={p.height + 4}
+            fill={design.paperColor || '#f8fafc'}
           />
+          {design.elements.map((el) => {
+            if (el.hidden) return null;
+            const tf = `translate(${p.centerX + el.x} ${p.centerY + el.y}) rotate(${el.rotation || 0})`;
+            if (el.kind === 'rect') {
+              return (
+                <rect
+                  key={el.id}
+                  x={-el.width / 2}
+                  y={-el.height / 2}
+                  width={el.width}
+                  height={el.height}
+                  rx={el.borderRadius ?? 0}
+                  fill={el.color === 'transparent' ? 'none' : el.color}
+                  stroke={el.strokeWidth && el.strokeWidth > 0 ? el.strokeColor : undefined}
+                  strokeWidth={el.strokeWidth && el.strokeWidth > 0 ? el.strokeWidth : undefined}
+                  fillOpacity={el.opacity ?? 1}
+                  transform={tf}
+                />
+              );
+            }
+            if (el.kind === 'ellipse') {
+              return (
+                <ellipse
+                  key={el.id}
+                  cx={0}
+                  cy={0}
+                  rx={Math.max(0.5, el.width / 2)}
+                  ry={Math.max(0.5, el.height / 2)}
+                  fill={el.color === 'transparent' ? 'none' : el.color}
+                  stroke={el.strokeWidth && el.strokeWidth > 0 ? el.strokeColor : undefined}
+                  strokeWidth={el.strokeWidth && el.strokeWidth > 0 ? el.strokeWidth : undefined}
+                  fillOpacity={el.opacity ?? 1}
+                  transform={tf}
+                />
+              );
+            }
+            if (el.kind === 'line') {
+              return (
+                <line
+                  key={el.id}
+                  x1={-el.width / 2}
+                  y1={0}
+                  x2={el.width / 2}
+                  y2={0}
+                  stroke={el.color || '#0F172A'}
+                  strokeWidth={Math.max(0.25, el.height || el.strokeWidth || 0.6)}
+                  strokeLinecap="round"
+                  opacity={el.opacity ?? 1}
+                  transform={tf}
+                />
+              );
+            }
+            if (el.kind === 'image' && el.imageDataUrl) {
+              return (
+                <image
+                  key={el.id}
+                  href={el.imageDataUrl}
+                  x={-el.width / 2}
+                  y={-el.height / 2}
+                  width={el.width}
+                  height={el.height}
+                  opacity={el.opacity ?? 1}
+                  preserveAspectRatio="none"
+                  transform={tf}
+                />
+              );
+            }
+            if (el.kind === 'text' && el.text) {
+              const raw =
+                el.textTransform === 'uppercase'
+                  ? el.text.toUpperCase()
+                  : el.textTransform === 'lowercase'
+                    ? el.text.toLowerCase()
+                    : el.textTransform === 'capitalize'
+                      ? el.text.replace(/\b\w/g, (ch) => ch.toUpperCase())
+                      : el.text;
+              const lines = raw.split('\n');
+              const fs = el.fontSize ?? 10;
+              const lh = fs * (el.lineHeight ?? 1.2);
+              const align = el.textAlign ?? 'center';
+              const anchor = align === 'left' ? 'start' : align === 'right' ? 'end' : 'middle';
+              const ax = align === 'left' ? -el.width / 2 : align === 'right' ? el.width / 2 : 0;
+              return (
+                <text
+                  key={el.id}
+                  x={ax}
+                  y={-((lines.length - 1) * lh) / 2}
+                  fill={el.color}
+                  fillOpacity={el.opacity ?? 1}
+                  fontSize={fs}
+                  fontFamily={el.fontFamily ?? 'IBM Plex Sans, sans-serif'}
+                  fontWeight={el.fontWeight ?? '700'}
+                  letterSpacing={el.letterSpacing ?? 0}
+                  textAnchor={anchor}
+                  dominantBaseline="central"
+                  transform={tf}
+                >
+                  {lines.map((lineStr, li) => (
+                    <tspan key={li} x={ax} dy={li === 0 ? 0 : lh}>
+                      {lineStr || ' '}
+                    </tspan>
+                  ))}
+                </text>
+              );
+            }
+            return null;
+          })}
+        </g>
+      );
+    });
+  }, [wrapDesigns, dieline.wrapPlacements, visibleLayers, defaultWrapDesigns]);
 
-          {showGrid && (
-            <rect
-              x={activeBounds.minX}
-              y={activeBounds.minY}
-              width={activeBounds.width}
-              height={activeBounds.height}
-              fill="url(#cad-grid-major)"
-              pointerEvents="none"
+  // Memoize primary CAD dieline entities so snap & hover state updates stay 60fps
+  const cadEntitiesLayer = useMemo(() => {
+    return dieline.entities.map((e, idx) => {
+      if (!visibleLayers.has(e.layer)) return null;
+      if (e.kind === 'text' && e.layer !== 'TITLE_BLOCK' && !showPanelLabels) return null;
+      const col = strokeColorFor(e.layer);
+      const isWrapLine = e.kind === 'line' && Boolean(e.isWrapCrease);
+      const dash = isWrapLine ? `${baseStroke * 3} ${baseStroke * 2.5}` : dashFor(e.layer);
+      const sw = isWrapLine
+        ? baseStroke * 0.5
+        : e.layer === 'CUT' || e.layer === 'WRAP_CUT'
+          ? baseStroke * 1.15
+          : e.layer === 'TITLE_BLOCK'
+            ? baseStroke * 0.85
+            : baseStroke * 0.82;
+
+      if (e.kind === 'line') {
+        return (
+          <line
+            key={idx}
+            x1={e.x1}
+            y1={e.y1}
+            x2={e.x2}
+            y2={e.y2}
+            stroke={col}
+            strokeOpacity={isWrapLine ? 0.25 : 1}
+            strokeWidth={sw}
+            strokeDasharray={dash}
+            strokeLinecap="round"
+          />
+        );
+      }
+      if (e.kind === 'circle') {
+        return (
+          <circle
+            key={idx}
+            cx={e.cx}
+            cy={e.cy}
+            r={e.r}
+            fill="none"
+            stroke={col}
+            strokeWidth={sw}
+            strokeDasharray={dash}
+          />
+        );
+      }
+      if (e.kind === 'arc') {
+        const x1 = e.cx + e.r * Math.cos(e.startAngle);
+        const y1 = e.cy + e.r * Math.sin(e.startAngle);
+        const x2 = e.cx + e.r * Math.cos(e.endAngle);
+        const y2 = e.cy + e.r * Math.sin(e.endAngle);
+        const largeArc = Math.abs(e.endAngle - e.startAngle) > Math.PI ? 1 : 0;
+        const sweep = e.endAngle > e.startAngle ? 1 : 0;
+        return (
+          <path
+            key={idx}
+            d={`M ${x1} ${y1} A ${e.r} ${e.r} 0 ${largeArc} ${sweep} ${x2} ${y2}`}
+            fill="none"
+            stroke={col}
+            strokeWidth={sw}
+          />
+        );
+      }
+      if (e.kind === 'text') {
+        const anchor = e.align === 'center' ? 'middle' : e.align === 'right' ? 'end' : 'start';
+        return (
+          <text
+            key={idx}
+            x={e.x}
+            y={e.y}
+            fill={darkCanvas ? '#cbd5e1' : '#4a5056'}
+            fontFamily="IBM Plex Mono, monospace"
+            fontSize={e.size}
+            textAnchor={anchor}
+            dominantBaseline="central"
+            transform={e.rotation ? `rotate(${e.rotation} ${e.x} ${e.y})` : undefined}
+          >
+            {e.text}
+          </text>
+        );
+      }
+      if (e.kind === 'dimension') {
+        return renderDim(e, idx);
+      }
+      return null;
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dieline.entities, visibleLayers, showPanelLabels, darkCanvas, isPreviewing, baseStroke]);
+
+  return (
+    <div
+      ref={containerRef}
+      className={`relative flex-1 min-w-0 min-h-0 h-full overflow-hidden select-none ${
+        darkCanvas ? 'bg-[#1c1915]' : 'bg-[#f3eee3]'
+      } ${isPreviewing ? 'ring-2 ring-inset ring-[#5d4d38]/60' : ''}`}
+    >
+      {/* Hero Full-Viewport SVG Canvas */}
+      <svg
+        ref={svgRef}
+        tabIndex={0}
+        role="img"
+        aria-label={`Interactive dieline for ${params.partName}, ${formatDim(params.length, u, 0)} by ${formatDim(params.width, u, 0)} by ${formatDim(params.height, u, 0)} ${u}. Use arrow keys to pan, plus and minus to zoom, F to fit.`}
+        className={`w-full h-full block touch-none focus:outline-none ${
+          measureActive && !readOnlyPhone
+            ? 'fc-cursor-crosshair'
+            : isPanning
+              ? 'fc-cursor-grabbing'
+              : 'fc-cursor-grab'
+        }`}
+        viewBox={`${viewBox.x} ${viewBox.y} ${viewBox.w} ${viewBox.h}`}
+        onWheel={handleWheel}
+        onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={handlePointerUp}
+        onPointerLeave={handlePointerLeave}
+        onPointerCancel={handlePointerUp}
+        onKeyDown={handleCanvasKeyDown}
+      >
+        <defs>
+          <pattern id="fc-grid-minor" width="10" height="10" patternUnits="userSpaceOnUse">
+            <path
+              d="M 10 0 L 0 0 0 10"
+              fill="none"
+              stroke={darkCanvas ? '#29241e' : '#eee8db'}
+              strokeWidth={baseStroke * 0.4}
             />
-          )}
-
+          </pattern>
+          <pattern id="fc-grid-major" width="50" height="50" patternUnits="userSpaceOnUse">
+            <rect width="50" height="50" fill="url(#fc-grid-minor)" />
+            <path
+              d="M 50 0 L 0 0 0 50"
+              fill="none"
+              stroke={darkCanvas ? '#3b342b' : '#ddd4c3'}
+              strokeWidth={baseStroke * 0.65}
+            />
+          </pattern>
           {wrapDesigns &&
             dieline.wrapPlacements.map((p, idx) => {
               const showArtwork =
@@ -452,343 +969,1009 @@ export function DielineViewport({
                   ? visibleLayers.has('CUT') || visibleLayers.has('WRAP_CUT')
                   : visibleLayers.has('WRAP_CUT');
               if (!showArtwork) return null;
-              const design = wrapDesigns[p.targetId];
-              const defaultColor = defaultWrapDesigns[p.targetId]?.paperColor ?? '#F8FAFC';
-              if (!design || !hasCustomWrapDesign(design, defaultColor)) {
-                return null;
-              }
               return (
-                <g
-                  key={`wrap-art-${p.targetId}-${idx}`}
-                  clipPath={`url(#cad-wrap-clip-${idx})`}
-                  pointerEvents="none"
-                >
-                  <rect
-                    x={p.centerX - p.width / 2 - 2}
-                    y={p.centerY - p.height / 2 - 2}
-                    width={p.width + 4}
-                    height={p.height + 4}
-                    fill={design.paperColor || '#F8FAFC'}
-                  />
-                  {design.elements.map((el) => {
-                    const tf = `translate(${p.centerX + el.x} ${p.centerY + el.y}) rotate(${
-                      el.rotation || 0
-                    })`;
-                    if (el.kind === 'rect') {
-                      return (
-                        <rect
-                          key={el.id}
-                          x={-el.width / 2}
-                          y={-el.height / 2}
-                          width={el.width}
-                          height={el.height}
-                          rx={el.borderRadius ?? 0}
-                          fill={el.color}
-                          fillOpacity={el.opacity ?? 1}
-                          transform={tf}
-                        />
-                      );
-                    }
-                    if (el.kind === 'image' && el.imageDataUrl) {
-                      return (
-                        <image
-                          key={el.id}
-                          href={el.imageDataUrl}
-                          x={-el.width / 2}
-                          y={-el.height / 2}
-                          width={el.width}
-                          height={el.height}
-                          opacity={el.opacity ?? 1}
-                          preserveAspectRatio="none"
-                          transform={tf}
-                        />
-                      );
-                    }
-                    if (el.kind === 'text' && el.text) {
-                      return (
-                        <text
-                          key={el.id}
-                          x={0}
-                          y={0}
-                          fill={el.color}
-                          fillOpacity={el.opacity ?? 1}
-                          fontSize={el.fontSize ?? 10}
-                          fontFamily={el.fontFamily ?? 'Plus Jakarta Sans, sans-serif'}
-                          fontWeight={el.fontWeight ?? '700'}
-                          letterSpacing={el.letterSpacing ?? 0}
-                          textAnchor="middle"
-                          dominantBaseline="central"
-                          transform={tf}
-                        >
-                          {el.text}
-                        </text>
-                      );
-                    }
-                    return null;
-                  })}
-                </g>
+                <clipPath key={`clip-${p.targetId}-${idx}`} id={`cad-wrap-clip-${idx}`}>
+                  <polygon points={p.outline.map(([px, py]) => `${px},${py}`).join(' ')} />
+                </clipPath>
               );
             })}
+        </defs>
 
-          {dieline.entities.map((e, idx) => {
-            if (!visibleLayers.has(e.layer)) return null;
-            const col = strokeColorFor(e.layer);
-            const isWrapLine = e.kind === 'line' && Boolean(e.isWrapCrease);
-            const dash = isWrapLine
-              ? `${baseStroke * 3} ${baseStroke * 2.5}`
-              : dashFor(e.layer);
-            const sw = isWrapLine
-              ? baseStroke * 0.5
-              : e.layer === 'CUT' || e.layer === 'WRAP_CUT'
-                ? baseStroke * 1.15
-                : e.layer === 'TITLE_BLOCK'
-                  ? baseStroke * 0.9
-                  : baseStroke * 0.8;
+        {/* Sheet paper backdrop */}
+        <rect
+          x={activeBounds.minX}
+          y={activeBounds.minY}
+          width={activeBounds.width}
+          height={activeBounds.height}
+          fill={darkCanvas ? '#231f1a' : '#fdfbf7'}
+          stroke={darkCanvas ? '#3f382f' : '#d1c6b2'}
+          strokeWidth={baseStroke * 0.75}
+        />
 
-            if (e.kind === 'line') {
-              return (
+        {showGrid && (
+          <rect
+            x={activeBounds.minX}
+            y={activeBounds.minY}
+            width={activeBounds.width}
+            height={activeBounds.height}
+            fill="url(#fc-grid-major)"
+            pointerEvents="none"
+          />
+        )}
+
+        {/* Embedded Wrap Artwork (memoized) */}
+        {wrapArtworkLayer}
+
+        {/* Primary CAD Dieline Entities (memoized) */}
+        {cadEntitiesLayer}
+
+        {/* Inline Crease Compensation Annotations on Actual Fold Axes */}
+        {showCreaseAnnotations &&
+          !validation.isInvalidGeometry &&
+          validation.creaseAnnotations.map((ann) => {
+            const boxW = Math.max(54, ann.label.length * 4.4) * badgeScale * 0.55;
+            const boxH = 14 * badgeScale * 0.55;
+            const fontSize = 5.4 * badgeScale * 0.55;
+            const offsetY = ann.orientation === 'h' ? -boxH * 1.15 : 0;
+            const offsetX = ann.orientation === 'v' ? boxW * 0.62 : 0;
+            return (
+              <g
+                key={ann.id}
+                pointerEvents="none"
+                className={thicknessJustChanged ? 'animate-crease-pulse' : undefined}
+              >
                 <line
-                  key={idx}
-                  x1={e.x1}
-                  y1={e.y1}
-                  x2={e.x2}
-                  y2={e.y2}
-                  stroke={col}
-                  strokeOpacity={isWrapLine ? 0.22 : 1}
-                  strokeWidth={sw}
-                  strokeDasharray={dash}
-                  strokeLinecap="round"
+                  x1={ann.x}
+                  y1={ann.y}
+                  x2={ann.x + offsetX}
+                  y2={ann.y + offsetY}
+                  stroke="#1d4ed8"
+                  strokeWidth={baseStroke * 0.85}
                 />
-              );
-            }
-            if (e.kind === 'circle') {
-              return (
                 <circle
-                  key={idx}
-                  cx={e.cx}
-                  cy={e.cy}
-                  r={e.r}
-                  fill="none"
-                  stroke={col}
-                  strokeWidth={sw}
-                  strokeDasharray={dash}
+                  cx={ann.x}
+                  cy={ann.y}
+                  r={baseStroke * 2.2}
+                  fill="#1d4ed8"
                 />
-              );
-            }
-            if (e.kind === 'arc') {
-              const x1 = e.cx + e.r * Math.cos(e.startAngle);
-              const y1 = e.cy + e.r * Math.sin(e.startAngle);
-              const x2 = e.cx + e.r * Math.cos(e.endAngle);
-              const y2 = e.cy + e.r * Math.sin(e.endAngle);
-              const largeArc = Math.abs(e.endAngle - e.startAngle) > Math.PI ? 1 : 0;
-              const sweep = e.endAngle > e.startAngle ? 1 : 0;
-              return (
-                <path
-                  key={idx}
-                  d={`M ${x1} ${y1} A ${e.r} ${e.r} 0 ${largeArc} ${sweep} ${x2} ${y2}`}
-                  fill="none"
-                  stroke={col}
-                  strokeWidth={sw}
+                <rect
+                  x={ann.x + offsetX - boxW / 2}
+                  y={ann.y + offsetY - boxH / 2}
+                  width={boxW}
+                  height={boxH}
+                  rx={boxH * 0.25}
+                  fill={darkCanvas ? '#101d3b' : '#eff4ff'}
+                  stroke="#1d4ed8"
+                  strokeWidth={baseStroke * 0.65}
                 />
-              );
-            }
-            if (e.kind === 'text') {
-              const anchor = e.align === 'center' ? 'middle' : e.align === 'right' ? 'end' : 'start';
-              const textFill =
-                e.layer === 'ADVERT_ZONE'
-                  ? darkCanvas
-                    ? '#4ADE80'
-                    : '#15803D'
-                  : darkCanvas
-                    ? '#CBD5E1'
-                    : e.layer === 'TITLE_BLOCK'
-                      ? '#16211B'
-                      : '#334155';
-              return (
                 <text
-                  key={idx}
-                  x={e.x}
-                  y={e.y}
-                  fill={textFill}
-                  fontFamily="JetBrains Mono, monospace"
-                  fontSize={e.size}
-                  textAnchor={anchor}
+                  x={ann.x + offsetX}
+                  y={ann.y + offsetY}
+                  textAnchor="middle"
                   dominantBaseline="central"
-                  transform={e.rotation ? `rotate(${e.rotation} ${e.x} ${e.y})` : undefined}
+                  fill={darkCanvas ? '#bfdbfe' : '#1e40af'}
+                  fontFamily="IBM Plex Mono, monospace"
+                  fontSize={fontSize}
+                  fontWeight={600}
                 >
-                  {e.text}
+                  {ann.label}
                 </text>
-              );
-            }
-            if (e.kind === 'dimension') {
-              return renderDim(e, idx);
-            }
-            return null;
+              </g>
+            );
           })}
-        </svg>
 
-            {/* Quiet Coordinate Readout Chip in Canvas Corner */}
-            <div className="absolute bottom-2.5 left-2.5 flex items-center gap-2 px-2.5 py-1 bg-[#d8e8d1]/92 border border-[#478433]/60 rounded-md font-mono text-[11px] text-[#2d4a32] tabular-nums pointer-events-none shadow-2xs">
-              <span>
-                X <span ref={cursorXRef} className="text-[#162a18] font-semibold">0.0</span>
-              </span>
-              <span className="text-[#478433]/50">·</span>
-              <span>
-                Y <span ref={cursorYRef} className="text-[#162a18] font-semibold">0.0</span>
-              </span>
-              <span className="text-[#48664d]">{params.unit}</span>
-            </div>
-          </div>
-        </div>
+        {/* Inline Structural Warnings Directly on Geometry */}
+        {!validation.isInvalidGeometry &&
+          validation.issues.map((issue) => {
+            const isErr = issue.severity === 'error';
+            const stroke = isErr ? '#b91c1c' : '#b45309';
+            const fillBg = isErr ? '#fef2f2' : '#fffbeb';
+            const r = 7.5 * badgeScale * 0.55;
+            const isActive = activeIssueId === issue.id;
+            const calloutW = Math.min(200, Math.max(96, issue.title.length * 4.2)) * badgeScale * 0.55;
+            const calloutH = 16 * badgeScale * 0.55;
+            return (
+              <g
+                key={issue.id}
+                role="button"
+                tabIndex={0}
+                aria-label={`${isErr ? 'Error' : 'Warning'}: ${issue.title}. Press Enter to inspect and fix.`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onInspectIssue(issue);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    onInspectIssue(issue);
+                  }
+                }}
+                onMouseEnter={() => setHoveredIssueId(issue.id)}
+                onMouseLeave={() => setHoveredIssueId(null)}
+                onFocus={() => setHoveredIssueId(issue.id)}
+                onBlur={() => setHoveredIssueId(null)}
+                className="cursor-pointer focus:outline-none"
+              >
+                <circle
+                  cx={issue.anchorX}
+                  cy={issue.anchorY}
+                  r={r * (isActive ? 1.45 : 1.25)}
+                  fill={stroke}
+                  fillOpacity={0.14}
+                />
+                <circle
+                  cx={issue.anchorX}
+                  cy={issue.anchorY}
+                  r={r}
+                  fill={fillBg}
+                  stroke={stroke}
+                  strokeWidth={baseStroke * 1.15}
+                />
+                <text
+                  x={issue.anchorX}
+                  y={issue.anchorY + r * 0.06}
+                  textAnchor="middle"
+                  dominantBaseline="central"
+                  fill={stroke}
+                  fontFamily="IBM Plex Sans, sans-serif"
+                  fontSize={r * 1.3}
+                  fontWeight={700}
+                >
+                  !
+                </text>
+                {isActive && (
+                  <g pointerEvents="none">
+                    <rect
+                      x={issue.anchorX - calloutW / 2}
+                      y={issue.anchorY - r - calloutH - baseStroke * 2}
+                      width={calloutW}
+                      height={calloutH}
+                      rx={calloutH * 0.25}
+                      fill={darkCanvas ? '#181c20' : '#ffffff'}
+                      stroke={stroke}
+                      strokeWidth={baseStroke * 0.8}
+                    />
+                    <text
+                      x={issue.anchorX}
+                      y={issue.anchorY - r - calloutH / 2 - baseStroke * 2}
+                      textAnchor="middle"
+                      dominantBaseline="central"
+                      fill={darkCanvas ? '#f4f4f5' : '#111315'}
+                      fontFamily="IBM Plex Sans, sans-serif"
+                      fontSize={calloutH * 0.44}
+                      fontWeight={600}
+                    >
+                      {issue.title}
+                    </text>
+                  </g>
+                )}
+              </g>
+            );
+          })}
 
-        {/* Right Floating Parchment-Sage Inspector Panel (matches PDF right sidebar column) */}
-        <aside className="hidden xl:flex xl:w-[268px] shrink-0 pdf-panel border rounded-[6px] flex-col min-h-0 h-full overflow-y-auto">
-          <CollapsiblePanel
-            panelId="dieline.foldProfile"
-            title={
-              params.creaseMethod === 'v-groove'
-                ? '90° V-Groove Profile'
-                : 'Double-Crease Profile'
-            }
-            priority="high"
-            summary={`T=${formatDim(params.boardThickness, params.unit, 2)}${params.unit}`}
-          >
-            <svg viewBox="0 0 240 84" className="w-full h-24 block rounded-md bg-[#ecf4e7] border border-[#478433]/30 p-1">
-              {params.creaseMethod === 'v-groove' ? (
+        {/* Point-to-point Measure Tool Overlay */}
+        {measureActive && measurePts[0] && (
+          <g pointerEvents="none">
+            <circle cx={measurePts[0].x} cy={measurePts[0].y} r={baseStroke * 2.8} fill="#1d4ed8" />
+            {activeMeasureEnd && (
+              <>
+                <line
+                  x1={measurePts[0].x}
+                  y1={measurePts[0].y}
+                  x2={activeMeasureEnd.x}
+                  y2={activeMeasureEnd.y}
+                  stroke="#1d4ed8"
+                  strokeWidth={baseStroke * 1.1}
+                  strokeDasharray={`${baseStroke * 3} ${baseStroke * 2}`}
+                />
+                <circle cx={activeMeasureEnd.x} cy={activeMeasureEnd.y} r={baseStroke * 2.8} fill="#1d4ed8" />
+                {measureDistMm !== null && (() => {
+                  const midX = (measurePts[0].x + activeMeasureEnd.x) / 2;
+                  const midY = (measurePts[0].y + activeMeasureEnd.y) / 2;
+                  const label = `${formatDim(measureDistMm, u, 1)} ${u}  (ΔX ${formatDim(measureDxMm ?? 0, u, 1)}, ΔY ${formatDim(measureDyMm ?? 0, u, 1)})`;
+                  const pillW = Math.max(54, label.length * 3.55) * badgeScale * 0.55;
+                  const pillH = 14.5 * badgeScale * 0.55;
+                  return (
+                    <g>
+                      <rect
+                        x={midX - pillW / 2}
+                        y={midY - pillH - baseStroke * 2.2}
+                        width={pillW}
+                        height={pillH}
+                        rx={3.5 * badgeScale * 0.55}
+                        fill="#1d4ed8"
+                      />
+                      <text
+                        x={midX}
+                        y={midY - pillH / 2 - baseStroke * 2.2}
+                        textAnchor="middle"
+                        dominantBaseline="central"
+                        fill="#ffffff"
+                        fontFamily="IBM Plex Mono, monospace"
+                        fontSize={5.2 * badgeScale * 0.55}
+                        fontWeight={600}
+                      >
+                        {label}
+                      </text>
+                    </g>
+                  );
+                })()}
+              </>
+            )}
+          </g>
+        )}
+
+        {/* High-Contrast Snap Indicator Reticle (Vertex / Midpoint / Face Center / Edge) */}
+        {measureActive && snapEnabled && snapTarget && !readOnlyPhone && (() => {
+          const r = 4.2 * badgeScale * 0.55;
+          const sw = baseStroke * 1.3;
+          const label =
+            snapTarget.kind === 'vertex'
+              ? 'Vertex'
+              : snapTarget.kind === 'midpoint'
+                ? 'Mid'
+                : snapTarget.kind === 'face'
+                  ? 'Center'
+                  : 'Edge';
+          const tagW = Math.max(24, label.length * 4.3 + 8) * badgeScale * 0.5;
+          const tagH = 11 * badgeScale * 0.5;
+          const tagY = snapTarget.y - r - tagH - baseStroke * 1.5;
+          return (
+            <g pointerEvents="none">
+              {snapTarget.kind === 'vertex' && (
+                <rect
+                  x={snapTarget.x - r}
+                  y={snapTarget.y - r}
+                  width={r * 2}
+                  height={r * 2}
+                  fill="#fdfbf7"
+                  stroke="#5d4d38"
+                  strokeWidth={sw}
+                />
+              )}
+              {snapTarget.kind === 'midpoint' && (
+                <polygon
+                  points={`${snapTarget.x},${snapTarget.y - r * 1.2} ${snapTarget.x + r * 1.2},${snapTarget.y} ${snapTarget.x},${snapTarget.y + r * 1.2} ${snapTarget.x - r * 1.2},${snapTarget.y}`}
+                  fill="#fdfbf7"
+                  stroke="#5d4d38"
+                  strokeWidth={sw}
+                />
+              )}
+              {snapTarget.kind === 'face' && (
                 <>
-                  <polygon
-                    points="12,18 96,18 120,46 144,18 228,18 228,54 12,54"
-                    fill="#d8e8d1"
-                    stroke="#2d4a32"
-                    strokeWidth="1.2"
+                  <circle
+                    cx={snapTarget.x}
+                    cy={snapTarget.y}
+                    r={r * 1.05}
+                    fill="#fdfbf7"
+                    stroke="#5d4d38"
+                    strokeWidth={sw}
                   />
-                  <line x1="120" y1="46" x2="120" y2="54" stroke="#0e7490" strokeWidth="1.5" strokeDasharray="2 1.5" />
-                  <line x1="96" y1="12" x2="144" y2="12" stroke="#0e7490" strokeWidth="1.2" />
-                  <line x1="96" y1="8" x2="96" y2="18" stroke="#0e7490" strokeWidth="0.9" />
-                  <line x1="144" y1="8" x2="144" y2="18" stroke="#0e7490" strokeWidth="0.9" />
-                  <text x="120" y="9" textAnchor="middle" fontSize="8.5" fontFamily="JetBrains Mono" fill="#0e7490">
-                    KERF {formatDim(dieline.compensationSummary.vGrooveKerf, params.unit, 2)}{params.unit}
-                  </text>
-                  <text x="120" y="70" textAnchor="middle" fontSize="7.6" fontFamily="JetBrains Mono" fill="#2d4a32">
-                    DEPTH: {formatDim(dieline.compensationSummary.vGrooveDepth, params.unit, 2)}{params.unit} · WEB: {formatDim(params.vGrooveWeb, params.unit, 2)}{params.unit}
-                  </text>
-                </>
-              ) : (
-                <>
-                  <path
-                    d="M 12,24 L 92,24 Q 98,30 104,24 L 136,24 Q 142,30 148,24 L 228,24 L 228,52 L 12,52 Z"
-                    fill="#d8e8d1"
-                    stroke="#2d4a32"
-                    strokeWidth="1.2"
+                  <line
+                    x1={snapTarget.x - r * 0.6}
+                    y1={snapTarget.y}
+                    x2={snapTarget.x + r * 0.6}
+                    y2={snapTarget.y}
+                    stroke="#5d4d38"
+                    strokeWidth={sw * 0.85}
                   />
-                  <line x1="98" y1="14" x2="98" y2="56" stroke="#1d4ed8" strokeWidth="1.2" strokeDasharray="3 2" />
-                  <line x1="142" y1="14" x2="142" y2="56" stroke="#1d4ed8" strokeWidth="1.2" strokeDasharray="3 2" />
-                  <line x1="98" y1="12" x2="142" y2="12" stroke="#1d4ed8" strokeWidth="1.2" />
-                  <text x="120" y="9" textAnchor="middle" fontSize="8.5" fontFamily="JetBrains Mono" fill="#1d4ed8">
-                    GAP Δ = {formatDim(dieline.compensationSummary.doubleCreaseGap, params.unit, 2)}{params.unit}
-                  </text>
-                  <text x="120" y="70" textAnchor="middle" fontSize="7.6" fontFamily="JetBrains Mono" fill="#2d4a32">
-                    K={params.kFactor.toFixed(2)} · 90° BA={formatDim(dieline.compensationSummary.bendAllowance, params.unit, 2)}{params.unit}
-                  </text>
+                  <line
+                    x1={snapTarget.x}
+                    y1={snapTarget.y - r * 0.6}
+                    x2={snapTarget.x}
+                    y2={snapTarget.y + r * 0.6}
+                    stroke="#5d4d38"
+                    strokeWidth={sw * 0.85}
+                  />
                 </>
               )}
-            </svg>
-          </CollapsiblePanel>
+              {snapTarget.kind === 'edge' && (
+                <>
+                  <line
+                    x1={snapTarget.x - r * 0.9}
+                    y1={snapTarget.y - r * 0.9}
+                    x2={snapTarget.x + r * 0.9}
+                    y2={snapTarget.y + r * 0.9}
+                    stroke="#5d4d38"
+                    strokeWidth={sw}
+                  />
+                  <line
+                    x1={snapTarget.x + r * 0.9}
+                    y1={snapTarget.y - r * 0.9}
+                    x2={snapTarget.x - r * 0.9}
+                    y2={snapTarget.y + r * 0.9}
+                    stroke="#5d4d38"
+                    strokeWidth={sw}
+                  />
+                </>
+              )}
+              <rect
+                x={snapTarget.x - tagW / 2}
+                y={tagY}
+                width={tagW}
+                height={tagH}
+                rx={tagH * 0.28}
+                fill="#252019"
+                fillOpacity={0.92}
+              />
+              <text
+                x={snapTarget.x}
+                y={tagY + tagH / 2}
+                textAnchor="middle"
+                dominantBaseline="central"
+                fill="#fdfbf7"
+                fontFamily="IBM Plex Mono, monospace"
+                fontSize={4.8 * badgeScale * 0.5}
+                fontWeight={600}
+              >
+                {label}
+              </text>
+            </g>
+          );
+        })()}
+        {/* Interactive 2D Direct-Manipulation Gizmos (Package L/W/H & Die-Cut Window) */}
+        {showGizmos &&
+          !measureActive &&
+          !readOnlyPhone &&
+          !validation.isInvalidGeometry &&
+          onUpdateParams &&
+          dieline.gizmos && (() => {
+            const gScale = badgeScale * 0.55;
+            const handleR = 5.4 * gScale;
+            const win = params.windowEnabled ? dieline.gizmos.window : undefined;
+            const winDragging = activeGizmoId?.startsWith('win-');
 
-          <CollapsiblePanel
-            panelId="dieline.partsList"
-            title="Sheet Components"
-            priority="high"
-            summary={`${dieline.components.length}`}
-          >
-            <div className="space-y-2">
-              {dieline.components.map((comp) => (
-                <div
-                  key={comp.code}
-                  className="p-2.5 rounded-md bg-[#ecf4e7] border border-[#478433]/30 text-xs"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-semibold text-[#162a18] truncate">{comp.name}</span>
-                    <span className="font-mono text-[10px] text-[#48664d] shrink-0">{comp.code}</span>
-                  </div>
-                  <div className="mt-1 font-mono text-[11px] text-[#2d4a32] tabular-nums">
-                    {formatDim(comp.flatBlankWidth, params.unit, 1)} × {formatDim(comp.flatBlankHeight, params.unit, 1)} {params.unit}
-                  </div>
-                  <div className="mt-0.5 text-[10px] text-[#48664d] tabular-nums">
-                    Cut {formatDim(comp.cutLengthMm, params.unit, 0)}{params.unit} · Crease {formatDim(comp.creaseLengthMm, params.unit, 0)}{params.unit} · {comp.areaSqM.toFixed(3)} m²
-                  </div>
-                </div>
-              ))}
-            </div>
-          </CollapsiblePanel>
+            return (
+              <g aria-label="Interactive dimension gizmos">
+                {/* Package L / W / H Edge Handles */}
+                {dieline.gizmos.dimensions.map((d) => {
+                  const gizmoId = `${d.id}-${d.axis}`;
+                  const isActive = activeGizmoId === gizmoId;
+                  const isHovered = hoveredGizmoId === gizmoId;
+                  const hot = isActive || isHovered;
+                  const strokeCol = hot ? '#b45309' : '#5d4d38';
+                  const currentVal =
+                    d.id === 'length'
+                      ? params.length
+                      : d.id === 'width'
+                        ? params.width
+                        : params.height;
+                  const dragKind =
+                    d.id === 'length'
+                      ? 'dim-length'
+                      : d.id === 'width'
+                        ? 'dim-width'
+                        : 'dim-height';
+                  const cursorType = d.axis === 'x' ? 'ew-resize' : 'ns-resize';
+                  const pillW = Math.max(40, `${d.label} ${formatDim(currentVal, u, 1)} ${u}`.length * 3.7) * gScale;
+                  const pillH = 12 * gScale;
+                  const midX = (d.x1 + d.x2) / 2;
+                  const midY = (d.y1 + d.y2) / 2;
+                  const labelX = d.axis === 'x' ? d.x2 + d.sign * (pillW * 0.5 + handleR + 3 * gScale) : d.x2;
+                  const labelY = d.axis === 'y' ? d.y2 + d.sign * (pillH * 0.5 + handleR + 3 * gScale) : d.y2;
 
-          <CollapsiblePanel
-            panelId="dieline.totals"
-            title="Production Totals"
-            priority="low"
-            defaultOpen={true}
-            summary={`${totals.totalArea.toFixed(3)} m²`}
-          >
-            <dl className="grid grid-cols-2 gap-y-2 gap-x-3 text-xs tabular-nums">
-              <dt className="text-[#48664d]">Cut Rule</dt>
-              <dd className="text-right font-mono font-semibold text-[#162a18]">
-                {formatDim(totals.totalCut, params.unit, 1)} {params.unit}
-              </dd>
-              <dt className="text-[#48664d]">Crease / Groove</dt>
-              <dd className="text-right font-mono font-semibold text-[#162a18]">
-                {formatDim(totals.totalCrease, params.unit, 1)} {params.unit}
-              </dd>
-              <dt className="text-[#48664d]">Net Board Area</dt>
-              <dd className="text-right font-mono font-semibold text-[#162a18]">
-                {totals.totalArea.toFixed(4)} m²
-              </dd>
-              <dt className="text-[#48664d]">Glue Flaps</dt>
-              <dd className="text-right font-medium text-[#162a18]">
-                {params.includeGlueFlaps !== false ? 'Included' : 'Omitted'}
-              </dd>
-            </dl>
-          </CollapsiblePanel>
-        </aside>
+                  return (
+                    <g key={gizmoId} opacity={activeGizmoId && !isActive ? 0.35 : 1}>
+                      <line
+                        x1={d.x1}
+                        y1={d.y1}
+                        x2={d.x2}
+                        y2={d.y2}
+                        stroke={strokeCol}
+                        strokeWidth={hot ? baseStroke * 1.45 : baseStroke * 0.9}
+                        strokeOpacity={hot ? 0.85 : 0.38}
+                        strokeDasharray={hot ? undefined : `${baseStroke * 3} ${baseStroke * 2.5}`}
+                        pointerEvents="none"
+                      />
+                      {/* Small fixed anchor dot */}
+                      <circle
+                        cx={d.x1}
+                        cy={d.y1}
+                        r={handleR * 0.42}
+                        fill={strokeCol}
+                        fillOpacity={hot ? 0.9 : 0.45}
+                        pointerEvents="none"
+                      />
+                      {/* Live value readout near mid-line when hot */}
+                      {hot && (
+                        <g pointerEvents="none">
+                          <rect
+                            x={midX - pillW / 2}
+                            y={midY - pillH / 2}
+                            width={pillW}
+                            height={pillH}
+                            rx={pillH * 0.35}
+                            fill="#252019"
+                            fillOpacity={0.94}
+                          />
+                          <text
+                            x={midX}
+                            y={midY}
+                            textAnchor="middle"
+                            dominantBaseline="central"
+                            fill="#fdfbf7"
+                            fontFamily="IBM Plex Mono, monospace"
+                            fontSize={5.2 * gScale}
+                            fontWeight={600}
+                          >
+                            {`${d.label} ${formatDim(currentVal, u, 1)} ${u}`}
+                          </text>
+                        </g>
+                      )}
+                      {/* Draggable handle */}
+                      <g
+                        data-cursor={cursorType}
+                        onPointerDown={(e) =>
+                          beginGizmoDrag(e, {
+                            id: gizmoId,
+                            kind: dragKind,
+                            startParam: currentVal,
+                            startWinLen: 0,
+                            startWinWid: 0,
+                            startWinOffX: 0,
+                            startWinOffY: 0,
+                            maxWinLen: 0,
+                            maxWinWid: 0,
+                            maxOffX: 0,
+                            maxOffY: 0,
+                            sign: d.sign,
+                            scale: d.scale,
+                            min: d.min,
+                            max: d.max,
+                          })
+                        }
+                        onPointerEnter={() => setHoveredGizmoId(gizmoId)}
+                        onPointerLeave={() => setHoveredGizmoId((prev) => (prev === gizmoId ? null : prev))}
+                      >
+                        {/* Generous invisible hit area */}
+                        <circle cx={d.x2} cy={d.y2} r={handleR * 2.1} fill="transparent" />
+                        <circle
+                          cx={d.x2}
+                          cy={d.y2}
+                          r={hot ? handleR * 1.18 : handleR}
+                          fill={hot ? '#b45309' : '#fdfbf7'}
+                          stroke={strokeCol}
+                          strokeWidth={baseStroke * 1.25}
+                        />
+                        <text
+                          x={d.x2}
+                          y={d.y2}
+                          textAnchor="middle"
+                          dominantBaseline="central"
+                          fill={hot ? '#fdfbf7' : '#252019'}
+                          fontFamily="IBM Plex Sans, sans-serif"
+                          fontSize={handleR * 1.05}
+                          fontWeight={700}
+                          pointerEvents="none"
+                        >
+                          {d.label}
+                        </text>
+                        {!hot && (
+                          <text
+                            x={labelX}
+                            y={labelY}
+                            textAnchor="middle"
+                            dominantBaseline="central"
+                            fill={darkCanvas ? '#d6ccb8' : '#5d4d38'}
+                            fillOpacity={0.78}
+                            fontFamily="IBM Plex Mono, monospace"
+                            fontSize={4.2 * gScale}
+                            fontWeight={600}
+                            pointerEvents="none"
+                          >
+                            {formatDim(currentVal, u, 0)}
+                          </text>
+                        )}
+                      </g>
+                    </g>
+                  );
+                })}
+
+                {/* Die-Cut Window Move & Resize Gizmo (Rectangular & Circular) */}
+                {win && (
+                  <g>
+                    {/* Panel safe-zone reference frame while hovering or dragging window */}
+                    {(winDragging || hoveredGizmoId?.startsWith('win-')) && (
+                      <rect
+                        x={win.panelCx - win.panelW / 2}
+                        y={win.panelCy - win.panelH / 2}
+                        width={win.panelW}
+                        height={win.panelH}
+                        fill="none"
+                        stroke="#b45309"
+                        strokeOpacity={0.5}
+                        strokeWidth={baseStroke * 0.9}
+                        strokeDasharray={`${baseStroke * 4} ${baseStroke * 3}`}
+                        pointerEvents="none"
+                      />
+                    )}
+
+                    {/* Active Window Live Readout Badge */}
+                    {(winDragging || hoveredGizmoId?.startsWith('win-')) && (() => {
+                      const text =
+                        activeGizmoId === 'win-move'
+                          ? `POS ${(params.windowOffsetX ?? 0) >= 0 ? '+' : ''}${formatDim(params.windowOffsetX ?? 0, u, 1)}, ${(params.windowOffsetY ?? 0) >= 0 ? '+' : ''}${formatDim(params.windowOffsetY ?? 0, u, 1)} ${u}`
+                          : win.shape === 'circle'
+                            ? `Ø ${formatDim(win.radius * 2, u, 1)} ${u}`
+                            : `${formatDim(win.length, u, 1)} × ${formatDim(win.width, u, 1)} ${u}`;
+                      const w = Math.max(46, text.length * 3.7) * gScale;
+                      const h = 12 * gScale;
+                      const by = win.cy - win.width / 2 - h - handleR * 1.4;
+                      return (
+                        <g pointerEvents="none">
+                          <rect
+                            x={win.cx - w / 2}
+                            y={by}
+                            width={w}
+                            height={h}
+                            rx={h * 0.35}
+                            fill="#252019"
+                            fillOpacity={0.94}
+                          />
+                          <text
+                            x={win.cx}
+                            y={by + h / 2}
+                            textAnchor="middle"
+                            dominantBaseline="central"
+                            fill="#fdfbf7"
+                            fontFamily="IBM Plex Mono, monospace"
+                            fontSize={5.0 * gScale}
+                            fontWeight={600}
+                          >
+                            {text}
+                          </text>
+                        </g>
+                      );
+                    })()}
+
+                    {/* Center Move Handle */}
+                    <g
+                      data-cursor="move"
+                      onPointerDown={(e) =>
+                        beginGizmoDrag(e, {
+                          id: 'win-move',
+                          kind: 'win-move',
+                          startParam: 0,
+                          startWinLen: win.length,
+                          startWinWid: win.width,
+                          startWinOffX: params.windowOffsetX ?? 0,
+                          startWinOffY: params.windowOffsetY ?? 0,
+                          maxWinLen: win.maxLength,
+                          maxWinWid: win.maxWidth,
+                          maxOffX: win.maxOffX,
+                          maxOffY: win.maxOffY,
+                          sign: 1,
+                          scale: 1,
+                          min: 0,
+                          max: 0,
+                        })
+                      }
+                      onPointerEnter={() => setHoveredGizmoId('win-move')}
+                      onPointerLeave={() => setHoveredGizmoId((prev) => (prev === 'win-move' ? null : prev))}
+                    >
+                      <circle cx={win.cx} cy={win.cy} r={handleR * 2.1} fill="transparent" />
+                      <circle
+                        cx={win.cx}
+                        cy={win.cy}
+                        r={handleR * (activeGizmoId === 'win-move' || hoveredGizmoId === 'win-move' ? 1.2 : 0.95)}
+                        fill={activeGizmoId === 'win-move' || hoveredGizmoId === 'win-move' ? '#b45309' : '#fdfbf7'}
+                        stroke="#b45309"
+                        strokeWidth={baseStroke * 1.2}
+                      />
+                      <path
+                        d={`M ${win.cx - handleR * 0.45} ${win.cy} H ${win.cx + handleR * 0.45} M ${win.cx} ${win.cy - handleR * 0.45} V ${win.cy + handleR * 0.45}`}
+                        stroke={activeGizmoId === 'win-move' || hoveredGizmoId === 'win-move' ? '#fdfbf7' : '#b45309'}
+                        strokeWidth={baseStroke * 1.05}
+                        strokeLinecap="round"
+                        pointerEvents="none"
+                      />
+                    </g>
+
+                    {/* Resize Handles — Circular vs Rectangular */}
+                    {win.shape === 'circle' ? (
+                      <>
+                        {([
+                          { id: 'win-radius-e', kind: 'win-radius-e' as const, x: win.cx + win.radius, y: win.cy, cursor: 'ew-resize' },
+                          { id: 'win-radius-n', kind: 'win-radius-n' as const, x: win.cx, y: win.cy - win.radius, cursor: 'ns-resize' },
+                        ]).map((h) => {
+                          const hot = activeGizmoId === h.id || hoveredGizmoId === h.id;
+                          return (
+                            <g
+                              key={h.id}
+                              data-cursor={h.cursor}
+                              onPointerDown={(e) =>
+                                beginGizmoDrag(e, {
+                                  id: h.id,
+                                  kind: h.kind,
+                                  startParam: 0,
+                                  startWinLen: win.radius * 2,
+                                  startWinWid: win.radius * 2,
+                                  startWinOffX: params.windowOffsetX ?? 0,
+                                  startWinOffY: params.windowOffsetY ?? 0,
+                                  maxWinLen: win.maxLength,
+                                  maxWinWid: win.maxWidth,
+                                  maxOffX: win.maxOffX,
+                                  maxOffY: win.maxOffY,
+                                  sign: 1,
+                                  scale: 2,
+                                  min: 6,
+                                  max: Math.min(win.maxLength, win.maxWidth),
+                                })
+                              }
+                              onPointerEnter={() => setHoveredGizmoId(h.id)}
+                              onPointerLeave={() => setHoveredGizmoId((prev) => (prev === h.id ? null : prev))}
+                            >
+                              <circle cx={h.x} cy={h.y} r={handleR * 1.9} fill="transparent" />
+                              <circle
+                                cx={h.x}
+                                cy={h.y}
+                                r={handleR * (hot ? 0.95 : 0.72)}
+                                fill={hot ? '#b45309' : '#fdfbf7'}
+                                stroke="#b45309"
+                                strokeWidth={baseStroke * 1.15}
+                              />
+                            </g>
+                          );
+                        })}
+                      </>
+                    ) : (
+                      <>
+                        {([
+                          { id: 'win-len-e', kind: 'win-len-e' as const, x: win.cx + win.length / 2, y: win.cy, cursor: 'ew-resize', corner: false },
+                          { id: 'win-len-w', kind: 'win-len-w' as const, x: win.cx - win.length / 2, y: win.cy, cursor: 'ew-resize', corner: false },
+                          { id: 'win-wid-n', kind: 'win-wid-n' as const, x: win.cx, y: win.cy - win.width / 2, cursor: 'ns-resize', corner: false },
+                          { id: 'win-wid-s', kind: 'win-wid-s' as const, x: win.cx, y: win.cy + win.width / 2, cursor: 'ns-resize', corner: false },
+                          { id: 'win-corner-se', kind: 'win-corner-se' as const, x: win.cx + win.length / 2, y: win.cy + win.width / 2, cursor: 'nwse-resize', corner: true },
+                        ]).map((h) => {
+                          const hot = activeGizmoId === h.id || hoveredGizmoId === h.id;
+                          const s = handleR * (hot ? 1.55 : 1.25);
+                          return (
+                            <g
+                              key={h.id}
+                              data-cursor={h.cursor}
+                              onPointerDown={(e) =>
+                                beginGizmoDrag(e, {
+                                  id: h.id,
+                                  kind: h.kind,
+                                  startParam: 0,
+                                  startWinLen: win.length,
+                                  startWinWid: win.width,
+                                  startWinOffX: params.windowOffsetX ?? 0,
+                                  startWinOffY: params.windowOffsetY ?? 0,
+                                  maxWinLen: win.maxLength,
+                                  maxWinWid: win.maxWidth,
+                                  maxOffX: win.maxOffX,
+                                  maxOffY: win.maxOffY,
+                                  sign: 1,
+                                  scale: 2,
+                                  min: 6,
+                                  max: win.maxLength,
+                                })
+                              }
+                              onPointerEnter={() => setHoveredGizmoId(h.id)}
+                              onPointerLeave={() => setHoveredGizmoId((prev) => (prev === h.id ? null : prev))}
+                            >
+                              <circle cx={h.x} cy={h.y} r={handleR * 1.9} fill="transparent" />
+                              {h.corner ? (
+                                <rect
+                                  x={h.x - s / 2}
+                                  y={h.y - s / 2}
+                                  width={s}
+                                  height={s}
+                                  rx={s * 0.22}
+                                  fill={hot ? '#b45309' : '#fdfbf7'}
+                                  stroke="#b45309"
+                                  strokeWidth={baseStroke * 1.2}
+                                />
+                              ) : (
+                                <circle
+                                  cx={h.x}
+                                  cy={h.y}
+                                  r={handleR * (hot ? 0.92 : 0.7)}
+                                  fill={hot ? '#b45309' : '#fdfbf7'}
+                                  stroke="#b45309"
+                                  strokeWidth={baseStroke * 1.15}
+                                />
+                              )}
+                            </g>
+                          );
+                        })}
+                      </>
+                    )}
+                  </g>
+                )}
+              </g>
+            );
+          })()}
+      </svg>
+
+      {/* Top-Left Trust Signal: Live Board Thickness & Crease Compensation */}
+      <div className="absolute top-3 left-3 flex flex-col items-start gap-2 pointer-events-none z-10">
+        <button
+          type="button"
+          onClick={onOpenEngineer}
+          disabled={readOnlyPhone}
+          className={`pointer-events-auto studio-dock rounded-lg px-3 py-1.5 text-left transition-all ${
+            readOnlyPhone ? 'cursor-default' : 'cursor-pointer hover:border-[#5d4d38]'
+          } ${thicknessJustChanged ? 'ring-2 ring-[#5d4d38]/35 border-[#5d4d38]' : ''}`}
+        >
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs tabular-nums">
+            <span className="font-mono font-semibold text-[#252019]">
+              {formatDim(params.boardThickness, u, 2)} {u}
+            </span>
+            <span className="text-[#bdb097]" aria-hidden="true">·</span>
+            <span className="text-[#544c40]">
+              {comp.method === 'v-groove'
+                ? `V-groove kerf ${formatDim(comp.vGrooveKerf, u, 2)} ${u}`
+                : `Double-crease Δ ${formatDim(comp.doubleCreaseGap, u, 2)} ${u}`}
+            </span>
+            {validation.issues.length > 0 && (
+              <>
+                <span className="text-[#bdb097]" aria-hidden="true">·</span>
+                <span className="inline-flex items-center gap-1 text-[#b45309] font-medium">
+                  <AlertTriangle className="w-3 h-3" aria-hidden="true" />
+                  {validation.issues.length} {validation.issues.length === 1 ? 'check' : 'checks'}
+                </span>
+              </>
+            )}
+          </div>
+        </button>
+
+        {isPreviewing && (
+          <div className="px-3 py-1 rounded-md bg-[#5d4d38] text-[#fdfbf7] text-xs font-medium shadow-sm">
+            Previewing proposed change
+          </div>
+        )}
+
+        {measureActive && !readOnlyPhone && (
+          <div className="pointer-events-auto flex items-center gap-2 px-3 py-1 rounded-md bg-[#efe8db] border border-[#d6c8b0] text-[#493c2b] text-xs font-medium shadow-xs">
+            <span>
+              {measurePts.length === 0
+                ? 'Click first point to measure'
+                : measurePts.length === 1
+                  ? 'Click second point'
+                  : 'Click again to restart · Esc to exit'}
+            </span>
+            <span className="w-px h-3.5 bg-[#cbc0ab]" aria-hidden="true" />
+            <button
+              type="button"
+              onClick={() => setSnapEnabled((v) => !v)}
+              aria-pressed={snapEnabled}
+              title="Toggle vertex, edge, midpoint, and face center snapping"
+              className={`px-1.5 py-0.5 rounded text-[11px] font-semibold transition-colors cursor-pointer ${
+                snapEnabled
+                  ? 'bg-[#5d4d38] text-[#fdfbf7]'
+                  : 'bg-[#e5dccb] text-[#544c40] hover:bg-[#d6c8b0]'
+              }`}
+            >
+              Snap {snapEnabled ? 'On' : 'Off'}
+            </button>
+          </div>
+        )}
       </div>
 
-      {/* Slim Floating Bottom Bar (matches PDF #adcea1 strip) */}
-      <div className="pdf-bottom-bar rounded-[5px] px-4 py-1.5 flex flex-wrap items-center justify-between gap-4 text-xs shrink-0">
-        <div className="flex flex-wrap items-center gap-5">
-          <div>
-            <span className="text-[#2d4a32] mr-1.5">Parts</span>
-            <span className="font-mono font-semibold text-[#162a18] tabular-nums">
-              {dieline.components.map((c) => c.code).join(' · ')}
-            </span>
-          </div>
-          <div>
-            <span className="text-[#2d4a32] mr-1.5">Primary Blank</span>
-            <span className="font-mono font-semibold text-[#162a18] tabular-nums">
-              {dieline.components[0]
-                ? `${formatDim(dieline.components[0].flatBlankWidth, params.unit, 1)} × ${formatDim(dieline.components[0].flatBlankHeight, params.unit, 1)} ${params.unit}`
-                : '—'}
-            </span>
-          </div>
-          <div className="hidden sm:block">
-            <span className="text-[#2d4a32] mr-1.5">Cut Length</span>
-            <span className="font-mono font-semibold text-[#162a18] tabular-nums">
-              {formatDim(totals.totalCut, params.unit, 1)} {params.unit}
-            </span>
-          </div>
-          <div className="hidden md:block">
-            <span className="text-[#2d4a32] mr-1.5">Crease / Groove</span>
-            <span className="font-mono font-semibold text-[#162a18] tabular-nums">
-              {formatDim(totals.totalCrease, params.unit, 1)} {params.unit}
-            </span>
-          </div>
-          <div className="hidden lg:block">
-            <span className="text-[#2d4a32] mr-1.5">Net Area</span>
-            <span className="font-mono font-semibold text-[#162a18] tabular-nums">
-              {totals.totalArea.toFixed(4)} m²
-            </span>
+      {/* Top-Right Studio Mode Switcher removed — now lives directly below the stage/intent bar */}
+
+      {/* Designed Invalid Geometry Overlay */}
+      {validation.isInvalidGeometry && (
+        <div className="absolute inset-0 z-20 flex items-center justify-center p-6 bg-[#f3eee3]/85 backdrop-blur-xs">
+          <div className="max-w-sm w-full studio-panel rounded-xl p-6 text-center space-y-4">
+            <div className="w-10 h-10 rounded-full bg-[#fef2f2] text-[#b91c1c] flex items-center justify-center mx-auto">
+              <AlertTriangle className="w-5 h-5" aria-hidden="true" />
+            </div>
+            <div className="space-y-1.5">
+              <h2 className="text-sm font-semibold text-[#252019]">Invalid dieline geometry</h2>
+              <p className="text-xs text-[#544c40] leading-relaxed">{validation.invalidReason}</p>
+            </div>
+            {validation.invalidFixPatch && validation.invalidFixLabel && (
+              <button
+                type="button"
+                onClick={() => onApplyInvalidFix(validation.invalidFixPatch!)}
+                className="px-4 py-2 text-xs font-semibold text-[#fdfbf7] bg-[#5d4d38] hover:bg-[#493c2b] rounded-lg transition-colors cursor-pointer"
+              >
+                {validation.invalidFixLabel}
+              </button>
+            )}
           </div>
         </div>
-        <div className="text-[11px] text-[#2d4a32] hidden md:block">
-          Drag to pan · Scroll to zoom · 1:1 physical coordinates
+      )}
+
+      {/* Quiet Coordinate Readout (Desktop) */}
+      {!readOnlyPhone && (
+        <div className="hidden lg:flex absolute bottom-4 left-4 items-center gap-2 text-[11px] font-mono tabular-nums text-[#736858] pointer-events-none">
+          <span ref={cursorRef}>0.0, 0.0 {u}</span>
+          <span aria-hidden="true">·</span>
+          <span>
+            {formatDim(dieline.bounds.width, u, 1)} × {formatDim(dieline.bounds.height, u, 1)} {u} sheet
+          </span>
+        </div>
+      )}
+
+      {/* Ergonomic Floating Bottom Canvas Dock (thumb-reachable on tablet) */}
+      <div className="absolute bottom-3 left-1/2 -translate-x-1/2 z-20 max-w-[calc(100%-24px)]">
+        <div className="studio-dock rounded-xl px-1.5 py-1.5 flex items-center gap-1 overflow-x-auto no-scrollbar">
+          {!readOnlyPhone && (
+            <>
+              <button
+                type="button"
+                onClick={() => setShowGizmos((v) => !v)}
+                title="Toggle drag gizmos for L/W/H and die-cut window"
+                aria-pressed={showGizmos}
+                className={`h-9 px-2.5 inline-flex items-center gap-1.5 text-xs font-medium rounded-lg whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                  showGizmos
+                    ? 'bg-[#efe8db] text-[#252019] font-semibold'
+                    : 'text-[#544c40] hover:bg-[#ebe4d5] hover:text-[#252019]'
+                }`}
+              >
+                <Move className="w-3.5 h-3.5" aria-hidden="true" />
+                <span className="hidden sm:inline">Gizmos</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={onTogglePanelLabels}
+                title="Toggle panel labels (L)"
+                aria-pressed={showPanelLabels}
+                className={`h-9 px-2.5 inline-flex items-center gap-1.5 text-xs font-medium rounded-lg whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                  showPanelLabels
+                    ? 'bg-[#efe8db] text-[#252019] font-semibold'
+                    : 'text-[#544c40] hover:bg-[#ebe4d5] hover:text-[#252019]'
+                }`}
+              >
+                <Tag className="w-3.5 h-3.5" aria-hidden="true" />
+                <span className="hidden sm:inline">Labels</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={onToggleCreaseAnnotations}
+                title="Toggle crease compensation annotations (C)"
+                aria-pressed={showCreaseAnnotations}
+                className={`h-9 px-2.5 inline-flex items-center gap-1.5 text-xs font-medium rounded-lg whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                  showCreaseAnnotations
+                    ? 'bg-[#efe8db] text-[#252019] font-semibold'
+                    : 'text-[#544c40] hover:bg-[#ebe4d5] hover:text-[#252019]'
+                }`}
+              >
+                <span className="font-mono text-[11px] font-semibold">Δ</span>
+                <span className="hidden sm:inline">Crease</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={onToggleMeasure}
+                title="Measure distance (M)"
+                aria-pressed={measureActive}
+                className={`h-9 px-2.5 inline-flex items-center gap-1.5 text-xs font-medium rounded-lg whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                  measureActive
+                    ? 'bg-[#5d4d38] text-[#fdfbf7]'
+                    : 'text-[#544c40] hover:bg-[#ebe4d5] hover:text-[#252019]'
+                }`}
+              >
+                <Ruler className="w-3.5 h-3.5" aria-hidden="true" />
+                <span className="hidden sm:inline">Measure</span>
+              </button>
+
+              <div className="relative shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setLayersMenuOpen((v) => !v)}
+                  aria-expanded={layersMenuOpen}
+                  title="Toggle CAD layers"
+                  className={`h-9 px-2.5 inline-flex items-center gap-1.5 text-xs font-medium rounded-lg whitespace-nowrap transition-colors cursor-pointer ${
+                    layersMenuOpen
+                      ? 'bg-[#ebe4d5] text-[#252019]'
+                      : 'text-[#544c40] hover:bg-[#ebe4d5] hover:text-[#252019]'
+                  }`}
+                >
+                  <Layers className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span className="hidden sm:inline">Layers</span>
+                </button>
+
+                {layersMenuOpen && (
+                  <div className="absolute bottom-11 left-0 w-48 studio-panel rounded-xl p-1.5 space-y-0.5 z-30">
+                    {LAYER_META.map((layer) => {
+                      const active = visibleLayers.has(layer.id);
+                      return (
+                        <button
+                          key={layer.id}
+                          type="button"
+                          onClick={() => onToggleLayer(layer.id)}
+                          className="w-full px-2.5 py-1.5 rounded-md flex items-center justify-between text-xs hover:bg-[#f3eee3] transition-colors cursor-pointer"
+                        >
+                          <span className="flex items-center gap-2">
+                            <span className={`w-2 h-2 rounded-full ${active ? layer.dot : 'bg-[#cbc0ab]'}`} />
+                            <span className={active ? 'text-[#252019] font-medium' : 'text-[#736858]'}>
+                              {layer.label}
+                            </span>
+                          </span>
+                          <span className="font-mono text-[10px] text-[#736858]">
+                            {active ? 'On' : 'Off'}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              <span className="w-px h-5 bg-[#d6ccb8] mx-0.5 shrink-0" aria-hidden="true" />
+            </>
+          )}
+
+          <button
+            type="button"
+            onClick={onToggleGrid}
+            title="Toggle grid (G)"
+            aria-label="Toggle grid"
+            aria-pressed={showGrid}
+            className={`w-9 h-9 inline-flex items-center justify-center rounded-lg shrink-0 transition-colors cursor-pointer ${
+              showGrid ? 'bg-[#ebe4d5] text-[#252019]' : 'text-[#736858] hover:bg-[#ebe4d5]'
+            }`}
+          >
+            <Grid className="w-3.5 h-3.5" aria-hidden="true" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setDarkCanvas((d) => !d)}
+            title={darkCanvas ? 'Light drafting sheet' : 'Dark CAD sheet'}
+            aria-label="Toggle canvas appearance"
+            className="w-9 h-9 inline-flex items-center justify-center rounded-lg text-[#544c40] hover:bg-[#ebe4d5] hover:text-[#252019] shrink-0 transition-colors cursor-pointer"
+          >
+            {darkCanvas ? <Sun className="w-3.5 h-3.5" aria-hidden="true" /> : <Moon className="w-3.5 h-3.5" aria-hidden="true" />}
+          </button>
+
+          <span className="w-px h-5 bg-[#d6ccb8] mx-0.5 shrink-0" aria-hidden="true" />
+
+          <button
+            type="button"
+            onClick={() => zoomBy(1.25)}
+            aria-label="Zoom out"
+            className="w-9 h-9 inline-flex items-center justify-center rounded-lg text-[#544c40] hover:bg-[#ebe4d5] hover:text-[#252019] shrink-0 cursor-pointer"
+          >
+            <Minus className="w-3.5 h-3.5" aria-hidden="true" />
+          </button>
+          <span className="px-1.5 text-xs font-mono font-medium tabular-nums text-[#252019] shrink-0">
+            {zoomPercent}%
+          </span>
+          <button
+            type="button"
+            onClick={() => zoomBy(0.8)}
+            aria-label="Zoom in"
+            className="w-9 h-9 inline-flex items-center justify-center rounded-lg text-[#544c40] hover:bg-[#ebe4d5] hover:text-[#252019] shrink-0 cursor-pointer"
+          >
+            <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            onClick={fitToViewport}
+            title="Fit to screen (F)"
+            aria-label="Fit dieline to screen"
+            className="w-9 h-9 inline-flex items-center justify-center rounded-lg text-[#544c40] hover:bg-[#ebe4d5] hover:text-[#252019] shrink-0 cursor-pointer"
+          >
+            <Maximize2 className="w-3.5 h-3.5" aria-hidden="true" />
+          </button>
+
+          {!readOnlyPhone && onToggle3DPreview && (
+            <>
+              <span className="w-px h-5 bg-[#d6ccb8] mx-0.5 shrink-0" aria-hidden="true" />
+              <button
+                type="button"
+                onClick={onToggle3DPreview}
+                aria-pressed={show3DPreview}
+                title={show3DPreview ? 'Hide side-by-side 3D preview' : 'Show side-by-side 3D preview'}
+                className={`h-9 px-2.5 inline-flex items-center gap-1.5 text-xs font-medium rounded-lg whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                  show3DPreview
+                    ? 'bg-[#5d4d38] text-[#fdfbf7]'
+                    : 'text-[#544c40] hover:bg-[#ebe4d5] hover:text-[#252019]'
+                }`}
+              >
+                <Box className="w-3.5 h-3.5" aria-hidden="true" />
+                <span className="hidden sm:inline">3D Preview</span>
+              </button>
+            </>
+          )}
         </div>
       </div>
     </div>

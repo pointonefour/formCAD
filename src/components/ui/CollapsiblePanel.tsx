@@ -116,20 +116,20 @@ export function CollapsiblePanel({
 
   const containerClasses =
     variant === 'hud'
-      ? 'sage-hud-surface border border-[#478433] rounded-[6px] overflow-hidden'
+      ? 'sage-hud-surface border border-[#c4b8a1] rounded-[6px] overflow-hidden'
       : variant === 'card'
-        ? 'pdf-panel border border-[#478433] rounded-[6px] overflow-hidden'
-        : 'border-b border-[#478433]/25 last:border-b-0';
+        ? 'pdf-panel border border-[#c4b8a1] rounded-[6px] overflow-hidden'
+        : 'border-b border-[#c4b8a1]/25 last:border-b-0';
 
   const headerClasses =
     variant === 'section'
       ? `w-full px-4 py-2.5 flex items-center justify-between gap-2 text-left transition-colors ${
-          isOpen ? 'bg-[#cde0c4]/55' : 'bg-transparent hover:bg-[#c9dfc0]/65'
+          isOpen ? 'bg-[#dfd5c2]/55' : 'bg-transparent hover:bg-[#dcd2be]/65'
         }`
       : `w-full px-3.5 py-2.5 flex items-center justify-between gap-2 text-left transition-colors ${
           isOpen
-            ? 'border-b border-[#478433]/28 bg-[#cde0c4]/65'
-            : 'hover:bg-[#c9dfc0]/65'
+            ? 'border-b border-[#c4b8a1]/28 bg-[#dfd5c2]/65'
+            : 'hover:bg-[#dcd2be]/65'
         }`;
 
   return (
@@ -145,14 +145,14 @@ export function CollapsiblePanel({
           }
         }}
         aria-expanded={isOpen}
-        className={`${headerClasses} cursor-pointer select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2b614e]/60`}
+        className={`${headerClasses} cursor-pointer select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#5d4d38]/60`}
       >
         <div className="min-w-0 flex-1 flex items-center gap-2">
-          <span className="text-xs font-semibold tracking-tight text-[#162a18] truncate">
+          <span className="text-xs font-semibold tracking-tight text-[#252019] truncate">
             {title}
           </span>
           {summary && (
-            <span className="text-[11px] font-mono text-[#48664d] truncate tabular-nums">
+            <span className="text-[11px] font-mono text-[#6b6152] truncate tabular-nums">
               {summary}
             </span>
           )}
@@ -173,10 +173,10 @@ export function CollapsiblePanel({
                 ? 'Pinned open — click to unpin panel'
                 : 'Pin panel so it always stays open'
             }
-            className={`p-1 rounded-md border transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2b614e] ${
+            className={`p-1 rounded-md border transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#5d4d38] ${
               isPinned
-                ? 'bg-[#2b614e] border-[#1f4839] text-[#f1f7ee] shadow-2xs'
-                : 'bg-[#e6f0e1] border-[#478433]/35 text-[#48664d] hover:text-[#162a18] hover:bg-[#c9dfc0]'
+                ? 'bg-[#5d4d38] border-[#453929] text-[#faf6ed] shadow-2xs'
+                : 'bg-[#efe9dc] border-[#c4b8a1]/35 text-[#6b6152] hover:text-[#252019] hover:bg-[#dcd2be]'
             }`}
           >
             <Pin className={`w-3 h-3 transition-transform ${isPinned ? 'rotate-0' : 'rotate-45'}`} />
@@ -193,10 +193,10 @@ export function CollapsiblePanel({
                   ? 'Collapse panel'
                   : 'Expand panel'
             }
-            className={`p-1 rounded-md text-[#48664d] transition-colors ${
+            className={`p-1 rounded-md text-[#6b6152] transition-colors ${
               isPinned
                 ? 'opacity-35 cursor-not-allowed'
-                : 'hover:text-[#162a18] hover:bg-[#c9dfc0] cursor-pointer'
+                : 'hover:text-[#252019] hover:bg-[#dcd2be] cursor-pointer'
             }`}
             aria-label={isOpen ? `Collapse ${title}` : `Expand ${title}`}
           >
@@ -209,16 +209,23 @@ export function CollapsiblePanel({
         </div>
       </div>
 
-      {isOpen && (
-        <div
-          className={
-            bodyClassName ||
-            (variant === 'section' ? 'px-4 pb-4 pt-3' : 'p-3.5')
-          }
-        >
-          {children}
+      <div
+        aria-hidden={!isOpen}
+        className={`grid fc-collapse-grid ${
+          isOpen ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0 pointer-events-none'
+        }`}
+      >
+        <div className="overflow-hidden">
+          <div
+            className={
+              bodyClassName ||
+              (variant === 'section' ? 'px-4 pb-4 pt-3' : 'p-3.5')
+            }
+          >
+            {children}
+          </div>
         </div>
-      )}
+      </div>
     </section>
   );
 }
@@ -268,11 +275,11 @@ export function PinnableDropdown({
 
   const triggerClasses = onMintPill
     ? isOpen || isPinned
-      ? 'bg-[#2b614e] border-[#1f4839] text-[#f1f7ee]'
-      : 'bg-[#d8e8d1]/85 border-[#2d4a32]/50 text-[#162a18] hover:bg-[#ecf4e7]'
+      ? 'bg-[#5d4d38] border-[#453929] text-[#faf6ed]'
+      : 'bg-[#e5dccb]/85 border-[#4d453a]/50 text-[#252019] hover:bg-[#f4efe4]'
     : isOpen || isPinned
-      ? 'bg-[#b2ea95] border-[#2d4a32]/65 text-[#162a18]'
-      : 'bg-[#e6f0e1] border-[#478433]/40 text-[#2d4a32] hover:bg-[#c9dfc0] hover:border-[#478433]/70';
+      ? 'bg-[#d6cab3] border-[#4d453a]/65 text-[#252019]'
+      : 'bg-[#efe9dc] border-[#c4b8a1]/40 text-[#4d453a] hover:bg-[#dcd2be] hover:border-[#c4b8a1]/70';
 
   return (
     <div ref={rootRef} className="relative inline-flex shrink-0">
@@ -280,14 +287,14 @@ export function PinnableDropdown({
         type="button"
         onClick={toggleOpen}
         aria-expanded={isOpen}
-        className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2b614e] ${triggerClasses}`}
+        className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#5d4d38] ${triggerClasses}`}
       >
         {icon}
         <span>{label}</span>
         {badge && (
           <span
             className={`font-mono text-[10px] tabular-nums ${
-              onMintPill && (isOpen || isPinned) ? 'text-[#d8e8d1]' : 'text-[#48664d]'
+              onMintPill && (isOpen || isPinned) ? 'text-[#e5dccb]' : 'text-[#6b6152]'
             }`}
           >
             {badge}
@@ -306,11 +313,11 @@ export function PinnableDropdown({
           className={`absolute top-full mt-2 z-50 ${
             align === 'left' ? 'left-0' : 'right-0'
           } ${widthClass} rounded-[6px] border ${
-            overWebGL ? 'sage-hud-surface border-[#478433]' : 'pdf-panel border-[#478433]'
-          } shadow-[0_14px_30px_-8px_rgba(16,44,29,0.28)] overflow-hidden text-[#162a18]`}
+            overWebGL ? 'sage-hud-surface border-[#c4b8a1]' : 'pdf-panel border-[#c4b8a1]'
+          } shadow-[0_14px_30px_-8px_rgba(37,32,25,0.28)] overflow-hidden text-[#252019]`}
         >
-          <div className="px-3.5 py-2 border-b border-[#478433]/28 flex items-center justify-between gap-2 bg-[#cde0c4]/75">
-            <span className="text-[11px] font-semibold text-[#162a18]">{label}</span>
+          <div className="px-3.5 py-2 border-b border-[#c4b8a1]/28 flex items-center justify-between gap-2 bg-[#dfd5c2]/75">
+            <span className="text-[11px] font-semibold text-[#252019]">{label}</span>
             <button
               type="button"
               onClick={togglePin}
@@ -322,8 +329,8 @@ export function PinnableDropdown({
               }
               className={`inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-medium rounded border transition-colors cursor-pointer ${
                 isPinned
-                  ? 'bg-[#2b614e] border-[#1f4839] text-[#f1f7ee]'
-                  : 'bg-[#ecf4e7] border-[#478433]/35 text-[#48664d] hover:text-[#162a18] hover:bg-[#c9dfc0]'
+                  ? 'bg-[#5d4d38] border-[#453929] text-[#faf6ed]'
+                  : 'bg-[#f4efe4] border-[#c4b8a1]/35 text-[#6b6152] hover:text-[#252019] hover:bg-[#dcd2be]'
               }`}
             >
               <Pin className={`w-2.5 h-2.5 ${isPinned ? 'rotate-0' : 'rotate-45'}`} />

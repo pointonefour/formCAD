@@ -83,7 +83,7 @@ export const STUDIO_PRESETS: Record<StudioPresetId, { label: string; settings: S
     label: 'Light',
     settings: {
       presetId: 'studio-light',
-      bgColor: '#e8ebe6',
+      bgColor: '#f0eade',
       showGrid: true,
       fogEnabled: false,
       keyColor: '#fff9f0',
@@ -105,10 +105,10 @@ export const STUDIO_PRESETS: Record<StudioPresetId, { label: string; settings: S
     },
   },
   'soft-sage': {
-    label: 'Sage',
+    label: 'Cardboard',
     settings: {
       presetId: 'soft-sage',
-      bgColor: '#46534c',
+      bgColor: '#5c5346',
       showGrid: true,
       fogEnabled: true,
       keyColor: '#fff4e2',
@@ -131,7 +131,7 @@ export const STUDIO_PRESETS: Record<StudioPresetId, { label: string; settings: S
   },
 };
 
-export const BG_SWATCHES = ['#262626', '#707070', '#e8ebe6', '#46534c', '#111827', '#ffffff'];
+export const BG_SWATCHES = ['#262626', '#707070', '#f0eade', '#5c5346', '#252019', '#fdfbf7'];
 
 export function loadInitialStudioSettings(): StudioSceneSettings {
   try {
@@ -189,8 +189,8 @@ export function StudioSceneControls({
               onClick={() => onApplyPreset(pid)}
               className={`px-2 py-1 rounded-md border text-[11px] font-medium transition-colors cursor-pointer ${
                 active
-                  ? 'bg-[#b2ea95] border-[#2d4a32]/55 text-[#162a18] font-semibold'
-                  : 'bg-[#ecf4e7] border-[#478433]/30 text-[#2d4a32] hover:bg-[#c9dfc0]'
+                  ? 'bg-[#d6cab3] border-[#4d453a]/55 text-[#252019] font-semibold'
+                  : 'bg-[#f4efe4] border-[#c4b8a1]/30 text-[#4d453a] hover:bg-[#dcd2be]'
               }`}
             >
               {STUDIO_PRESETS[pid].label}
@@ -202,9 +202,9 @@ export function StudioSceneControls({
       {/* Background Color Picker & Swatches */}
       <div className="space-y-1.5">
         <div className="flex items-center justify-between gap-2">
-          <span className="font-medium text-[#2d4a32]">Background</span>
+          <span className="font-medium text-[#4d453a]">Background</span>
           <div className="flex items-center gap-1.5">
-            <span className="font-mono text-[10px] text-[#48664d] uppercase">
+            <span className="font-mono text-[10px] text-[#6b6152] uppercase">
               {studio.bgColor}
             </span>
             <input
@@ -212,7 +212,7 @@ export function StudioSceneControls({
               aria-label="3D scene background color"
               value={studio.bgColor}
               onChange={(e) => onUpdateStudio({ bgColor: e.target.value })}
-              className="w-6 h-5 rounded border border-[#478433]/40 bg-transparent cursor-pointer p-0"
+              className="w-6 h-5 rounded border border-[#c4b8a1]/40 bg-transparent cursor-pointer p-0"
             />
           </div>
         </div>
@@ -225,8 +225,8 @@ export function StudioSceneControls({
               onClick={() => onUpdateStudio({ bgColor: sw })}
               className={`w-5 h-5 rounded border cursor-pointer transition-transform ${
                 studio.bgColor.toLowerCase() === sw.toLowerCase()
-                  ? 'border-[#162a18] ring-1 ring-[#2b614e] scale-110'
-                  : 'border-[#478433]/40 hover:scale-105'
+                  ? 'border-[#252019] ring-1 ring-[#5d4d38] scale-110'
+                  : 'border-[#c4b8a1]/40 hover:scale-105'
               }`}
               style={{ backgroundColor: sw }}
             />
@@ -235,14 +235,14 @@ export function StudioSceneControls({
       </div>
 
       {/* Grid, Fog & optional Wrap Texture Quality */}
-      <div className="grid grid-cols-2 gap-1.5 pt-2 border-t border-[#478433]/20">
+      <div className="grid grid-cols-2 gap-1.5 pt-2 border-t border-[#c4b8a1]/20">
         <button
           type="button"
           onClick={() => onUpdateStudio({ showGrid: !studio.showGrid })}
           className={`inline-flex items-center justify-center gap-1 py-1 px-2 rounded-md border font-medium cursor-pointer ${
             studio.showGrid
-              ? 'bg-[#2b614e] border-[#1f4839] text-[#f1f7ee]'
-              : 'bg-[#ecf4e7] border-[#478433]/30 text-[#2d4a32] hover:bg-[#c9dfc0]'
+              ? 'bg-[#5d4d38] border-[#453929] text-[#faf6ed]'
+              : 'bg-[#f4efe4] border-[#c4b8a1]/30 text-[#4d453a] hover:bg-[#dcd2be]'
           }`}
         >
           <Grid3x3 className="w-3 h-3" aria-hidden="true" />
@@ -253,8 +253,8 @@ export function StudioSceneControls({
           onClick={() => onUpdateStudio({ fogEnabled: !studio.fogEnabled })}
           className={`py-1 px-2 rounded-md border font-medium cursor-pointer ${
             studio.fogEnabled
-              ? 'bg-[#2b614e] border-[#1f4839] text-[#f1f7ee]'
-              : 'bg-[#ecf4e7] border-[#478433]/30 text-[#2d4a32] hover:bg-[#c9dfc0]'
+              ? 'bg-[#5d4d38] border-[#453929] text-[#faf6ed]'
+              : 'bg-[#f4efe4] border-[#c4b8a1]/30 text-[#4d453a] hover:bg-[#dcd2be]'
           }`}
         >
           {studio.fogEnabled ? 'Fog On' : 'Fog Off'}
@@ -262,10 +262,10 @@ export function StudioSceneControls({
       </div>
 
       {showWrapQuality && (
-        <div className="space-y-2 pt-2 border-t border-[#478433]/20">
+        <div className="space-y-2 pt-2 border-t border-[#c4b8a1]/20">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-[#48664d]">Wrap Quality</span>
-            <div className="flex items-center gap-0.5 p-0.5 bg-[#ecf4e7] rounded border border-[#478433]/30">
+            <span className="text-[#6b6152]">Wrap Quality</span>
+            <div className="flex items-center gap-0.5 p-0.5 bg-[#f4efe4] rounded border border-[#c4b8a1]/30">
               {([2048, 4096] as const).map((res) => (
                 <button
                   key={res}
@@ -273,8 +273,8 @@ export function StudioSceneControls({
                   onClick={() => onUpdateStudio({ wrapResolution: res })}
                   className={`px-2 py-0.5 text-[10px] font-mono rounded cursor-pointer ${
                     studio.wrapResolution === res
-                      ? 'bg-[#b2ea95] text-[#162a18] font-semibold'
-                      : 'text-[#2d4a32] hover:text-[#162a18]'
+                      ? 'bg-[#d6cab3] text-[#252019] font-semibold'
+                      : 'text-[#4d453a] hover:text-[#252019]'
                   }`}
                 >
                   {res === 4096 ? '4K' : '2K'}
@@ -283,13 +283,13 @@ export function StudioSceneControls({
             </div>
           </div>
 
-          <div className="text-[10px] font-semibold uppercase tracking-[0.05em] text-[#2d4a32] pt-1">
+          <div className="text-[10px] font-semibold uppercase tracking-[0.05em] text-[#4d453a] pt-1">
             Paper &amp; Print Finish
           </div>
 
           <div className="grid grid-cols-2 gap-2">
             <div className="space-y-0.5">
-              <div className="flex justify-between text-[#48664d]">
+              <div className="flex justify-between text-[#6b6152]">
                 <span>Paper Sheen</span>
                 <span className="font-mono tabular-nums">{studio.paperSheen.toFixed(2)}</span>
               </div>
@@ -300,11 +300,11 @@ export function StudioSceneControls({
                 step={0.02}
                 value={studio.paperSheen}
                 onChange={(e) => onUpdateStudio({ paperSheen: Number(e.target.value) })}
-                className="w-full accent-[#2b614e] cursor-pointer"
+                className="w-full accent-[#5d4d38] cursor-pointer"
               />
             </div>
             <div className="space-y-0.5">
-              <div className="flex justify-between text-[#48664d]">
+              <div className="flex justify-between text-[#6b6152]">
                 <span>Print Gloss</span>
                 <span className="font-mono tabular-nums">{studio.printGloss.toFixed(2)}</span>
               </div>
@@ -315,11 +315,11 @@ export function StudioSceneControls({
                 step={0.02}
                 value={studio.printGloss}
                 onChange={(e) => onUpdateStudio({ printGloss: Number(e.target.value) })}
-                className="w-full accent-[#2b614e] cursor-pointer"
+                className="w-full accent-[#5d4d38] cursor-pointer"
               />
             </div>
             <div className="space-y-0.5">
-              <div className="flex justify-between text-[#48664d]">
+              <div className="flex justify-between text-[#6b6152]">
                 <span>Print Rough</span>
                 <span className="font-mono tabular-nums">{studio.printRoughness.toFixed(2)}</span>
               </div>
@@ -330,11 +330,11 @@ export function StudioSceneControls({
                 step={0.01}
                 value={studio.printRoughness}
                 onChange={(e) => onUpdateStudio({ printRoughness: Number(e.target.value) })}
-                className="w-full accent-[#2b614e] cursor-pointer"
+                className="w-full accent-[#5d4d38] cursor-pointer"
               />
             </div>
             <div className="space-y-0.5">
-              <div className="flex justify-between text-[#48664d]">
+              <div className="flex justify-between text-[#6b6152]">
                 <span>Ink Relief</span>
                 <span className="font-mono tabular-nums">{studio.printRelief.toFixed(2)}</span>
               </div>
@@ -345,7 +345,7 @@ export function StudioSceneControls({
                 step={0.02}
                 value={studio.printRelief}
                 onChange={(e) => onUpdateStudio({ printRelief: Number(e.target.value) })}
-                className="w-full accent-[#2b614e] cursor-pointer"
+                className="w-full accent-[#5d4d38] cursor-pointer"
               />
             </div>
           </div>
@@ -353,11 +353,11 @@ export function StudioSceneControls({
       )}
 
       {/* Lighting Sliders */}
-      <div className="space-y-2 pt-2 border-t border-[#478433]/20">
+      <div className="space-y-2 pt-2 border-t border-[#c4b8a1]/20">
         <div className="flex items-center justify-between gap-2">
-          <span className="font-medium text-[#2d4a32]">Key Light</span>
+          <span className="font-medium text-[#4d453a]">Key Light</span>
           <div className="flex items-center gap-1.5">
-            <span className="font-mono text-[10px] text-[#48664d] tabular-nums">
+            <span className="font-mono text-[10px] text-[#6b6152] tabular-nums">
               {studio.keyIntensity.toFixed(2)}
             </span>
             <input
@@ -365,7 +365,7 @@ export function StudioSceneControls({
               aria-label="Key light color"
               value={studio.keyColor}
               onChange={(e) => onUpdateStudio({ keyColor: e.target.value })}
-              className="w-5 h-4 rounded border border-[#478433]/40 bg-transparent cursor-pointer p-0"
+              className="w-5 h-4 rounded border border-[#c4b8a1]/40 bg-transparent cursor-pointer p-0"
             />
           </div>
         </div>
@@ -376,11 +376,11 @@ export function StudioSceneControls({
           step={0.05}
           value={studio.keyIntensity}
           onChange={(e) => onUpdateStudio({ keyIntensity: Number(e.target.value) })}
-          className="w-full accent-[#2b614e] cursor-pointer"
+          className="w-full accent-[#5d4d38] cursor-pointer"
         />
 
         <div className="space-y-1">
-          <div className="flex justify-between text-[#48664d]">
+          <div className="flex justify-between text-[#6b6152]">
             <span>Key Azimuth</span>
             <span className="font-mono tabular-nums">{studio.keyAzimuthDeg}°</span>
           </div>
@@ -391,12 +391,12 @@ export function StudioSceneControls({
             step={2}
             value={studio.keyAzimuthDeg}
             onChange={(e) => onUpdateStudio({ keyAzimuthDeg: Number(e.target.value) })}
-            className="w-full accent-[#2b614e] cursor-pointer"
+            className="w-full accent-[#5d4d38] cursor-pointer"
           />
         </div>
 
         <div className="space-y-1">
-          <div className="flex justify-between text-[#48664d]">
+          <div className="flex justify-between text-[#6b6152]">
             <span>Key Elevation</span>
             <span className="font-mono tabular-nums">{studio.keyElevationDeg}°</span>
           </div>
@@ -407,13 +407,13 @@ export function StudioSceneControls({
             step={1}
             value={studio.keyElevationDeg}
             onChange={(e) => onUpdateStudio({ keyElevationDeg: Number(e.target.value) })}
-            className="w-full accent-[#2b614e] cursor-pointer"
+            className="w-full accent-[#5d4d38] cursor-pointer"
           />
         </div>
 
         <div className="grid grid-cols-2 gap-2">
           <div className="space-y-0.5">
-            <div className="flex justify-between text-[#48664d]">
+            <div className="flex justify-between text-[#6b6152]">
               <span>Fill</span>
               <span className="font-mono tabular-nums">{studio.fillIntensity.toFixed(2)}</span>
             </div>
@@ -424,11 +424,11 @@ export function StudioSceneControls({
               step={0.04}
               value={studio.fillIntensity}
               onChange={(e) => onUpdateStudio({ fillIntensity: Number(e.target.value) })}
-              className="w-full accent-[#2b614e] cursor-pointer"
+              className="w-full accent-[#5d4d38] cursor-pointer"
             />
           </div>
           <div className="space-y-0.5">
-            <div className="flex justify-between text-[#48664d]">
+            <div className="flex justify-between text-[#6b6152]">
               <span>Rim</span>
               <span className="font-mono tabular-nums">{studio.rimIntensity.toFixed(2)}</span>
             </div>
@@ -439,14 +439,14 @@ export function StudioSceneControls({
               step={0.04}
               value={studio.rimIntensity}
               onChange={(e) => onUpdateStudio({ rimIntensity: Number(e.target.value) })}
-              className="w-full accent-[#2b614e] cursor-pointer"
+              className="w-full accent-[#5d4d38] cursor-pointer"
             />
           </div>
         </div>
 
         <div className="grid grid-cols-2 gap-2">
           <div className="space-y-0.5">
-            <div className="flex justify-between text-[#48664d]">
+            <div className="flex justify-between text-[#6b6152]">
               <span>Ambient</span>
               <span className="font-mono tabular-nums">{studio.ambientIntensity.toFixed(2)}</span>
             </div>
@@ -457,11 +457,11 @@ export function StudioSceneControls({
               step={0.04}
               value={studio.ambientIntensity}
               onChange={(e) => onUpdateStudio({ ambientIntensity: Number(e.target.value) })}
-              className="w-full accent-[#2b614e] cursor-pointer"
+              className="w-full accent-[#5d4d38] cursor-pointer"
             />
           </div>
           <div className="space-y-0.5">
-            <div className="flex justify-between text-[#48664d]">
+            <div className="flex justify-between text-[#6b6152]">
               <span>Env IBL</span>
               <span className="font-mono tabular-nums">{studio.envIntensity.toFixed(2)}</span>
             </div>
@@ -472,14 +472,14 @@ export function StudioSceneControls({
               step={0.02}
               value={studio.envIntensity}
               onChange={(e) => onUpdateStudio({ envIntensity: Number(e.target.value) })}
-              className="w-full accent-[#2b614e] cursor-pointer"
+              className="w-full accent-[#5d4d38] cursor-pointer"
             />
           </div>
         </div>
 
         <div className="grid grid-cols-2 gap-2">
           <div className="space-y-0.5">
-            <div className="flex justify-between text-[#48664d]">
+            <div className="flex justify-between text-[#6b6152]">
               <span>Shadow</span>
               <span className="font-mono tabular-nums">{studio.shadowOpacity.toFixed(2)}</span>
             </div>
@@ -490,11 +490,11 @@ export function StudioSceneControls({
               step={0.02}
               value={studio.shadowOpacity}
               onChange={(e) => onUpdateStudio({ shadowOpacity: Number(e.target.value) })}
-              className="w-full accent-[#2b614e] cursor-pointer"
+              className="w-full accent-[#5d4d38] cursor-pointer"
             />
           </div>
           <div className="space-y-0.5">
-            <div className="flex justify-between text-[#48664d]">
+            <div className="flex justify-between text-[#6b6152]">
               <span>Softness</span>
               <span className="font-mono tabular-nums">{studio.shadowRadius.toFixed(1)}</span>
             </div>
@@ -505,13 +505,13 @@ export function StudioSceneControls({
               step={0.1}
               value={studio.shadowRadius}
               onChange={(e) => onUpdateStudio({ shadowRadius: Number(e.target.value) })}
-              className="w-full accent-[#2b614e] cursor-pointer"
+              className="w-full accent-[#5d4d38] cursor-pointer"
             />
           </div>
         </div>
 
         <div className="space-y-0.5">
-          <div className="flex justify-between text-[#48664d]">
+          <div className="flex justify-between text-[#6b6152]">
             <span>Exposure</span>
             <span className="font-mono tabular-nums">{studio.exposure.toFixed(2)}</span>
           </div>
@@ -522,7 +522,7 @@ export function StudioSceneControls({
             step={0.02}
             value={studio.exposure}
             onChange={(e) => onUpdateStudio({ exposure: Number(e.target.value) })}
-            className="w-full accent-[#2b614e] cursor-pointer"
+            className="w-full accent-[#5d4d38] cursor-pointer"
           />
         </div>
       </div>
@@ -530,7 +530,7 @@ export function StudioSceneControls({
       <button
         type="button"
         onClick={() => onApplyPreset('blender-dark')}
-        className="w-full inline-flex items-center justify-center gap-1.5 py-1.5 text-[11px] font-medium rounded-md border bg-[#ecf4e7] border-[#478433]/35 text-[#2d4a32] hover:bg-[#c9dfc0] cursor-pointer"
+        className="w-full inline-flex items-center justify-center gap-1.5 py-1.5 text-[11px] font-medium rounded-md border bg-[#f4efe4] border-[#c4b8a1]/35 text-[#4d453a] hover:bg-[#dcd2be] cursor-pointer"
       >
         <RotateCcw className="w-3 h-3" aria-hidden="true" />
         <span>Reset Scene</span>

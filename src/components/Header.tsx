@@ -1,16 +1,6 @@
-import { useState } from 'react';
-import {
-  Download,
-  Menu,
-  X,
-  Ruler,
-  Palette,
-  Layers,
-  Box,
-  FileSpreadsheet,
-  Bookmark,
-  Home,
-} from 'lucide-react';
+import { Download, Search } from 'lucide-react';
+import { PROJECT_LOGO_URL } from '../engine/projectFile';
+import { WorkStage } from './StageDrawer';
 
 export type WorkspaceView =
   | 'home'
@@ -23,141 +13,153 @@ export type WorkspaceView =
 
 interface HeaderProps {
   activeView: WorkspaceView;
-  onChangeView: (view: WorkspaceView) => void;
+  activeStage: WorkStage | null;
+  issueCount: number;
+  projectName?: string;
+  isHome: boolean;
+  isPhone?: boolean;
+  onGoHome: () => void;
+  onSelectStage: (stage: WorkStage) => void;
+  onSelectView: (view: WorkspaceView) => void;
+  onOpenCommand: () => void;
   onOpenExport: () => void;
 }
 
-const NAV_ITEMS: Array<{
-  id: WorkspaceView;
-  label: string;
-  shortLabel: string;
-  icon: typeof Ruler;
-}> = [
-  { id: 'dieline', label: 'Dieline Studio', shortLabel: 'Dieline', icon: Ruler },
-  { id: 'wrap', label: 'Wrap Studio', shortLabel: 'Wrap', icon: Palette },
-  { id: 'compartment', label: 'Insert Studio', shortLabel: 'Insert', icon: Layers },
-  { id: 'assembly3d', label: '3D Assembly', shortLabel: '3D View', icon: Box },
-  { id: 'spec', label: 'Cut Sheet & BOM', shortLabel: 'Cut Sheet', icon: FileSpreadsheet },
-  { id: 'presets', label: 'Saved Specs', shortLabel: 'Saved', icon: Bookmark },
+const WORKBENCH_TABS: Array<{ id: WorkspaceView; label: string; shortcut?: string }> = [
+  { id: 'dieline', label: '2D' },
+  { id: 'assembly3d', label: '3D', shortcut: '4' },
+  { id: 'wrap', label: 'Wrap', shortcut: '5' },
+  { id: 'compartment', label: 'Inserts', shortcut: '6' },
+  { id: 'spec', label: 'Spec' },
 ];
 
-export function Header({ activeView, onChangeView, onOpenExport }: HeaderProps) {
-  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const isHome = activeView === 'home';
-  const currentItem = NAV_ITEMS.find((item) => item.id === activeView);
-  const CurrentIcon = isHome ? Home : (currentItem?.icon ?? Ruler);
-  const currentShortLabel = isHome ? 'Home' : (currentItem?.shortLabel ?? 'Dieline');
-
-  const handleSelect = (view: WorkspaceView) => {
-    onChangeView(view);
-    setMobileMenuOpen(false);
-  };
+export function Header({
+  activeView,
+  activeStage,
+  issueCount,
+  isHome,
+  isPhone = false,
+  onGoHome,
+  onSelectStage,
+  onSelectView,
+  onOpenCommand,
+  onOpenExport,
+}: HeaderProps) {
+  const showStageNav = !isHome && !isPhone;
 
   return (
-    <header className="sticky top-2 lg:static pdf-panel border rounded-[6px] shrink-0 z-40">
-      {/* Main Row */}
-      <div className="h-12 lg:h-14 px-3 lg:px-5 flex items-center justify-between gap-2 lg:gap-8">
+    <div className="shrink-0 z-40">
+      <header className="h-12 px-4 sm:px-5 bg-[#faf7f0] border-b border-[#d6ccb8] flex items-center justify-between gap-6">
+        {/* Zone 1: FormaCAD Logo + Wordmark */}
         <button
           type="button"
-          onClick={() => handleSelect('home')}
-          title="Go to Projects Home"
-          className="inline-flex items-center gap-2 font-display text-base lg:text-lg font-bold tracking-tight text-[#162a18] whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2b614e] rounded-md px-1 -ml-1 hover:bg-[#c9dfc0]/60 transition-colors"
+          onClick={onGoHome}
+          className="inline-flex items-center gap-2.5 text-[15px] font-semibold tracking-[-0.02em] text-[#252019] whitespace-nowrap shrink-0 cursor-pointer hover:text-[#5d4d38] transition-colors rounded-sm"
         >
           <img
-            src="/assets/aistudio/Mask_group_8892eef3.png"
-            alt="FormaCAD logo"
-            className="w-7 h-7 rounded-md object-cover border border-[#478433]/60 shrink-0"
+            src={PROJECT_LOGO_URL}
+            alt="FormaCAD"
+            className="w-7 h-7 rounded-md object-cover border border-[#d6ccb8] shadow-2xs shrink-0"
           />
           <span>FormaCAD</span>
         </button>
 
-        {/* Desktop Single-Row Navigation */}
+        {/* Zone 2: Minimal Stage Switcher (Define · Engineer · Check · Intent) */}
         <nav
-          className="hidden lg:flex items-center gap-1"
-          aria-label="Primary workspace views"
+          aria-label="Workflow stages"
+          className="hidden md:flex items-center gap-6 text-[13px] font-medium text-[#544c40]"
         >
-          {NAV_ITEMS.map((item) => {
-            const isActive = activeView === item.id;
+          {showStageNav && (
+            <>
+              {(
+                [
+                  { id: 'define' as const, label: 'Define' },
+                  { id: 'engineer' as const, label: 'Engineer' },
+                  {
+                    id: 'check' as const,
+                    label: issueCount > 0 ? `Check (${issueCount})` : 'Check',
+                  },
+                ]
+              ).map((item) => {
+                const active = activeView === 'dieline' && activeStage === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => onSelectStage(item.id)}
+                    aria-pressed={active}
+                    className={`py-1 whitespace-nowrap shrink-0 transition-colors cursor-pointer border-b-2 ${
+                      active
+                        ? 'text-[#252019] border-[#5d4d38] font-semibold'
+                        : 'text-[#544c40] border-transparent hover:text-[#252019]'
+                    }`}
+                  >
+                    {item.label}
+                  </button>
+                );
+              })}
+              <button
+                type="button"
+                onClick={onOpenCommand}
+                aria-label="Open command and intent bar"
+                className="inline-flex items-center gap-1.5 text-[#736858] hover:text-[#252019] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Search className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Intent</span>
+                <kbd className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-[#ebe4d5] text-[#544c40] border border-[#d6ccb8]/70">
+                  ⌘K
+                </kbd>
+              </button>
+            </>
+          )}
+        </nav>
+
+        {/* Zone 3: Single Primary Action (Export) */}
+        <div className="flex items-center gap-3 shrink-0">
+          {!isHome ? (
+            <button
+              type="button"
+              onClick={onOpenExport}
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-[#fdfbf7] bg-[#5d4d38] hover:bg-[#493c2b] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Export</span>
+            </button>
+          ) : (
+            <span className="text-xs text-[#736858] whitespace-nowrap shrink-0 hidden sm:inline">
+              SVG · DXF · PDF
+            </span>
+          )}
+        </div>
+      </header>
+
+      {/* Secondary Workbench Navigation directly below the Stage/Intent bar */}
+      {showStageNav && (
+        <nav
+          aria-label="Workbench views"
+          className="h-9 px-4 sm:px-5 bg-[#f3eee3] border-b border-[#d6ccb8] flex items-center justify-center gap-1 overflow-x-auto no-scrollbar"
+        >
+          {WORKBENCH_TABS.map((tab) => {
+            const active = activeView === tab.id;
             return (
               <button
-                key={item.id}
+                key={tab.id}
                 type="button"
-                onClick={() => handleSelect(item.id)}
-                className={`px-3 py-1.5 text-sm transition-colors whitespace-nowrap shrink-0 cursor-pointer rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2b614e] ${
-                  isActive
-                    ? 'text-[#162a18] bg-[#b2ea95] border border-[#2d4a32]/55 font-semibold shadow-2xs'
-                    : 'text-[#2d4a32] border border-transparent hover:text-[#162a18] hover:bg-[#c9dfc0]/80 font-medium'
+                onClick={() => onSelectView(tab.id)}
+                aria-current={active ? 'page' : undefined}
+                title={tab.shortcut ? `${tab.label} (${tab.shortcut})` : tab.label}
+                className={`relative h-full px-3.5 text-xs font-medium inline-flex items-center transition-colors whitespace-nowrap shrink-0 cursor-pointer border-b-2 ${
+                  active
+                    ? 'text-[#252019] font-semibold border-[#5d4d38] bg-[#faf7f0]/80'
+                    : 'text-[#544c40] border-transparent hover:text-[#252019] hover:bg-[#ebe4d5]/70'
                 }`}
               >
-                {item.label}
+                {tab.label}
               </button>
             );
           })}
         </nav>
-
-        {/* Mobile/Tablet Studio Switcher Trigger + Export Action */}
-        <div className="flex items-center gap-1.5 shrink-0">
-          <button
-            type="button"
-            onClick={() => setMobileMenuOpen((v) => !v)}
-            aria-expanded={mobileMenuOpen}
-            aria-label={mobileMenuOpen ? 'Close workspace menu' : 'Open workspace menu'}
-            className={`lg:hidden inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-md border transition-colors cursor-pointer ${
-              mobileMenuOpen
-                ? 'bg-[#b2ea95] border-[#2d4a32]/55 text-[#162a18]'
-                : 'bg-[#ecf4e7] border-[#478433]/40 text-[#162a18] hover:bg-[#c9dfc0]'
-            }`}
-          >
-            <CurrentIcon className="w-3.5 h-3.5 text-[#2b614e] shrink-0" aria-hidden="true" />
-            <span className="max-w-[96px] truncate sm:max-w-none">{currentShortLabel}</span>
-            {mobileMenuOpen ? (
-              <X className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-            ) : (
-              <Menu className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-            )}
-          </button>
-
-          <button
-            type="button"
-            onClick={onOpenExport}
-            className="inline-flex items-center gap-1.5 px-2.5 lg:px-4 py-1.5 lg:py-2 text-xs font-semibold text-[#f1f7ee] bg-[#2b614e] hover:bg-[#225040] border border-[#1f4839] rounded-md shadow-xs transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#478433]"
-          >
-            <Download className="w-3.5 h-3.5" aria-hidden="true" />
-            <span className="hidden sm:inline">Export CAD / 3D</span>
-            <span className="sm:hidden">Export</span>
-          </button>
-        </div>
-      </div>
-
-      {/* Expandable Full-Width Mobile Studio Grid Drawer */}
-      {mobileMenuOpen && (
-        <nav
-          aria-label="Workspace studios"
-          className="lg:hidden border-t border-[#478433]/30 px-3 py-2.5 bg-[#e6f0e1]/95 rounded-b-[5px]"
-        >
-          <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
-            {NAV_ITEMS.map((item) => {
-              const isActive = activeView === item.id;
-              const Icon = item.icon;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => handleSelect(item.id)}
-                  className={`flex items-center gap-2 px-3 py-2.5 text-left text-xs rounded-md border transition-colors cursor-pointer ${
-                    isActive
-                      ? 'bg-[#b2ea95] border-[#2d4a32]/60 text-[#162a18] font-semibold'
-                      : 'bg-[#f4f8f1] border-[#478433]/30 text-[#2d4a32] hover:bg-[#d8e8d1] font-medium'
-                  }`}
-                >
-                  <Icon className="w-4 h-4 text-[#2b614e] shrink-0" aria-hidden="true" />
-                  <span className="truncate">{item.label}</span>
-                </button>
-              );
-            })}
-          </div>
-        </nav>
       )}
-    </header>
+    </div>
   );
 }

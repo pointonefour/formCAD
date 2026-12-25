@@ -16,6 +16,9 @@ import {
   SlidersHorizontal,
   Grid3x3,
   Sun,
+  Maximize2,
+  PanelRightClose,
+  PanelRightOpen,
 } from 'lucide-react';
 import {
   isLightHexColor,
@@ -99,6 +102,8 @@ interface Assembly3DViewProps {
   drawerCompartments?: DrawerCompartmentConfig[];
   importedMeshes?: ImportedMeshMeta[];
   importedMeshObjectsRef?: React.MutableRefObject<Map<string, THREE.Group>>;
+  compact?: boolean;
+  onExpand3D?: () => void;
 }
 
 type OutlineMode = 'fine' | 'minimal' | 'off';
@@ -289,7 +294,10 @@ export function Assembly3DView({
   drawerCompartments,
   importedMeshes = [],
   importedMeshObjectsRef,
+  compact = false,
+  onExpand3D,
 }: Assembly3DViewProps) {
+  const [inspectorOpen, setInspectorOpen] = useState(true);
   const [isPlaying, setIsPlaying] = useState(false);
   const [playSpeed, setPlaySpeed] = useState<0.5 | 1 | 2>(1);
   const [wireframe, setWireframe] = useState(false);
@@ -462,12 +470,13 @@ export function Assembly3DView({
     const initH = Math.max(1, Math.round(rect.height || 600));
 
     const initStudio = studioRef.current;
-    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
+    const isLightPreview = isSoftwareGl || compact;
+    renderer.setPixelRatio(isLightPreview ? 1 : Math.min(window.devicePixelRatio || 1, 2));
     renderer.setSize(initW, initH);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.AgXToneMapping;
     renderer.toneMappingExposure = initStudio.exposure;
-    renderer.shadowMap.enabled = !isSoftwareGl;
+    renderer.shadowMap.enabled = !isLightPreview;
     renderer.shadowMap.type = THREE.PCFShadowMap;
     renderer.domElement.style.display = 'block';
     renderer.domElement.style.width = '100%';
@@ -512,10 +521,10 @@ export function Assembly3DView({
       activeCam,
       initW,
       initH,
-      isSoftwareGl,
-      aaModeRef.current,
+      isLightPreview,
+      compact ? 'off' : aaModeRef.current,
       {
-        enabled: true,
+        enabled: !compact,
         radius: Math.max(10, Math.min(44, sceneScaleRef * 0.14)),
         intensity: 0.54,
       }
@@ -587,7 +596,7 @@ export function Assembly3DView({
     scene.add(floorMesh);
 
     const gridSize = Math.max(800, Math.ceil((sceneScaleRef * 2.5) / 50) * 50);
-    const gridHelper = new THREE.GridHelper(gridSize, 28, 0x525252, 0x3b3b3b);
+    const gridHelper = new THREE.GridHelper(gridSize, 28, 0x6f6556, 0x4d463c);
     gridHelper.position.y = -0.6;
     gridHelper.visible = initStudio.showGrid;
     const gridMats = Array.isArray(gridHelper.material)
@@ -838,8 +847,12 @@ export function Assembly3DView({
         setZoomPercent(zPct);
       }
 
-      ctx.aaPipeline.render(ctx.activeCam);
-      gizmoRef.current?.syncQuaternion(ctx.activeCam.quaternion);
+      if (compact) {
+        ctx.renderer.render(ctx.scene, ctx.activeCam);
+      } else {
+        ctx.aaPipeline.render(ctx.activeCam);
+        gizmoRef.current?.syncQuaternion(ctx.activeCam.quaternion);
+      }
 
       const moved =
         tmpPos.distanceToSquared(ctx.activeCam.position) > 1e-4 ||
@@ -885,19 +898,32 @@ export function Assembly3DView({
     renderer.domElement.addEventListener('webglcontextrestored', handleRestored);
 
     let resizeRaf = 0;
+    let compactResizeTimer = 0;
+    const applyResize = () => {
+      const r = container.getBoundingClientRect();
+      const w = Math.max(1, Math.round(r.width));
+      const h = Math.max(1, Math.round(r.height));
+      if (w < 8 || h < 8) return;
+      renderer.setSize(w, h);
+      if (!compact) aaPipeline.resize(w, h);
+      perspCam.aspect = w / h;
+      perspCam.updateProjectionMatrix();
+      syncOrthoFrustum(w, h);
+      scheduleNext();
+    };
     const ro = new ResizeObserver(() => {
+      if (compact) {
+        if (compactResizeTimer) window.clearTimeout(compactResizeTimer);
+        compactResizeTimer = window.setTimeout(() => {
+          compactResizeTimer = 0;
+          applyResize();
+        }, 90);
+        return;
+      }
       if (resizeRaf) cancelAnimationFrame(resizeRaf);
       resizeRaf = requestAnimationFrame(() => {
         resizeRaf = 0;
-        const r = container.getBoundingClientRect();
-        const w = Math.max(1, Math.round(r.width));
-        const h = Math.max(1, Math.round(r.height));
-        renderer.setSize(w, h);
-        aaPipeline.resize(w, h);
-        perspCam.aspect = w / h;
-        perspCam.updateProjectionMatrix();
-        syncOrthoFrustum(w, h);
-        scheduleNext();
+        applyResize();
       });
     });
     ro.observe(container);
@@ -952,6 +978,7 @@ export function Assembly3DView({
       if (rafId) cancelAnimationFrame(rafId);
       if (swTimer) clearTimeout(swTimer);
       if (resizeRaf) cancelAnimationFrame(resizeRaf);
+      if (compactResizeTimer) clearTimeout(compactResizeTimer);
       ro.disconnect();
       controls.removeEventListener('start', handleControlStart);
       controls.removeEventListener('change', handleControlChange);
@@ -1006,7 +1033,7 @@ export function Assembly3DView({
   // Runtime Anti-Aliasing mode switcher (MSAA 8x / 4x / 2x / FXAA / Off)
   useEffect(() => {
     const ctx = threeCtxRef.current;
-    if (!ctx) return;
+    if (!ctx || compact) return;
     const nextInfo = ctx.aaPipeline.setMode(aaMode);
     setAaInfo((prev) =>
       prev.requested === nextInfo.requested &&
@@ -1017,7 +1044,7 @@ export function Assembly3DView({
         : nextInfo
     );
     ctx.requestRender();
-  }, [aaMode]);
+  }, [aaMode, compact]);
 
   // Live Studio Scene, Background, Grid, Lighting, Shadows & Exposure sync
   useEffect(() => {
@@ -1170,9 +1197,11 @@ export function Assembly3DView({
     const targets = getAvailableWrapTargets(params.style);
     const maxAniso = ctx.renderer.capabilities.getMaxAnisotropy();
     const maxGpuTex = ctx.renderer.capabilities.maxTextureSize || 2048;
-    const effectiveRes = ctx.isSoftwareGl
-      ? Math.min(2048, studio.wrapResolution, maxGpuTex)
-      : Math.min(studio.wrapResolution, maxGpuTex);
+    const effectiveRes = compact
+      ? Math.min(512, maxGpuTex)
+      : ctx.isSoftwareGl
+        ? Math.min(2048, studio.wrapResolution, maxGpuTex)
+        : Math.min(studio.wrapResolution, maxGpuTex);
 
     const ensureTextures = async () => {
       const pendingUrls: string[] = [];
@@ -1454,12 +1483,21 @@ material.specularColorBlended = mix(material.specularColor, material.diffuseColo
     };
 
     let revRaf = 0;
-    void ensureTextures();
+    let texDebounce = 0;
+    if (compact) {
+      texDebounce = window.setTimeout(() => {
+        texDebounce = 0;
+        if (!cancelled) void ensureTextures();
+      }, 180);
+    } else {
+      void ensureTextures();
+    }
     return () => {
       cancelled = true;
+      if (texDebounce) window.clearTimeout(texDebounce);
       if (revRaf) cancelAnimationFrame(revRaf);
     };
-  }, [wrapDesigns, params, showWrapArtwork, studio.wrapResolution, studio.envIntensity]);
+  }, [wrapDesigns, params, showWrapArtwork, studio.wrapResolution, studio.envIntensity, compact]);
 
   const simProgressRef = useRef(simProgress);
   simProgressRef.current = simProgress;
@@ -3182,13 +3220,109 @@ material.specularColorBlended = mix(material.specularColor, material.diffuseColo
   const outlineButtonLabel =
     outlineMode === 'fine' ? 'Outlines: Fine' : outlineMode === 'minimal' ? 'Outlines: Light' : 'Outlines: Off';
 
+  if (compact) {
+    return (
+      <div
+        className="relative flex-1 min-w-0 min-h-0 h-full overflow-hidden select-none"
+        style={{ backgroundColor: studio.bgColor }}
+      >
+        <div
+          ref={viewportRef}
+          className="w-full h-full cursor-grab active:cursor-grabbing"
+        />
+
+        {/* Quiet top-left label */}
+        <div className="absolute top-3 left-3 studio-dock rounded-lg px-2.5 py-1.5 text-xs text-[#252019] font-medium flex items-center gap-2 pointer-events-none z-10">
+          <span>3D Preview</span>
+          <span className="text-[#bdb097]" aria-hidden="true">·</span>
+          <span className="font-mono text-[11px] text-[#544c40] tabular-nums">
+            {Math.round(simProgress)}% folded
+          </span>
+        </div>
+
+        {/* Quiet top-right controls (open/peek lid + expand to full 3D workbench) */}
+        <div className="absolute top-3 right-3 flex items-center gap-1.5 z-10">
+          {!['rte', 'reft', 'gable', 'bag'].includes(params.style) && (
+            <button
+              type="button"
+              onClick={() => setHideLidForPeek((v) => !v)}
+              title="Toggle open lid / peek inside"
+              aria-pressed={hideLidForPeek}
+              className={`h-8 px-2.5 inline-flex items-center gap-1.5 text-xs font-medium rounded-lg border transition-colors cursor-pointer ${
+                hideLidForPeek
+                  ? 'bg-[#5d4d38] border-[#5d4d38] text-white'
+                  : 'studio-dock text-[#544c40] hover:text-[#252019]'
+              }`}
+            >
+              <PackageOpen className="w-3.5 h-3.5" aria-hidden="true" />
+              <span className="hidden lg:inline">{hideLidForPeek ? 'Close' : 'Peek'}</span>
+            </button>
+          )}
+          {onExpand3D && (
+            <button
+              type="button"
+              onClick={onExpand3D}
+              title="Open full 3D workbench with scene controls"
+              aria-label="Open full 3D workbench"
+              className="h-8 px-2.5 studio-dock inline-flex items-center gap-1.5 text-xs font-medium text-[#252019] hover:border-[#5d4d38] hover:text-[#5d4d38] rounded-lg transition-colors cursor-pointer"
+            >
+              <Maximize2 className="w-3.5 h-3.5" aria-hidden="true" />
+              <span className="hidden lg:inline">Full 3D</span>
+            </button>
+          )}
+        </div>
+
+        {webglError && (
+          <div className="absolute inset-0 flex items-center justify-center bg-[#2f2a22] text-[#e8efe9] text-sm p-6 z-20">
+            {webglError}
+          </div>
+        )}
+
+        {/* Slim floating bottom fold scrub bar */}
+        <div className="absolute bottom-3 left-1/2 -translate-x-1/2 z-10 w-[min(320px,calc(100%-24px))]">
+          <div className="studio-dock rounded-xl px-2 py-1.5 flex items-center gap-2">
+            <button
+              type="button"
+              onClick={togglePlay}
+              aria-label={isPlaying && animTargetRef.current === null ? 'Pause fold animation' : 'Play fold animation'}
+              className="w-8 h-8 inline-flex items-center justify-center rounded-lg bg-[#5d4d38] hover:bg-[#493c2b] text-white transition-colors shrink-0 cursor-pointer"
+            >
+              {isPlaying && animTargetRef.current === null ? (
+                <Pause className="w-3.5 h-3.5" />
+              ) : (
+                <Play className="w-3.5 h-3.5" />
+              )}
+            </button>
+            <input
+              type="range"
+              min={0}
+              max={100}
+              step={0.5}
+              value={simProgress}
+              onChange={(e) => {
+                animTargetRef.current = null;
+                setIsPlaying(false);
+                onChangeSimProgress(Number(e.target.value));
+              }}
+              aria-label="Folding simulation progress"
+              className="flex-1 min-w-0 accent-[#5d4d38] cursor-pointer"
+            />
+            <span className="font-mono text-[11px] font-medium text-[#252019] tabular-nums w-9 text-right shrink-0">
+              {Math.round(simProgress)}%
+            </span>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="flex-1 flex flex-col gap-3 min-w-0 min-h-0 lg:h-full">
-      {/* Upper Row: Center 3D Stage (with Floating Mint Pill) + Right Floating Inspector Panel */}
-      <div className="flex-1 flex flex-col xl:flex-row gap-3 min-w-0 min-h-0">
-        {/* Center Stage over vertical sage-to-teal gradient */}
+      {/* Upper Row: Center 3D Stage (with Floating Mint Pill) + Right Sliding Inspector Panel */}
+      <div className="flex-1 flex flex-col xl:flex-row gap-3 min-w-0 min-h-0 overflow-hidden">
+        {/* Center Stage */}
         <div className="flex-1 flex flex-col gap-2.5 min-w-0 min-h-[420px] lg:min-h-0">
-          {/* Top-center Floating Mint Pill Toolbar */}
+          {/* Top-center Floating Pill Toolbar */}
           <div className="flex items-center justify-center shrink-0 z-20">
             <div className="pdf-mint-pill rounded-[14px] px-2.5 py-1.5 flex flex-wrap items-center justify-center gap-1.5 max-w-full">
               <button
@@ -3196,8 +3330,8 @@ material.specularColorBlended = mix(material.specularColor, material.diffuseColo
                 onClick={() => setHideLidForPeek((v) => !v)}
                 className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-lg border cursor-pointer transition-colors whitespace-nowrap ${
                   hideLidForPeek
-                    ? 'bg-[#2b614e] border-[#1f4839] text-[#f1f7ee]'
-                    : 'bg-[#d8e8d1]/75 border-[#2d4a32]/35 text-[#2d4a32] hover:bg-[#ecf4e7] hover:text-[#162a18]'
+                    ? 'bg-[#5d4d38] border-[#453929] text-[#faf6ed]'
+                    : 'bg-[#e5dccb]/75 border-[#4d453a]/35 text-[#4d453a] hover:bg-[#f4efe4] hover:text-[#252019]'
                 }`}
               >
                 <PackageOpen className="w-3.5 h-3.5" aria-hidden="true" />
@@ -3209,8 +3343,8 @@ material.specularColorBlended = mix(material.specularColor, material.diffuseColo
                 onClick={() => setShowCompartment((v) => !v)}
                 className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-lg border cursor-pointer transition-colors whitespace-nowrap ${
                   showCompartment
-                    ? 'bg-[#2b614e] border-[#1f4839] text-[#f1f7ee]'
-                    : 'bg-[#d8e8d1]/75 border-[#2d4a32]/35 text-[#2d4a32] hover:bg-[#ecf4e7] hover:text-[#162a18]'
+                    ? 'bg-[#5d4d38] border-[#453929] text-[#faf6ed]'
+                    : 'bg-[#e5dccb]/75 border-[#4d453a]/35 text-[#4d453a] hover:bg-[#f4efe4] hover:text-[#252019]'
                 }`}
               >
                 <Layers className="w-3.5 h-3.5" aria-hidden="true" />
@@ -3222,8 +3356,8 @@ material.specularColorBlended = mix(material.specularColor, material.diffuseColo
                 onClick={() => setShowWrapArtwork((v) => !v)}
                 className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-lg border cursor-pointer transition-colors whitespace-nowrap ${
                   showWrapArtwork
-                    ? 'bg-[#2b614e] border-[#1f4839] text-[#f1f7ee]'
-                    : 'bg-[#d8e8d1]/75 border-[#2d4a32]/35 text-[#2d4a32] hover:bg-[#ecf4e7] hover:text-[#162a18]'
+                    ? 'bg-[#5d4d38] border-[#453929] text-[#faf6ed]'
+                    : 'bg-[#e5dccb]/75 border-[#4d453a]/35 text-[#4d453a] hover:bg-[#f4efe4] hover:text-[#252019]'
                 }`}
               >
                 <Palette className="w-3.5 h-3.5" aria-hidden="true" />
@@ -3236,8 +3370,8 @@ material.specularColorBlended = mix(material.specularColor, material.diffuseColo
                 title={studio.showGrid ? 'Hide floor grid' : 'Show floor grid'}
                 className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-lg border cursor-pointer transition-colors whitespace-nowrap ${
                   studio.showGrid
-                    ? 'bg-[#2b614e] border-[#1f4839] text-[#f1f7ee]'
-                    : 'bg-[#d8e8d1]/75 border-[#2d4a32]/35 text-[#2d4a32] hover:bg-[#ecf4e7] hover:text-[#162a18]'
+                    ? 'bg-[#5d4d38] border-[#453929] text-[#faf6ed]'
+                    : 'bg-[#e5dccb]/75 border-[#4d453a]/35 text-[#4d453a] hover:bg-[#f4efe4] hover:text-[#252019]'
                 }`}
               >
                 <Grid3x3 className="w-3.5 h-3.5" aria-hidden="true" />
@@ -3250,8 +3384,8 @@ material.specularColorBlended = mix(material.specularColor, material.diffuseColo
                   onClick={() => setShowProducts((v) => !v)}
                   className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-lg border cursor-pointer transition-colors whitespace-nowrap ${
                     showProducts
-                      ? 'bg-[#2b614e] border-[#1f4839] text-[#f1f7ee]'
-                      : 'bg-[#d8e8d1]/75 border-[#2d4a32]/35 text-[#2d4a32] hover:bg-[#ecf4e7] hover:text-[#162a18]'
+                      ? 'bg-[#5d4d38] border-[#453929] text-[#faf6ed]'
+                      : 'bg-[#e5dccb]/75 border-[#4d453a]/35 text-[#4d453a] hover:bg-[#f4efe4] hover:text-[#252019]'
                   }`}
                 >
                   <Package className="w-3.5 h-3.5" aria-hidden="true" />
@@ -3270,14 +3404,14 @@ material.specularColorBlended = mix(material.specularColor, material.diffuseColo
                 <div className="space-y-3 text-xs">
                   <div>
                     <div className="flex items-center justify-between mb-1.5">
-                      <span className="text-[11px] font-medium text-[#2d4a32]">Projection</span>
+                      <span className="text-[11px] font-medium text-[#4d453a]">Projection</span>
                       <button
                         type="button"
                         onClick={() => setProjectionMode((m) => (m === 'persp' ? 'ortho' : 'persp'))}
                         className={`inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium rounded-md border cursor-pointer ${
                           projectionMode === 'ortho'
-                            ? 'bg-[#2b614e] border-[#1f4839] text-[#f1f7ee]'
-                            : 'bg-[#e6f0e1] border-[#478433]/35 text-[#2d4a32] hover:bg-[#c9dfc0]'
+                            ? 'bg-[#5d4d38] border-[#453929] text-[#faf6ed]'
+                            : 'bg-[#efe9dc] border-[#c4b8a1]/35 text-[#4d453a] hover:bg-[#dcd2be]'
                         }`}
                       >
                         <Camera className="w-3 h-3" />
@@ -3288,7 +3422,7 @@ material.specularColorBlended = mix(material.specularColor, material.diffuseColo
                       <button
                         type="button"
                         onClick={cycleOutlineMode}
-                        className="px-2.5 py-1.5 text-[11px] font-medium rounded-md border bg-[#e6f0e1] border-[#478433]/35 text-[#162a18] hover:bg-[#c9dfc0] cursor-pointer text-left"
+                        className="px-2.5 py-1.5 text-[11px] font-medium rounded-md border bg-[#efe9dc] border-[#c4b8a1]/35 text-[#252019] hover:bg-[#dcd2be] cursor-pointer text-left"
                       >
                         {outlineButtonLabel}
                       </button>
@@ -3297,8 +3431,8 @@ material.specularColorBlended = mix(material.specularColor, material.diffuseColo
                         onClick={() => setWireframe((w) => !w)}
                         className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-medium rounded-md border cursor-pointer ${
                           wireframe
-                            ? 'bg-[#b2ea95] border-[#2d4a32]/55 text-[#162a18]'
-                            : 'bg-[#e6f0e1] border-[#478433]/35 text-[#162a18] hover:bg-[#c9dfc0]'
+                            ? 'bg-[#d6cab3] border-[#4d453a]/55 text-[#252019]'
+                            : 'bg-[#efe9dc] border-[#c4b8a1]/35 text-[#252019] hover:bg-[#dcd2be]'
                         }`}
                       >
                         <Box className="w-3.5 h-3.5" aria-hidden="true" />
@@ -3310,7 +3444,7 @@ material.specularColorBlended = mix(material.specularColor, material.diffuseColo
                         className={`px-2.5 py-1.5 text-[11px] font-medium rounded-md border cursor-pointer text-left ${
                           showFlapsHighlight
                             ? 'bg-[#f5ecd1] border-[#b89543]/55 text-[#6c4f13]'
-                            : 'bg-[#e6f0e1] border-[#478433]/35 text-[#2d4a32] hover:bg-[#c9dfc0]'
+                            : 'bg-[#efe9dc] border-[#c4b8a1]/35 text-[#4d453a] hover:bg-[#dcd2be]'
                         }`}
                       >
                         Highlight Flaps
@@ -3318,7 +3452,7 @@ material.specularColorBlended = mix(material.specularColor, material.diffuseColo
                       <button
                         type="button"
                         onClick={() => animateToPreset(CAMERA_PRESETS[0])}
-                        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-medium text-[#2d4a32] bg-[#e6f0e1] border border-[#478433]/35 hover:bg-[#c9dfc0] rounded-md cursor-pointer"
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-medium text-[#4d453a] bg-[#efe9dc] border border-[#c4b8a1]/35 hover:bg-[#dcd2be] rounded-md cursor-pointer"
                       >
                         <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
                         <span>Reset Camera</span>
@@ -3331,17 +3465,36 @@ material.specularColorBlended = mix(material.specularColor, material.diffuseColo
               <button
                 type="button"
                 onClick={onExport3D}
-                className="inline-flex items-center gap-1.5 px-3 py-1 text-xs font-semibold text-[#f1f7ee] bg-[#2b614e] hover:bg-[#225040] border border-[#1f4839] rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+                className="inline-flex items-center gap-1.5 px-3 py-1 text-xs font-semibold text-[#faf6ed] bg-[#5d4d38] hover:bg-[#493c2b] border border-[#453929] rounded-lg transition-colors cursor-pointer whitespace-nowrap"
               >
                 <Download className="w-3.5 h-3.5" aria-hidden="true" />
                 <span>Export 3D</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setInspectorOpen((v) => !v)}
+                aria-expanded={inspectorOpen}
+                title={inspectorOpen ? 'Slide scene controls out' : 'Slide scene controls in'}
+                className={`hidden xl:inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-lg border cursor-pointer transition-colors whitespace-nowrap ${
+                  inspectorOpen
+                    ? 'bg-[#efe8db] border-[#d6c8b0] text-[#5d4d38]'
+                    : 'bg-[#ebe4d5] border-[#cbc0ab] text-[#544c40] hover:text-[#252019]'
+                }`}
+              >
+                {inspectorOpen ? (
+                  <PanelRightClose className="w-3.5 h-3.5" aria-hidden="true" />
+                ) : (
+                  <PanelRightOpen className="w-3.5 h-3.5" aria-hidden="true" />
+                )}
+                <span>Controls</span>
               </button>
             </div>
           </div>
 
           {/* Interactive Three.js Viewport */}
           <div
-            className="flex-1 relative select-none rounded-[6px] border border-[#478433]/80 shadow-[0_6px_20px_-8px_rgba(14,42,27,0.32)] overflow-hidden"
+            className="flex-1 relative select-none rounded-[6px] border border-[#c4b8a1]/80 shadow-[0_6px_20px_-8px_rgba(37,32,25,0.32)] overflow-hidden"
             style={{ backgroundColor: studio.bgColor }}
           >
             <div
@@ -3350,7 +3503,7 @@ material.specularColorBlended = mix(material.specularColor, material.diffuseColo
             />
 
             {/* Phase Badge in top-left corner */}
-            <div className="absolute top-3 left-3 sage-hud-surface border rounded-md px-2.5 py-1 text-[11px] font-mono text-[#162a18] font-medium tabular-nums pointer-events-none">
+            <div className="absolute top-3 left-3 sage-hud-surface border rounded-md px-2.5 py-1 text-[11px] font-mono text-[#252019] font-medium tabular-nums pointer-events-none">
               {phaseLabel}
             </div>
 
@@ -3364,41 +3517,54 @@ material.specularColorBlended = mix(material.specularColor, material.diffuseColo
             </div>
 
             {webglError && (
-              <div className="absolute inset-0 flex items-center justify-center bg-[#172821] text-[#e8efe9] text-sm p-6">
+              <div className="absolute inset-0 flex items-center justify-center bg-[#2f2a22] text-[#e8efe9] text-sm p-6">
                 {webglError}
               </div>
             )}
 
             {/* Orbit Hint */}
-            <div className="absolute bottom-2.5 left-2.5 sage-hud-surface border rounded-md px-2.5 py-1 text-[11px] text-[#2d4a32] font-mono tabular-nums pointer-events-none">
+            <div className="absolute bottom-2.5 left-2.5 sage-hud-surface border rounded-md px-2.5 py-1 text-[11px] text-[#4d453a] font-mono tabular-nums pointer-events-none">
               Left drag: orbit · Right drag: pan · Scroll: zoom ({zoomPercent}%)
             </div>
           </div>
         </div>
 
-        {/* Right Floating Parchment-Sage Inspector Panel (matches PDF right sidebar column) */}
-        <aside className="hidden xl:flex xl:w-[268px] shrink-0 pdf-panel border rounded-[6px] flex-col min-h-0 h-full overflow-y-auto">
+        {/* Right Sliding Inspector Panel (all scene & advanced controls in main 3D workbench) */}
+        <div
+          aria-label="3D scene and advanced controls"
+          aria-hidden={!inspectorOpen}
+          style={{
+            width: inspectorOpen ? 276 : 0,
+            marginLeft: inspectorOpen ? 0 : -12,
+            opacity: inspectorOpen ? 1 : 0,
+            transform: inspectorOpen ? 'translateX(0)' : 'translateX(28px)',
+          }}
+          className={`hidden xl:flex shrink-0 h-full overflow-hidden fc-slide-panel ${
+            inspectorOpen ? 'pointer-events-auto' : 'pointer-events-none'
+          }`}
+        >
+          <aside className="w-[276px] shrink-0 pdf-panel border rounded-[6px] flex flex-col min-h-0 h-full overflow-x-hidden overflow-y-auto">
           <CollapsiblePanel
             panelId="assembly3d.kinematics"
             title="Fold Kinematics"
             priority="high"
             summary={`${((wallFoldRad * 180) / Math.PI).toFixed(0)}°`}
-            headerActions={<Eye className="w-3.5 h-3.5 text-[#2b614e] mr-0.5" aria-hidden="true" />}
+            headerActions={<Eye className="w-3.5 h-3.5 text-[#5d4d38] mr-0.5" aria-hidden="true" />}
           >
             <div className="grid grid-cols-2 gap-x-3 gap-y-1.5 font-mono text-[11px] tabular-nums">
-              <span className="text-[#48664d]">Board Caliper T</span>
-              <span className="text-[#162a18] font-semibold text-right">
+              <span className="text-[#6b6152]">Board Caliper T</span>
+              <span className="text-[#252019] font-semibold text-right">
                 {formatDim(T, params.unit, 2)} {params.unit}
               </span>
-              <span className="text-[#48664d]">Score Method</span>
-              <span className="text-[#162a18] font-semibold text-right">
+              <span className="text-[#6b6152]">Score Method</span>
+              <span className="text-[#252019] font-semibold text-right">
                 {params.style === 'rte' || params.style === 'bag' || params.style === 'reft' || params.style === 'gable'
                   ? 'Steel-Rule Die'
                   : isVGroove
                     ? `${params.vGrooveAngle}° V-Groove`
                     : `2× Crease (K=${params.kFactor})`}
               </span>
-              <span className="text-[#48664d]">
+              <span className="text-[#6b6152]">
                 {params.style === 'bag'
                   ? 'Gusset Fold'
                   : params.style === 'rte' || params.style === 'gable'
@@ -3407,10 +3573,10 @@ material.specularColorBlended = mix(material.specularColor, material.diffuseColo
                       ? 'Side Roll Fold'
                       : 'Wall Fold'}
               </span>
-              <span className="text-[#2b614e] font-semibold text-right">
+              <span className="text-[#5d4d38] font-semibold text-right">
                 {((wallFoldRad * 180) / Math.PI).toFixed(1)}°
               </span>
-              <span className="text-[#48664d]">
+              <span className="text-[#6b6152]">
                 {params.style === 'rte' || params.style === 'reft'
                   ? 'Dust Flap'
                   : params.style === 'gable'
@@ -3420,8 +3586,8 @@ material.specularColorBlended = mix(material.specularColor, material.diffuseColo
               <span className="text-[#8a6116] font-semibold text-right">
                 {((flapFoldRad * 180) / Math.PI).toFixed(1)}°
               </span>
-              <span className="text-[#48664d]">Fit Clearance</span>
-              <span className="text-[#162a18] font-semibold text-right">
+              <span className="text-[#6b6152]">Fit Clearance</span>
+              <span className="text-[#252019] font-semibold text-right">
                 {formatDim(clear, params.unit, 2)} {params.unit}
               </span>
             </div>
@@ -3470,8 +3636,8 @@ material.specularColorBlended = mix(material.specularColor, material.diffuseColo
                   onClick={() => handleTogglePresetGroup(cam.id)}
                   className={`py-1.5 px-2 text-[11px] font-medium rounded-md border transition-colors cursor-pointer ${
                     cam.isActive
-                      ? 'bg-[#b2ea95] border-[#2d4a32]/55 text-[#162a18] font-semibold'
-                      : 'bg-[#ecf4e7] border-[#478433]/30 text-[#2d4a32] hover:bg-[#c9dfc0]'
+                      ? 'bg-[#d6cab3] border-[#4d453a]/55 text-[#252019] font-semibold'
+                      : 'bg-[#f4efe4] border-[#c4b8a1]/30 text-[#4d453a] hover:bg-[#dcd2be]'
                   }`}
                 >
                   {cam.label}
@@ -3480,19 +3646,19 @@ material.specularColorBlended = mix(material.specularColor, material.diffuseColo
               <button
                 type="button"
                 onClick={() => animateToPreset(CAMERA_PRESETS[0])}
-                className="inline-flex items-center justify-center gap-1 py-1.5 px-2 text-[11px] font-medium rounded-md border bg-[#ecf4e7] border-[#478433]/30 text-[#2d4a32] hover:bg-[#c9dfc0] cursor-pointer"
+                className="inline-flex items-center justify-center gap-1 py-1.5 px-2 text-[11px] font-medium rounded-md border bg-[#f4efe4] border-[#c4b8a1]/30 text-[#4d453a] hover:bg-[#dcd2be] cursor-pointer"
                 title="Reset camera view"
               >
                 <RotateCcw className="w-3 h-3" aria-hidden="true" />
                 <span>Reset</span>
               </button>
             </div>
-            <div className="mt-2.5 flex items-center justify-between gap-2 pt-2.5 border-t border-[#478433]/20">
-              <span className="text-[11px] text-[#48664d]">Surface artwork</span>
+            <div className="mt-2.5 flex items-center justify-between gap-2 pt-2.5 border-t border-[#c4b8a1]/20">
+              <span className="text-[11px] text-[#6b6152]">Surface artwork</span>
               <button
                 type="button"
                 onClick={onOpenWrapStudio}
-                className="px-2.5 py-1 text-[11px] font-semibold text-[#162a18] bg-[#b2ea95] hover:bg-[#a2e281] border border-[#2d4a32]/45 rounded-md cursor-pointer"
+                className="px-2.5 py-1 text-[11px] font-semibold text-[#252019] bg-[#d6cab3] hover:bg-[#cbc0a9] border border-[#4d453a]/45 rounded-md cursor-pointer"
               >
                 Wrap Studio
               </button>
@@ -3508,7 +3674,7 @@ material.specularColorBlended = mix(material.specularColor, material.diffuseColo
                 ? 'Custom'
                 : STUDIO_PRESETS[studio.presetId].label
             }
-            headerActions={<Sun className="w-3.5 h-3.5 text-[#2b614e] mr-0.5" aria-hidden="true" />}
+            headerActions={<Sun className="w-3.5 h-3.5 text-[#5d4d38] mr-0.5" aria-hidden="true" />}
           >
             <StudioSceneControls
               studio={studio}
@@ -3529,8 +3695,8 @@ material.specularColorBlended = mix(material.specularColor, material.diffuseColo
                 {paperBodies.map((b) => (
                   <div
                     key={b.id}
-                    className={`flex items-center gap-2 px-2 py-1 rounded bg-[#ecf4e7] border border-[#478433]/25 ${
-                      b.visible ? 'text-[#162a18]' : 'text-[#5f7862] line-through opacity-70'
+                    className={`flex items-center gap-2 px-2 py-1 rounded bg-[#f4efe4] border border-[#c4b8a1]/25 ${
+                      b.visible ? 'text-[#252019]' : 'text-[#786d5c] line-through opacity-70'
                     }`}
                   >
                     <span
@@ -3543,16 +3709,17 @@ material.specularColorBlended = mix(material.specularColor, material.diffuseColo
               </div>
             </CollapsiblePanel>
           )}
-        </aside>
+          </aside>
+        </div>
       </div>
 
-      {/* Slim Floating Bottom Playback Bar (matches PDF #adcea1 strip) */}
+      {/* Slim Floating Bottom Playback Bar (matches PDF #c9bca3 strip) */}
       <div className="pdf-bottom-bar rounded-[5px] px-3.5 py-1.5 flex flex-wrap items-center justify-between gap-3 shrink-0">
         <div className="flex items-center gap-2.5 flex-1 min-w-[260px]">
           <button
             type="button"
             onClick={togglePlay}
-            className="inline-flex items-center gap-1.5 px-3 py-1 text-xs font-semibold text-[#f1f7ee] bg-[#2b614e] hover:bg-[#225040] rounded-md transition-colors cursor-pointer shrink-0"
+            className="inline-flex items-center gap-1.5 px-3 py-1 text-xs font-semibold text-[#faf6ed] bg-[#5d4d38] hover:bg-[#493c2b] rounded-md transition-colors cursor-pointer shrink-0"
           >
             {isPlaying && animTargetRef.current === null ? (
               <Pause className="w-3.5 h-3.5" />
@@ -3576,8 +3743,8 @@ material.specularColorBlended = mix(material.specularColor, material.diffuseColo
                 title="Animate bag folding flat along gusset & flat-pack creases or expanding back open"
                 className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold rounded-md border transition-colors cursor-pointer shrink-0 ${
                   Math.abs(simProgress - 64) < 6
-                    ? 'bg-[#b2ea95] border-[#2d4a32]/50 text-[#162a18]'
-                    : 'bg-[#e6f0e1] border-[#478433]/45 text-[#162a18] hover:bg-[#c9dfc0]'
+                    ? 'bg-[#d6cab3] border-[#4d453a]/50 text-[#252019]'
+                    : 'bg-[#efe9dc] border-[#c4b8a1]/45 text-[#252019] hover:bg-[#dcd2be]'
                 }`}
               >
                 <span>{Math.abs(simProgress - 64) < 6 ? 'Pop Open' : 'Fold & Flatten'}</span>
@@ -3588,8 +3755,8 @@ material.specularColorBlended = mix(material.specularColor, material.diffuseColo
                 title="Toggle 3D Crease (Blue) & Folding (Violet) lines on paper bag"
                 className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-semibold rounded-md border transition-colors cursor-pointer shrink-0 ${
                   showPaperCraftLines
-                    ? 'bg-[#2b614e] border-[#1f4839] text-[#f1f7ee]'
-                    : 'bg-[#e6f0e1] border-[#478433]/45 text-[#2d4a32] hover:bg-[#c9dfc0]'
+                    ? 'bg-[#5d4d38] border-[#453929] text-[#faf6ed]'
+                    : 'bg-[#efe9dc] border-[#c4b8a1]/45 text-[#4d453a] hover:bg-[#dcd2be]'
                 }`}
               >
                 <span className="inline-flex items-center gap-0.5">
@@ -3601,7 +3768,7 @@ material.specularColorBlended = mix(material.specularColor, material.diffuseColo
             </>
           )}
 
-          <div className="flex items-center gap-0.5 p-0.5 bg-[#d8e8d1] rounded-md border border-[#478433]/35 shrink-0">
+          <div className="flex items-center gap-0.5 p-0.5 bg-[#e5dccb] rounded-md border border-[#c4b8a1]/35 shrink-0">
             {([0.5, 1, 2] as const).map((spd) => (
               <button
                 key={spd}
@@ -3609,8 +3776,8 @@ material.specularColorBlended = mix(material.specularColor, material.diffuseColo
                 onClick={() => setPlaySpeed(spd)}
                 className={`px-2 py-0.5 text-[11px] font-mono rounded cursor-pointer transition-colors ${
                   playSpeed === spd
-                    ? 'bg-[#b2ea95] text-[#162a18] font-semibold'
-                    : 'text-[#2d4a32] hover:text-[#162a18]'
+                    ? 'bg-[#d6cab3] text-[#252019] font-semibold'
+                    : 'text-[#4d453a] hover:text-[#252019]'
                 }`}
               >
                 {spd}×
@@ -3630,18 +3797,18 @@ material.specularColorBlended = mix(material.specularColor, material.diffuseColo
               onChangeSimProgress(Number(e.target.value));
             }}
             aria-label="Folding simulation progress"
-            className="flex-1 accent-[#2b614e] cursor-pointer"
+            className="flex-1 accent-[#5d4d38] cursor-pointer"
           />
 
-          <span className="font-mono text-xs font-semibold text-[#162a18] tabular-nums w-10 text-right">
+          <span className="font-mono text-xs font-semibold text-[#252019] tabular-nums w-10 text-right">
             {Math.round(simProgress)}%
           </span>
         </div>
 
         {/* Anti-Aliasing Mode Switcher */}
         <div className="flex items-center gap-1.5 shrink-0">
-          <span className="text-[10px] font-semibold tracking-wide text-[#2d4a32]">AA</span>
-          <div className="flex items-center gap-0.5 p-0.5 bg-[#d8e8d1] rounded-md border border-[#478433]/35">
+          <span className="text-[10px] font-semibold tracking-wide text-[#4d453a]">AA</span>
+          <div className="flex items-center gap-0.5 p-0.5 bg-[#e5dccb] rounded-md border border-[#c4b8a1]/35">
             {AA_MODE_OPTIONS.map((opt) => {
               const active = aaMode === opt.id;
               return (
@@ -3652,8 +3819,8 @@ material.specularColorBlended = mix(material.specularColor, material.diffuseColo
                   onClick={() => setAaMode(opt.id)}
                   className={`px-1.5 py-0.5 text-[10px] font-mono rounded cursor-pointer transition-colors ${
                     active
-                      ? 'bg-[#b2ea95] text-[#162a18] font-semibold'
-                      : 'text-[#2d4a32] hover:text-[#162a18]'
+                      ? 'bg-[#d6cab3] text-[#252019] font-semibold'
+                      : 'text-[#4d453a] hover:text-[#252019]'
                   }`}
                 >
                   {opt.shortLabel}
@@ -3661,7 +3828,7 @@ material.specularColorBlended = mix(material.specularColor, material.diffuseColo
               );
             })}
           </div>
-          <span className="hidden 2xl:inline font-mono text-[10px] text-[#2d4a32] tabular-nums">
+          <span className="hidden 2xl:inline font-mono text-[10px] text-[#4d453a] tabular-nums">
             {aaInfo.activeLabel}
             {aaMode === 'msaa-8x' && aaInfo.maxSamples > 0 && aaInfo.maxSamples < 8
               ? ` (max ${aaInfo.maxSamples}×)`
@@ -3670,7 +3837,7 @@ material.specularColorBlended = mix(material.specularColor, material.diffuseColo
         </div>
 
         {/* Phase Jump Presets */}
-        <div className="flex items-center gap-0.5 p-0.5 bg-[#d8e8d1] rounded-md border border-[#478433]/35 shrink-0">
+        <div className="flex items-center gap-0.5 p-0.5 bg-[#e5dccb] rounded-md border border-[#c4b8a1]/35 shrink-0">
           {(params.style === 'bag'
             ? [
                 { label: '0% Blank', val: 0 },
@@ -3735,8 +3902,8 @@ material.specularColorBlended = mix(material.specularColor, material.diffuseColo
                 }}
                 className={`px-2 py-0.5 text-[11px] font-medium rounded transition-colors whitespace-nowrap cursor-pointer ${
                   active
-                    ? 'bg-[#b2ea95] text-[#162a18] font-semibold'
-                    : 'text-[#2d4a32] hover:text-[#162a18]'
+                    ? 'bg-[#d6cab3] text-[#252019] font-semibold'
+                    : 'text-[#4d453a] hover:text-[#252019]'
                 }`}
               >
                 {step.label}

@@ -44,13 +44,13 @@ export function PresetsView({
   };
 
   return (
-    <div className="flex-1 pdf-panel border border-[#478433] rounded-[6px] min-h-0 lg:h-full overflow-y-auto p-6 lg:p-8">
+    <div className="flex-1 pdf-panel border border-[#c4b8a1] rounded-[6px] min-h-0 lg:h-full overflow-y-auto p-6 lg:p-8">
       <div className="max-w-5xl mx-auto space-y-6">
-        <div className="pb-4 border-b border-[#478433]/38">
-          <h1 className="font-display text-2xl font-bold text-[#162a18] tracking-tight">
+        <div className="pb-4 border-b border-[#c4b8a1]/38">
+          <h1 className="font-display text-2xl font-bold text-[#252019] tracking-tight">
             Packaging Specification Library
           </h1>
-          <p className="text-sm text-[#2d4a32] mt-1">
+          <p className="text-sm text-[#4d453a] mt-1">
             Load industry-standard rigid box and folding carton templates or save your active dimensions locally.
           </p>
         </div>
@@ -65,28 +65,28 @@ export function PresetsView({
         >
           <form onSubmit={handleSave} className="flex flex-wrap items-end gap-3">
             <label className="flex-1 min-w-[200px]">
-              <span className="text-xs font-medium text-[#2d4a32] block mb-1">Specification Name</span>
+              <span className="text-xs font-medium text-[#4d453a] block mb-1">Specification Name</span>
               <input
                 type="text"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 placeholder="e.g. Custom Serum Shoulder Box"
-                className="w-full h-9 px-3 text-sm text-[#162a18] bg-[#ecf4e7]/92 border border-[#478433]/42 rounded-lg focus:outline-none focus:bg-[#f6faf3] focus:border-[#2b614e]"
+                className="w-full h-9 px-3 text-sm text-[#252019] bg-[#f4efe4]/92 border border-[#c4b8a1]/42 rounded-lg focus:outline-none focus:bg-[#f9f5ed] focus:border-[#5d4d38]"
               />
             </label>
             <label className="flex-1 min-w-[200px]">
-              <span className="text-xs font-medium text-[#2d4a32] block mb-1">Notes (Optional)</span>
+              <span className="text-xs font-medium text-[#4d453a] block mb-1">Notes (Optional)</span>
               <input
                 type="text"
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
                 placeholder="Board grade, finish, client reference..."
-                className="w-full h-9 px-3 text-sm text-[#162a18] bg-[#ecf4e7]/92 border border-[#478433]/42 rounded-lg focus:outline-none focus:bg-[#f6faf3] focus:border-[#2b614e]"
+                className="w-full h-9 px-3 text-sm text-[#252019] bg-[#f4efe4]/92 border border-[#c4b8a1]/42 rounded-lg focus:outline-none focus:bg-[#f9f5ed] focus:border-[#5d4d38]"
               />
             </label>
             <button
               type="submit"
-              className="inline-flex items-center gap-2 h-9 px-4 text-xs font-semibold text-white bg-[#2b614e] hover:bg-[#225040] rounded-lg transition-colors cursor-pointer whitespace-nowrap shadow-xs"
+              className="inline-flex items-center gap-2 h-9 px-4 text-xs font-semibold text-white bg-[#5d4d38] hover:bg-[#493c2b] rounded-lg transition-colors cursor-pointer whitespace-nowrap shadow-xs"
             >
               <BookmarkPlus className="w-3.5 h-3.5" aria-hidden="true" />
               <span>Save Current Spec</span>
@@ -103,7 +103,7 @@ export function PresetsView({
           summary={`${customPresets.length}`}
         >
           {customPresets.length === 0 ? (
-            <div className="bg-[#ecf4e7]/88 border border-[#478433]/38 rounded-lg p-5 text-sm text-[#48664d]">
+            <div className="bg-[#f4efe4]/88 border border-[#c4b8a1]/38 rounded-lg p-5 text-sm text-[#6b6152]">
               No custom specifications saved yet. Expand "Save Active Configuration" above to archive your active dimensions.
             </div>
           ) : (
@@ -111,17 +111,17 @@ export function PresetsView({
               {customPresets.map((preset) => (
                 <div
                   key={preset.id}
-                  className="bg-[#ecf4e7]/92 border border-[#478433]/38 rounded-lg p-4 flex items-center justify-between gap-4 hover:border-[#478433]/75 transition-colors"
+                  className="bg-[#f4efe4]/92 border border-[#c4b8a1]/38 rounded-lg p-4 flex items-center justify-between gap-4 hover:border-[#c4b8a1]/75 transition-colors"
                 >
                   <div className="min-w-0">
-                    <div className="text-sm font-semibold text-[#162a18] truncate">{preset.name}</div>
-                    <div className="text-xs text-[#48664d] font-mono mt-0.5 truncate">{preset.description}</div>
+                    <div className="text-sm font-semibold text-[#252019] truncate">{preset.name}</div>
+                    <div className="text-xs text-[#6b6152] font-mono mt-0.5 truncate">{preset.description}</div>
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
                     <button
                       type="button"
                       onClick={() => onLoadPreset(preset.params)}
-                      className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-[#162a18] bg-[#e6f0e1] hover:bg-[#a2e281] rounded-lg border border-[#2d4a32]/40 cursor-pointer"
+                      className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-[#252019] bg-[#efe9dc] hover:bg-[#cbc0a9] rounded-lg border border-[#4d453a]/40 cursor-pointer"
                     >
                       <span>Load</span>
                       <ArrowUpRight className="w-3.5 h-3.5" aria-hidden="true" />
@@ -129,7 +129,7 @@ export function PresetsView({
                     <button
                       type="button"
                       onClick={() => onDeletePreset(preset.id)}
-                      className="p-1.5 text-[#557359] hover:text-red-600 rounded-lg border border-[#478433]/38 hover:border-red-200 cursor-pointer"
+                      className="p-1.5 text-[#6b6152] hover:text-red-600 rounded-lg border border-[#c4b8a1]/38 hover:border-red-200 cursor-pointer"
                       aria-label={`Delete ${preset.name}`}
                     >
                       <Trash2 className="w-3.5 h-3.5" />
@@ -153,16 +153,16 @@ export function PresetsView({
             {builtinPresets.map((preset) => (
               <div
                 key={preset.id}
-                className="bg-[#ecf4e7]/92 border border-[#478433]/38 rounded-lg p-4 flex items-center justify-between gap-4 hover:border-[#478433]/75 transition-colors"
+                className="bg-[#f4efe4]/92 border border-[#c4b8a1]/38 rounded-lg p-4 flex items-center justify-between gap-4 hover:border-[#c4b8a1]/75 transition-colors"
               >
                 <div className="min-w-0">
-                  <div className="text-sm font-semibold text-[#162a18] truncate">{preset.name}</div>
-                  <div className="text-xs text-[#48664d] font-mono mt-0.5 truncate">{preset.description}</div>
+                  <div className="text-sm font-semibold text-[#252019] truncate">{preset.name}</div>
+                  <div className="text-xs text-[#6b6152] font-mono mt-0.5 truncate">{preset.description}</div>
                 </div>
                 <button
                   type="button"
                   onClick={() => onLoadPreset(preset.params)}
-                  className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-[#1e3521] bg-[#cde0c4] hover:bg-[#c9dfc0] rounded-lg border border-[#478433]/38 shrink-0 cursor-pointer"
+                  className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-[#332d24] bg-[#dfd5c2] hover:bg-[#dcd2be] rounded-lg border border-[#c4b8a1]/38 shrink-0 cursor-pointer"
                 >
                   <span>Load Template</span>
                   <ArrowUpRight className="w-3.5 h-3.5" aria-hidden="true" />

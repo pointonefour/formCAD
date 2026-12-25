@@ -352,13 +352,13 @@ export function BoxLineDrawingPreview({ params }: BoxLineDrawingPreviewProps) {
   }, [params, simProgress]);
 
   return (
-    <div className="w-full md:w-[248px] shrink-0 bg-[#f4f8f1] border border-[#478433]/45 rounded-lg p-2.5 flex flex-col gap-2">
-      <div className="flex items-center justify-between text-[10px] font-mono uppercase tracking-wide text-[#48664d]">
+    <div className="w-full md:w-[248px] shrink-0 bg-[#f4f8f1] border border-[#c4b8a1]/45 rounded-lg p-2.5 flex flex-col gap-2">
+      <div className="flex items-center justify-between text-[10px] font-mono uppercase tracking-wide text-[#6b6152]">
         <span>Ortho Preview</span>
-        <span className="text-[#162a18] font-semibold normal-case">{maxOpenLabel}</span>
+        <span className="text-[#252019] font-semibold normal-case">{maxOpenLabel}</span>
       </div>
 
-      <div className="w-full h-[126px] rounded bg-[#fbfdf9] border border-[#478433]/25 overflow-hidden flex items-center justify-center pointer-events-none select-none">
+      <div className="w-full h-[126px] rounded bg-[#fdfbf7] border border-[#c4b8a1]/25 overflow-hidden flex items-center justify-center pointer-events-none select-none">
         <svg
           viewBox={viewBox}
           preserveAspectRatio="xMidYMid meet"
@@ -370,8 +370,8 @@ export function BoxLineDrawingPreview({ params }: BoxLineDrawingPreviewProps) {
             <polygon
               key={i}
               points={f.points}
-              fill="#fbfdf9"
-              stroke={f.isSubtle ? '#5f7862' : '#162a18'}
+              fill="#fdfbf7"
+              stroke={f.isSubtle ? '#786d5c' : '#252019'}
               strokeWidth={f.strokeWidth}
               strokeLinejoin="round"
               strokeDasharray={f.isSubtle ? '3 2' : undefined}
@@ -383,7 +383,7 @@ export function BoxLineDrawingPreview({ params }: BoxLineDrawingPreviewProps) {
               key={`h-${i}`}
               points={hp.points}
               fill="none"
-              stroke="#162a18"
+              stroke="#252019"
               strokeWidth={1.35}
               strokeLinecap="round"
               strokeLinejoin="round"
@@ -394,7 +394,7 @@ export function BoxLineDrawingPreview({ params }: BoxLineDrawingPreviewProps) {
       </div>
 
       <div className="flex items-center gap-2">
-        <span className="text-[10px] font-medium text-[#48664d] shrink-0">Open</span>
+        <span className="text-[10px] font-medium text-[#6b6152] shrink-0">Open</span>
         <input
           type="range"
           min={0}
@@ -403,9 +403,9 @@ export function BoxLineDrawingPreview({ params }: BoxLineDrawingPreviewProps) {
           value={simProgress}
           onChange={(e) => setSimProgress(Number(e.target.value))}
           aria-label="Preview open to close simulation"
-          className="flex-1 accent-[#2b614e] cursor-pointer h-1.5"
+          className="flex-1 accent-[#5d4d38] cursor-pointer h-1.5"
         />
-        <span className="text-[10px] font-medium text-[#48664d] shrink-0">Close</span>
+        <span className="text-[10px] font-medium text-[#6b6152] shrink-0">Close</span>
       </div>
     </div>
   );

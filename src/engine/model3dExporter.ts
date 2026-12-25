@@ -54,8 +54,54 @@ import {
 
 type WrapPaperFinish = WrapSurfaceDesign['paperFinish'];
 
-export type Model3DScale = 'meters' | 'millimeters';
+export type Model3DScale = 'meters' | 'millimeters' | 'custom';
 export type GlbAnimationMode = 'none' | 'unfold-fold' | 'fold' | 'unfold';
+
+export function resolveModel3DUnitScale(
+  scaleMode: Model3DScale = 'millimeters',
+  customScaleFactor = 1.0
+): number {
+  if (scaleMode === 'meters') return 0.001;
+  if (scaleMode === 'custom') {
+    const safe = Number.isFinite(customScaleFactor) ? customScaleFactor : 1.0;
+    return Math.max(0.0001, Math.min(1000, safe));
+  }
+  return 1.0;
+}
+
+export function formatModel3DScaleSummary(
+  scaleMode: Model3DScale = 'millimeters',
+  customScaleFactor = 1.0
+): { shortLabel: string; ratioLabel: string; detailLabel: string; isOneToOne: boolean } {
+  const factor = resolveModel3DUnitScale(scaleMode, customScaleFactor);
+  if (scaleMode === 'millimeters' || Math.abs(factor - 1) < 1e-6) {
+    return {
+      shortLabel: '1:1 (mm)',
+      ratioLabel: '1:1',
+      detailLabel: '1:1 · Full size (1 unit = 1 mm)',
+      isOneToOne: true,
+    };
+  }
+  if (scaleMode === 'meters' || Math.abs(factor - 0.001) < 1e-7) {
+    return {
+      shortLabel: '1:1000 (m)',
+      ratioLabel: '1:1000 (smaller)',
+      detailLabel: '1:1000 smaller · 1 unit = 1 m (0.001×)',
+      isOneToOne: false,
+    };
+  }
+  const mmPerUnit = 1 / factor;
+  const ratioLabel =
+    factor < 1
+      ? `1:${Number((1 / factor).toFixed(factor < 0.01 ? 0 : 2))} (smaller)`
+      : `${Number(factor.toFixed(2))}:1 (larger)`;
+  return {
+    shortLabel: `Custom (${Number(factor.toFixed(4))}×)`,
+    ratioLabel,
+    detailLabel: `Custom ${ratioLabel} · 1 unit = ${Number(mmPerUnit.toFixed(mmPerUnit < 1 ? 3 : 2))} mm`,
+    isOneToOne: false,
+  };
+}
 
 export interface GlbSurfaceSettings {
   paperSheen: number;
@@ -94,6 +140,7 @@ export interface InsertExportData {
 export interface ExportGlbOptions {
   simProgress?: number;
   scaleMode?: Model3DScale;
+  customScaleFactor?: number;
   wrapDesigns?: WrapDesignMap;
   includeWrapArtwork?: boolean;
   includeInserts?: boolean;
@@ -110,6 +157,7 @@ export interface ExportGlbOptions {
 export interface ExportObjOptions {
   simProgress?: number;
   scaleMode?: Model3DScale;
+  customScaleFactor?: number;
   wrapDesigns?: WrapDesignMap;
   includeWrapArtwork?: boolean;
   includeInserts?: boolean;
@@ -1341,8 +1389,9 @@ export function exportToGlb(
       : simProgressOrOptions;
 
   const simProgress = opts.simProgress ?? 100;
-  const scaleMode = opts.scaleMode ?? 'meters';
-  const unitScale = scaleMode === 'meters' ? 0.001 : 1.0;
+  const scaleMode = opts.scaleMode ?? 'millimeters';
+  const unitScale = resolveModel3DUnitScale(scaleMode, opts.customScaleFactor);
+  const scaleSummary = formatModel3DScaleSummary(scaleMode, opts.customScaleFactor);
   const includeWrap = opts.includeWrapArtwork !== false;
   const includeInserts = opts.includeInserts !== false;
   const builtInsertSlots = includeInserts
@@ -2325,8 +2374,8 @@ export function exportToGlb(
 
   return {
     buffer: out,
-    previewText: `// Binary glTF 2.0 (.glb) Container — Ready for Blender
-// Size: ${(totalByteLength / 1024).toFixed(1)} KB | Scale: ${scaleMode}
+    previewText: `// Binary glTF 2.0 (.glb) Container
+// Size: ${(totalByteLength / 1024).toFixed(1)} KB | Scale: ${scaleSummary.detailLabel}
 // Wrap PBR Surfaces: ${wrapSummary}
 // Inserts Included: ${insertObjectCount > 0 ? `${insertObjectCount} mesh${insertObjectCount > 1 ? 'es' : ''}` : 'None'}
 // Surface Finish: Sheen ${surface.paperSheen.toFixed(2)} | Print Gloss ${surface.printGloss.toFixed(2)} | Roughness ${surface.printRoughness.toFixed(2)} | Relief ${surface.printRelief.toFixed(2)}
@@ -2363,9 +2412,10 @@ export function exportToObj(
       : simProgressOrOptions;
 
   const simProgress = opts.simProgress ?? 100;
-  const scaleMode = opts.scaleMode ?? 'meters';
-  const unitScale = scaleMode === 'meters' ? 0.001 : 1.0;
-  const decimals = scaleMode === 'meters' ? 6 : 3;
+  const scaleMode = opts.scaleMode ?? 'millimeters';
+  const unitScale = resolveModel3DUnitScale(scaleMode, opts.customScaleFactor);
+  const scaleSummary = formatModel3DScaleSummary(scaleMode, opts.customScaleFactor);
+  const decimals = unitScale < 0.01 ? 6 : unitScale < 0.1 ? 5 : 3;
   const includeWrap = opts.includeWrapArtwork !== false;
   const showFlapsHighlight = opts.showFlapsHighlight ?? false;
   const availableTargets = new Set(getAvailableWrapTargets(params.style).map((t) => t.id));
@@ -2389,8 +2439,8 @@ export function exportToObj(
     `# FormaCAD Rigid Box 3D Export (Wavefront OBJ with UVs)`,
     `# Part: ${params.partName} (${params.partNumber})`,
     `# Style: ${params.style.toUpperCase()} | Fold State: ${Math.round(simProgress)}%`,
-    `# Units: ${scaleMode === 'meters' ? 'Meters (1:1 Blender Real Scale)' : 'Millimeters'}`,
-    `# Tip: Use GLB export to embed full wrap photos, PBR surface finishes & fold animation for Blender.`,
+    `# Scale: ${scaleSummary.detailLabel}`,
+    `# Tip: Use GLB export to embed full wrap photos, PBR surface finishes & fold animation.`,
     ``,
   ];
 

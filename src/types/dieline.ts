@@ -166,6 +166,44 @@ export interface WrapPlacement {
   outline: Array<[number, number]>;
 }
 
+export interface WindowGizmoAnchor {
+  shape: 'rect' | 'circle';
+  panelCx: number;
+  panelCy: number;
+  panelW: number;
+  panelH: number;
+  cx: number;
+  cy: number;
+  length: number;
+  width: number;
+  radius: number;
+  maxLength: number;
+  maxWidth: number;
+  maxOffX: number;
+  maxOffY: number;
+  cornerRadius: number;
+}
+
+export interface DimensionGizmoAnchor {
+  id: 'length' | 'width' | 'height';
+  label: string;
+  axis: 'x' | 'y';
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  offset: number;
+  sign: 1 | -1;
+  scale: 1 | 2;
+  min: number;
+  max: number;
+}
+
+export interface DielineGizmoAnchors {
+  window?: WindowGizmoAnchor;
+  dimensions: DimensionGizmoAnchor[];
+}
+
 export interface GeneratedDieline {
   entities: CadEntity[];
   bounds: {
@@ -186,6 +224,7 @@ export interface GeneratedDieline {
   };
   components: ComponentSummary[];
   wrapPlacements: WrapPlacement[];
+  gizmos?: DielineGizmoAnchors;
   compensationSummary: {
     method: CreaseMethod;
     boardThickness: number;
@@ -208,7 +247,7 @@ export interface SavedPreset {
 
 export type WrapTargetId = 'lid' | 'base' | 'neck' | 'case' | 'sleeve' | 'carton' | 'bag';
 
-export type WrapElementKind = 'text' | 'image' | 'rect';
+export type WrapElementKind = 'text' | 'image' | 'rect' | 'ellipse' | 'line';
 
 export interface WrapImageAdjustments {
   brightness: number; // -100 to +100 (0 = neutral)
@@ -238,8 +277,11 @@ export interface WrapElement {
   text?: string;
   fontSize?: number; // mm
   fontFamily?: string;
-  fontWeight?: '400' | '600' | '700';
+  fontWeight?: '400' | '500' | '600' | '700';
   letterSpacing?: number; // mm
+  textAlign?: 'left' | 'center' | 'right';
+  lineHeight?: number;
+  textTransform?: 'none' | 'uppercase' | 'lowercase' | 'capitalize';
   imageDataUrl?: string;
   imageAspect?: number;
   isSvg?: boolean;
@@ -247,6 +289,10 @@ export interface WrapElement {
   svgTint?: string;
   imageAdjustments?: WrapImageAdjustments;
   borderRadius?: number; // mm
+  strokeColor?: string;
+  strokeWidth?: number; // mm
+  hidden?: boolean;
+  locked?: boolean;
   label?: string;
 }
 
