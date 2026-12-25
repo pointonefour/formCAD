@@ -292,12 +292,13 @@ export function WrapDesignView({
     updater: (prev: WrapSurfaceDesign) => WrapSurfaceDesign,
     recordHistory = false
   ) => {
+    if (recordHistory) {
+      const snapshot = wrapDesigns[activeTarget] ?? EMPTY_WRAP_DESIGN;
+      setUndoStack((u) => [...u.slice(-29), snapshot]);
+      setRedoStack([]);
+    }
     onChangeWrapDesigns((prev) => {
       const current = prev[activeTarget] ?? EMPTY_WRAP_DESIGN;
-      if (recordHistory) {
-        setUndoStack((u) => [...u.slice(-29), current]);
-        setRedoStack([]);
-      }
       return {
         ...prev,
         [activeTarget]: updater(current),
@@ -306,23 +307,21 @@ export function WrapDesignView({
   };
 
   const handleUndo = () => {
-    setUndoStack((prev) => {
-      if (prev.length === 0) return prev;
-      const last = prev[prev.length - 1];
-      setRedoStack((r) => [...r, design]);
-      onChangeWrapDesigns((all) => ({ ...all, [activeTarget]: last }));
-      return prev.slice(0, -1);
-    });
+    if (undoStack.length === 0) return;
+    const last = undoStack[undoStack.length - 1];
+    const current = wrapDesigns[activeTarget] ?? EMPTY_WRAP_DESIGN;
+    setUndoStack((prev) => prev.slice(0, -1));
+    setRedoStack((r) => [...r, current]);
+    onChangeWrapDesigns((all) => ({ ...all, [activeTarget]: last }));
   };
 
   const handleRedo = () => {
-    setRedoStack((prev) => {
-      if (prev.length === 0) return prev;
-      const next = prev[prev.length - 1];
-      setUndoStack((u) => [...u, design]);
-      onChangeWrapDesigns((all) => ({ ...all, [activeTarget]: next }));
-      return prev.slice(0, -1);
-    });
+    if (redoStack.length === 0) return;
+    const next = redoStack[redoStack.length - 1];
+    const current = wrapDesigns[activeTarget] ?? EMPTY_WRAP_DESIGN;
+    setRedoStack((prev) => prev.slice(0, -1));
+    setUndoStack((u) => [...u, current]);
+    onChangeWrapDesigns((all) => ({ ...all, [activeTarget]: next }));
   };
 
   const updateElement = (id: string, patch: Partial<WrapElement>) => {
