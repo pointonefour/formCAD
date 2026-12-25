@@ -313,12 +313,12 @@ export function Assembly3DView({
   const [textureRevision, setTextureRevision] = useState(0);
   const [webglError, setWebglError] = useState<string | null>(null);
   const [studio, setStudio] = useState<StudioSceneSettings>(loadInitialStudioSettings);
-  const [aaMode, setAaMode] = useState<AaMode>('msaa-8x');
+  const [aaMode, setAaMode] = useState<AaMode>('off');
   const [aaInfo, setAaInfo] = useState<AaPipelineInfo>({
-    requested: 'msaa-8x',
-    effectiveSamples: 8,
-    maxSamples: 8,
-    activeLabel: '8× MSAA',
+    requested: 'off',
+    effectiveSamples: 0,
+    maxSamples: 0,
+    activeLabel: 'Off',
   });
 
   const viewportRef = useRef<HTMLDivElement | null>(null);
@@ -560,8 +560,8 @@ export function Assembly3DView({
     keyLight.castShadow = !isSoftwareGl;
     keyLight.shadow.mapSize.set(2048, 2048);
     keyLight.shadow.radius = initStudio.shadowRadius;
-    keyLight.shadow.bias = -0.00012;
-    keyLight.shadow.normalBias = 0.035;
+    keyLight.shadow.bias = -0.00018;
+    keyLight.shadow.normalBias = 0.045;
     const sc = sceneScaleRef * 1.25;
     keyLight.shadow.camera.left = -sc;
     keyLight.shadow.camera.right = sc;
@@ -626,10 +626,10 @@ export function Assembly3DView({
       roughness: 1.0,
       roughnessMap: paperPbr.boardRoughness,
       normalMap: paperPbr.boardNormal,
-      normalScale: new THREE.Vector2(0.45, 0.45),
+      normalScale: new THREE.Vector2(0.95, 0.95),
       metalness: 0.0,
       ior: 1.46,
-      specularIntensity: 0.12,
+      specularIntensity: 0.14,
       sheen: initStudio.paperSheen * 0.85,
       sheenRoughness: 0.72,
       sheenColor: new THREE.Color('#f4efe6'),
@@ -640,10 +640,10 @@ export function Assembly3DView({
       roughness: 1.0,
       roughnessMap: paperPbr.paperRoughness,
       normalMap: paperPbr.paperNormal,
-      normalScale: new THREE.Vector2(0.32, 0.32),
+      normalScale: new THREE.Vector2(0.68, 0.68),
       metalness: 0.0,
       ior: 1.45,
-      specularIntensity: 0.14,
+      specularIntensity: 0.16,
       sheen: initStudio.paperSheen,
       sheenRoughness: 0.66,
       sheenColor: new THREE.Color('#f7f2e8'),
@@ -1088,8 +1088,8 @@ export function Assembly3DView({
       lightDist * Math.cos(el) * Math.cos(az)
     );
     ctx.keyLight.shadow.radius = studio.shadowRadius;
-    ctx.keyLight.shadow.bias = -0.00012;
-    ctx.keyLight.shadow.normalBias = 0.035;
+    ctx.keyLight.shadow.bias = -0.00018;
+    ctx.keyLight.shadow.normalBias = 0.045;
 
     ctx.fillLight.intensity = studio.fillIntensity;
     ctx.fillLight.position.set(
@@ -1312,7 +1312,21 @@ export function Assembly3DView({
         const isSatin = design.paperFinish === 'satin';
         const isKraft = design.paperFinish === 'kraft';
         const isLinen = design.paperFinish === 'linen';
-        const normAmt = isSatin ? 0.14 : isKraft ? 0.42 : isLinen ? 0.36 : 0.28;
+        const finishRoughnessMap = isSatin
+          ? ctx.paperPbr.satinRoughness
+          : isKraft
+            ? ctx.paperPbr.kraftRoughness
+            : isLinen
+              ? ctx.paperPbr.linenRoughness
+              : ctx.paperPbr.paperRoughness;
+        const finishNormalMap = isSatin
+          ? ctx.paperPbr.satinNormal
+          : isKraft
+            ? ctx.paperPbr.kraftNormal
+            : isLinen
+              ? ctx.paperPbr.linenNormal
+              : ctx.paperPbr.paperNormal;
+        const normAmt = isSatin ? 0.32 : isKraft ? 1.05 : isLinen ? 1.15 : 0.68;
         const curStudio = studioRef.current;
         const envMul =
           isSatin || curStudio.printGloss > 0.25
@@ -1339,8 +1353,8 @@ export function Assembly3DView({
           mat = new THREE.MeshPhysicalMaterial({
             map: tex,
             roughness: 1.0,
-            roughnessMap: isSatin ? ctx.paperPbr.satinRoughness : ctx.paperPbr.paperRoughness,
-            normalMap: isSatin ? ctx.paperPbr.satinNormal : ctx.paperPbr.paperNormal,
+            roughnessMap: finishRoughnessMap,
+            normalMap: finishNormalMap,
             normalScale: new THREE.Vector2(normAmt, normAmt),
             metalness: 0.0,
             ior: isSatin ? 1.5 : 1.45,
@@ -1435,8 +1449,8 @@ material.specularColorBlended = mix(material.specularColor, material.diffuseColo
           wrapMaterialsRef.current.set(t.id, mat);
         } else {
           mat.roughness = 1.0;
-          mat.roughnessMap = isSatin ? ctx.paperPbr.satinRoughness : ctx.paperPbr.paperRoughness;
-          mat.normalMap = isSatin ? ctx.paperPbr.satinNormal : ctx.paperPbr.paperNormal;
+          mat.roughnessMap = finishRoughnessMap;
+          mat.normalMap = finishNormalMap;
           mat.normalScale.set(normAmt, normAmt);
           mat.ior = isSatin ? 1.5 : 1.45;
           mat.specularIntensity = isSatin ? 0.32 : 0.14;
@@ -2707,7 +2721,7 @@ material.specularColorBlended = mix(material.specularColor, material.diffuseColo
               roughness: 1.0,
               roughnessMap: ctx.paperPbr.paperRoughness,
               normalMap: ctx.paperPbr.paperNormal,
-              normalScale: new THREE.Vector2(0.32, 0.32),
+              normalScale: new THREE.Vector2(0.68, 0.68),
               metalness: 0.0,
               ior: 1.45,
               specularIntensity: 0.14,

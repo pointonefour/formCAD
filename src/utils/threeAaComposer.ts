@@ -14,11 +14,11 @@ export const AA_MODE_OPTIONS: ReadonlyArray<{
   shortLabel: string;
   title: string;
 }> = [
-  { id: 'msaa-8x', label: '8× MSAA', shortLabel: '8×', title: 'Hardware 8× Multisample Anti-Aliasing (default)' },
-  { id: 'msaa-4x', label: '4× MSAA', shortLabel: '4×', title: 'Hardware 4× Multisample Anti-Aliasing' },
-  { id: 'msaa-2x', label: '2× MSAA', shortLabel: '2×', title: 'Hardware 2× Multisample Anti-Aliasing' },
+  { id: 'off', label: 'Off', shortLabel: 'Off', title: 'Disable Anti-Aliasing (Default — fastest native rendering)' },
   { id: 'fxaa', label: 'FXAA', shortLabel: 'FXAA', title: 'Fast Approximate Post-Process Anti-Aliasing' },
-  { id: 'off', label: 'Off', shortLabel: 'Off', title: 'Disable Anti-Aliasing (Raw Framebuffer)' },
+  { id: 'msaa-2x', label: '2× MSAA', shortLabel: '2×', title: 'Hardware 2× Multisample Anti-Aliasing' },
+  { id: 'msaa-4x', label: '4× MSAA', shortLabel: '4×', title: 'Hardware 4× Multisample Anti-Aliasing' },
+  { id: 'msaa-8x', label: '8× MSAA', shortLabel: '8×', title: 'Hardware 8× Multisample Anti-Aliasing' },
 ];
 
 export interface AaPipelineInfo {
@@ -50,7 +50,7 @@ export function createAaPipeline(
   initialWidth: number,
   initialHeight: number,
   isSoftwareGl: boolean,
-  initialMode: AaMode = 'msaa-8x',
+  initialMode: AaMode = 'off',
   aoOptions?: AaPipelineAoOptions
 ): AaPipelineController {
   const isWebGL2 = renderer.capabilities.isWebGL2;
