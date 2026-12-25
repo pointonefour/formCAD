@@ -28,6 +28,12 @@ import {
   AlignCenter,
   AlignRight,
   Upload,
+  Palette,
+  LayoutTemplate,
+  SlidersHorizontal,
+  Layers,
+  X,
+  PlusCircle,
 } from 'lucide-react';
 import {
   BoxParams,
@@ -176,12 +182,28 @@ export function WrapDesignView({
   const [fontStatus, setFontStatus] = useState<string | null>(null);
   const [undoStack, setUndoStack] = useState<WrapSurfaceDesign[]>([]);
   const [redoStack, setRedoStack] = useState<WrapSurfaceDesign[]>([]);
+  const [mobileSheetOpen, setMobileSheetOpen] = useState(false);
+  const [mobileTab, setMobileTab] = useState<'stock' | 'add' | 'templates' | 'edit' | 'layers'>('add');
   const [viewBox, setViewBox] = useState<{ x: number; y: number; w: number; h: number }>({
     x: -layout.sheetWidth * 0.65,
     y: -layout.sheetHeight * 0.65,
     w: layout.sheetWidth * 1.3,
     h: layout.sheetHeight * 1.3,
   });
+
+  const openMobileTab = (tab: 'stock' | 'add' | 'templates' | 'edit' | 'layers') => {
+    setMobileSheetOpen((prevOpen) => {
+      if (prevOpen && mobileTab === tab) return false;
+      setMobileTab(tab);
+      return true;
+    });
+  };
+
+  const closeSheetOnMobile = () => {
+    if (typeof window !== 'undefined' && window.innerWidth < 1024) {
+      setMobileSheetOpen(false);
+    }
+  };
 
   const containerRef = useRef<HTMLDivElement>(null);
   const svgRef = useRef<SVGSVGElement>(null);
@@ -190,6 +212,14 @@ export function WrapDesignView({
   const fontInputRef = useRef<HTMLInputElement>(null);
   const txtInputRef = useRef<HTMLInputElement>(null);
   const dragRef = useRef<DragMode | null>(null);
+  const activePointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
+  const pinchStateRef = useRef<{
+    dist: number;
+    midX: number;
+    midY: number;
+    vb: { x: number; y: number; w: number; h: number };
+  } | null>(null);
+  const lastContainerSizeRef = useRef<{ w: number; h: number }>({ w: 0, h: 0 });
   const previewImgCacheRef = useRef<Map<string, HTMLImageElement>>(new Map());
   const [adjustedPreviewUrls, setAdjustedPreviewUrls] = useState<Record<string, string>>({});
 
@@ -287,6 +317,65 @@ export function WrapDesignView({
     setSelectedId(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeTarget, params.style, layout.sheetWidth, layout.sheetHeight]);
+
+  // Keep SVG viewBox aspect matched to container on mobile orientation / resize changes
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver((entries) => {
+      const rect = entries[0]?.contentRect;
+      if (!rect || rect.width < 20 || rect.height < 20) return;
+      const prevSize = lastContainerSizeRef.current;
+      lastContainerSizeRef.current = { w: rect.width, h: rect.height };
+      if (prevSize.w === 0 || prevSize.h === 0) {
+        fitToCanvas();
+        return;
+      }
+      const nextAspect = rect.width / rect.height;
+      setViewBox((prev) => {
+        const cx = prev.x + prev.w / 2;
+        const cy = prev.y + prev.h / 2;
+        const nextH = prev.w / nextAspect;
+        return {
+          x: cx - prev.w / 2,
+          y: cy - nextH / 2,
+          w: prev.w,
+          h: nextH,
+        };
+      });
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [layout.sheetWidth, layout.sheetHeight]);
+
+  // Non-passive wheel listener for smooth zoom without console warnings
+  useEffect(() => {
+    const svg = svgRef.current;
+    if (!svg) return;
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const rect = svg.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+      const rx = (e.clientX - rect.left) / rect.width;
+      const ry = (e.clientY - rect.top) / rect.height;
+      const factor = e.deltaY > 0 ? 1.12 : 0.89;
+      setViewBox((prev) => {
+        const wx = prev.x + rx * prev.w;
+        const wy = prev.y + ry * prev.h;
+        const nextW = Math.min(4000, Math.max(40, prev.w * factor));
+        const nextH = (nextW / prev.w) * prev.h;
+        return {
+          x: wx - rx * nextW,
+          y: wy - ry * nextH,
+          w: nextW,
+          h: nextH,
+        };
+      });
+    };
+    svg.addEventListener('wheel', onWheel, { passive: false });
+    return () => svg.removeEventListener('wheel', onWheel);
+  }, []);
 
   const updateDesign = (
     updater: (prev: WrapSurfaceDesign) => WrapSurfaceDesign,
@@ -429,6 +518,7 @@ export function WrapDesignView({
     };
     updateDesign((prev) => ({ ...prev, elements: [...prev.elements, newEl] }), true);
     setSelectedId(newEl.id);
+    closeSheetOnMobile();
   };
 
   const handleAddRect = () => {
@@ -450,6 +540,7 @@ export function WrapDesignView({
     };
     updateDesign((prev) => ({ ...prev, elements: [...prev.elements, newEl] }), true);
     setSelectedId(newEl.id);
+    closeSheetOnMobile();
   };
 
   const handleAddEllipse = () => {
@@ -469,6 +560,7 @@ export function WrapDesignView({
     };
     updateDesign((prev) => ({ ...prev, elements: [...prev.elements, newEl] }), true);
     setSelectedId(newEl.id);
+    closeSheetOnMobile();
   };
 
   const handleAddLine = () => {
@@ -488,6 +580,7 @@ export function WrapDesignView({
     };
     updateDesign((prev) => ({ ...prev, elements: [...prev.elements, newEl] }), true);
     setSelectedId(newEl.id);
+    closeSheetOnMobile();
   };
 
   const handleUploadLocalFont = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -568,6 +661,7 @@ export function WrapDesignView({
       };
       updateDesign((prev) => ({ ...prev, elements: [...prev.elements, newEl] }));
       setSelectedId(newEl.id);
+      closeSheetOnMobile();
     };
     img.src = dataUrl;
   };
@@ -620,6 +714,7 @@ export function WrapDesignView({
       [activeTarget]: sample,
     }));
     setSelectedId(sample.elements[sample.elements.length - 1]?.id ?? null);
+    closeSheetOnMobile();
   };
 
   const handleExportUvPng = async () => {
@@ -667,25 +762,47 @@ export function WrapDesignView({
     };
   };
 
-  const handleWheel = (e: React.WheelEvent<SVGSVGElement>) => {
-    e.preventDefault();
-    const { x: wx, y: wy } = clientToWorld(e.clientX, e.clientY);
-    const factor = e.deltaY > 0 ? 1.12 : 0.89;
-    setViewBox((prev) => {
-      const nextW = Math.min(4000, Math.max(40, prev.w * factor));
-      const nextH = (nextW / prev.w) * prev.h;
-      const rx = (wx - prev.x) / prev.w;
-      const ry = (wy - prev.y) / prev.h;
-      return {
-        x: wx - rx * nextW,
-        y: wy - ry * nextH,
+  const handlePointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
+    const ptrs = activePointersRef.current;
+    if (ptrs.has(e.pointerId)) {
+      ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    }
+
+    // Two-finger pinch-to-zoom & pan anchored to finger midpoint
+    if (ptrs.size >= 2) {
+      const svg = svgRef.current;
+      if (!svg) return;
+      const rect = svg.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+      const pts = Array.from(ptrs.values());
+      const p1 = pts[0];
+      const p2 = pts[1];
+      const dist = Math.hypot(p2.x - p1.x, p2.y - p1.y);
+      const midX = (p1.x + p2.x) / 2;
+      const midY = (p1.y + p2.y) / 2;
+      if (!pinchStateRef.current) {
+        pinchStateRef.current = { dist: Math.max(10, dist), midX, midY, vb: viewBox };
+        return;
+      }
+      const pinch = pinchStateRef.current;
+      const scale = pinch.dist / Math.max(10, dist);
+      const nextW = Math.min(4000, Math.max(40, pinch.vb.w * scale));
+      const nextH = (nextW / pinch.vb.w) * pinch.vb.h;
+      const startRx = (pinch.midX - rect.left) / rect.width;
+      const startRy = (pinch.midY - rect.top) / rect.height;
+      const anchorWx = pinch.vb.x + startRx * pinch.vb.w;
+      const anchorWy = pinch.vb.y + startRy * pinch.vb.h;
+      const curRx = (midX - rect.left) / rect.width;
+      const curRy = (midY - rect.top) / rect.height;
+      setViewBox({
+        x: anchorWx - curRx * nextW,
+        y: anchorWy - curRy * nextH,
         w: nextW,
         h: nextH,
-      };
-    });
-  };
+      });
+      return;
+    }
 
-  const handlePointerMove = (e: React.MouseEvent) => {
     const drag = dragRef.current;
     if (!drag) return;
 
@@ -776,7 +893,30 @@ export function WrapDesignView({
     }
   };
 
-  const handlePointerUp = () => {
+  const handlePointerUp = (e?: React.PointerEvent<SVGSVGElement>) => {
+    if (e) {
+      activePointersRef.current.delete(e.pointerId);
+      const remaining = activePointersRef.current;
+      if (remaining.size === 1) {
+        // Clean 2-finger -> 1-finger handoff into pan
+        pinchStateRef.current = null;
+        const [only] = Array.from(remaining.values());
+        dragRef.current = {
+          type: 'pan',
+          clientX: only.x,
+          clientY: only.y,
+          vbX: viewBox.x,
+          vbY: viewBox.y,
+        };
+        return;
+      }
+      if (remaining.size === 0) {
+        pinchStateRef.current = null;
+      }
+    } else {
+      activePointersRef.current.clear();
+      pinchStateRef.current = null;
+    }
     dragRef.current = null;
     setSnapGuide({});
   };
@@ -802,15 +942,109 @@ export function WrapDesignView({
   const strokePx = Math.max(0.3, viewBox.w * 0.0014);
   const clipId = `wrap-outline-clip-${activeTarget}`;
 
+  const mobileTabs: Array<{
+    id: 'stock' | 'add' | 'templates' | 'edit' | 'layers';
+    label: string;
+    icon: React.ReactNode;
+    badge?: number | boolean;
+  }> = [
+    { id: 'stock', label: 'Stock', icon: <Palette className="w-4 h-4" /> },
+    { id: 'add', label: 'Add', icon: <PlusCircle className="w-4 h-4" /> },
+    { id: 'templates', label: 'Templates', icon: <LayoutTemplate className="w-4 h-4" /> },
+    {
+      id: 'edit',
+      label: 'Edit',
+      icon: <SlidersHorizontal className="w-4 h-4" />,
+      badge: Boolean(selectedEl),
+    },
+    {
+      id: 'layers',
+      label: 'Layers',
+      icon: <Layers className="w-4 h-4" />,
+      badge: design.elements.length > 0 ? design.elements.length : undefined,
+    },
+  ];
+
+  const activeMobileTabMeta = mobileTabs.find((t) => t.id === mobileTab) ?? mobileTabs[1];
+
   return (
-    <div className="flex-1 flex flex-col lg:flex-row gap-3 min-w-0 min-h-0 lg:h-full overflow-hidden">
-      {/* Left Design Bench Inspector */}
-      <aside className="w-full lg:w-[344px] shrink-0 pdf-panel border border-[#c4b8a1] rounded-[6px] overflow-y-auto divide-y divide-[#c4b8a1]/22">
+    <div className="flex-1 flex flex-col lg:flex-row gap-2 lg:gap-3 min-w-0 min-h-0 h-full overflow-hidden relative">
+      {/* Mobile Bottom Sheet Backdrop */}
+      {mobileSheetOpen && (
+        <div
+          className="fixed inset-0 z-40 bg-[#252019]/30 lg:hidden fc-backdrop-fade"
+          onClick={() => setMobileSheetOpen(false)}
+          aria-hidden="true"
+        />
+      )}
+
+      {/* Design Bench Inspector — Left sidebar on lg+, focused slide-up bottom sheet on phones */}
+      <aside
+        className={`order-2 lg:order-1 fixed inset-x-0 bottom-0 z-50 w-full max-h-[68dvh] rounded-t-2xl border-t border-x border-[#c4b8a1] shadow-[0_-12px_36px_rgba(37,32,25,0.22)] pb-[env(safe-area-inset-bottom)] flex flex-col pdf-panel transition-transform duration-200 ease-out lg:static lg:inset-auto lg:z-auto lg:w-[344px] lg:max-h-none lg:shrink-0 lg:rounded-[6px] lg:border lg:shadow-none lg:pb-0 lg:translate-y-0 lg:pointer-events-auto lg:visible ${
+          mobileSheetOpen
+            ? 'translate-y-0 pointer-events-auto visible'
+            : 'translate-y-full pointer-events-none invisible lg:pointer-events-auto lg:visible'
+        }`}
+      >
+        {/* Mobile Sheet Grab Handle & Quick Tab Header */}
+        <div className="lg:hidden shrink-0 px-3 pt-2 pb-2 border-b border-[#c4b8a1]/30 bg-[#ebe4d5]/95 rounded-t-2xl">
+          <div className="mx-auto w-10 h-1 rounded-full bg-[#c4b8a1] mb-2" />
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1 overflow-x-auto no-scrollbar">
+              {mobileTabs.map((t) => {
+                const active = mobileTab === t.id;
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => setMobileTab(t.id)}
+                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                      active
+                        ? 'bg-[#5d4d38] text-[#faf6ed]'
+                        : 'text-[#6b6152] hover:bg-[#dcd2be] hover:text-[#252019]'
+                    }`}
+                  >
+                    <span>{t.label}</span>
+                    {typeof t.badge === 'number' && (
+                      <span
+                        className={`text-[10px] font-mono tabular-nums ${
+                          active ? 'text-[#e5dccb]' : 'text-[#8c806f]'
+                        }`}
+                      >
+                        {t.badge}
+                      </span>
+                    )}
+                    {t.badge === true && (
+                      <span
+                        className={`w-1.5 h-1.5 rounded-full ${
+                          active ? 'bg-[#f4d58d]' : 'bg-[#b7791f]'
+                        }`}
+                      />
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+            <button
+              type="button"
+              onClick={() => setMobileSheetOpen(false)}
+              aria-label={`Close ${activeMobileTabMeta.label} panel`}
+              className="p-1.5 rounded-lg text-[#4d453a] hover:bg-[#dcd2be] shrink-0 cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+
+        {/* Scrollable Inspector Content */}
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain divide-y divide-[#c4b8a1]/22">
         {/* Target UV Sheet & Stock */}
+        <div className={mobileTab === 'stock' ? '' : 'hidden lg:block'}>
         <CollapsiblePanel
           panelId="wrap.sheetStock"
           title="UV Sheet & Paper Stock"
           priority="high"
+          autoReveal={mobileSheetOpen && mobileTab === 'stock'}
           summary={`${formatDim(layout.sheetWidth, params.unit, 0)}×${formatDim(layout.sheetHeight, params.unit, 0)} ${params.unit}`}
         >
           <div className="space-y-3">
@@ -886,12 +1120,15 @@ export function WrapDesignView({
             </div>
           </div>
         </CollapsiblePanel>
+        </div>
 
         {/* Add Elements */}
+        <div className={mobileTab === 'add' ? '' : 'hidden lg:block'}>
         <CollapsiblePanel
           panelId="wrap.addArtwork"
           title="Place Artwork on UV"
           priority="high"
+          autoReveal={mobileSheetOpen && mobileTab === 'add'}
           headerActions={
             <button
               type="button"
@@ -1003,12 +1240,15 @@ export function WrapDesignView({
             className="hidden"
           />
         </CollapsiblePanel>
+        </div>
 
         {/* Figma-Inspired Packaging Design Templates */}
+        <div className={mobileTab === 'templates' ? '' : 'hidden lg:block'}>
         <CollapsiblePanel
           panelId="wrap.figmaTemplates"
           title="Design Templates"
           priority="high"
+          autoReveal={mobileSheetOpen && mobileTab === 'templates'}
           summary={`${FIGMA_WRAP_TEMPLATES.length}`}
         >
           <div className="grid grid-cols-2 gap-1.5">
@@ -1021,6 +1261,7 @@ export function WrapDesignView({
                   const next = tpl.build(heroPanel, layout.sheetWidth, layout.sheetHeight);
                   updateDesign(() => next, true);
                   setSelectedId(null);
+                  closeSheetOnMobile();
                 }}
                 className="group text-left rounded-lg border border-[#d6ccb8] hover:border-[#5d4d38] overflow-hidden bg-[#faf7f0] cursor-pointer transition-all"
               >
@@ -1047,8 +1288,10 @@ export function WrapDesignView({
             ))}
           </div>
         </CollapsiblePanel>
+        </div>
 
         {/* Selected Element Properties */}
+        <div className={mobileTab === 'edit' ? '' : 'hidden lg:block'}>
         {selectedEl ? (
           <CollapsiblePanel
             panelId="wrap.selectedElement"
@@ -1643,12 +1886,15 @@ export function WrapDesignView({
             Click any element on the UV artboard to adjust copy, transform, or snap to a face.
           </div>
         )}
+        </div>
 
         {/* Artwork Layers (Low Priority Dropdown) */}
+        <div className={mobileTab === 'layers' ? '' : 'hidden lg:block'}>
         <CollapsiblePanel
           panelId="wrap.layers"
           title="Placed Artwork"
           priority="low"
+          autoReveal={mobileSheetOpen && mobileTab === 'layers'}
           summary={`${design.elements.length}`}
           headerActions={
             design.elements.length > 0 ? (
@@ -1711,19 +1957,22 @@ export function WrapDesignView({
             </div>
           )}
         </CollapsiblePanel>
+        </div>
+        </div>
       </aside>
 
-      {/* Main UV Map Artboard Viewport */}
-      <div className="flex-1 flex flex-col gap-2.5 min-w-0 min-h-0">
+      {/* Main UV Map Artboard Viewport — Hero first on phones! */}
+      <div className="order-1 lg:order-2 flex-1 flex flex-col gap-1.5 lg:gap-2.5 min-w-0 min-h-0">
         {/* Toolbar */}
-        <div className="pdf-mint-pill rounded-[14px] px-3.5 py-1.5 flex items-center justify-between gap-3 shrink-0 overflow-x-auto mx-auto max-w-full">
-          <div className="flex items-center gap-2 shrink-0">
-            <span className="text-xs font-semibold text-[#252019]">
+        <div className="pdf-mint-pill rounded-[14px] px-2 sm:px-3.5 py-1 sm:py-1.5 flex items-center justify-between gap-1.5 sm:gap-3 shrink-0 overflow-x-auto no-scrollbar mx-auto max-w-full w-full lg:w-auto">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            <span className="hidden sm:inline text-xs font-semibold text-[#252019]">
               {layout.title}
             </span>
-            <span className="text-[#c4b8a1]/60">·</span>
-            <span className="text-xs font-mono text-[#6b6152] tabular-nums">
-              UV Map ({layout.partCode})
+            <span className="hidden sm:inline text-[#c4b8a1]/60">·</span>
+            <span className="text-[11px] sm:text-xs font-mono font-semibold sm:font-normal text-[#252019] sm:text-[#6b6152] tabular-nums">
+              <span className="sm:hidden">{layout.partCode}</span>
+              <span className="hidden sm:inline">UV Map ({layout.partCode})</span>
             </span>
           </div>
 
@@ -1761,7 +2010,8 @@ export function WrapDesignView({
               }`}
             >
               {showGuides ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
-              <span>UV Fold Guides</span>
+              <span className="hidden sm:inline">UV Fold Guides</span>
+              <span className="sm:hidden">Guides</span>
             </button>
 
             <div className="inline-flex items-center border border-[#c4b8a1]/42 rounded-lg bg-[#f4efe4]/90">
@@ -1814,27 +2064,30 @@ export function WrapDesignView({
               className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium text-[#383127] bg-[#f4efe4]/90 hover:bg-[#dcd2be] border border-[#c4b8a1]/42 rounded-lg cursor-pointer whitespace-nowrap"
             >
               <Download className="w-3.5 h-3.5" />
-              <span>Export UV PNG</span>
+              <span className="hidden md:inline">Export UV PNG</span>
+              <span className="md:hidden">PNG</span>
             </button>
 
             {onExportWrapPdf && (
               <button
                 type="button"
                 onClick={onExportWrapPdf}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium text-[#332d24] bg-[#f4efe4]/90 hover:bg-[#dcd2be] border border-[#c4b8a1]/42 rounded-lg cursor-pointer whitespace-nowrap"
+                className="inline-flex items-center gap-1.5 px-2 sm:px-2.5 py-1 text-xs font-medium text-[#332d24] bg-[#f4efe4]/90 hover:bg-[#dcd2be] border border-[#c4b8a1]/42 rounded-lg cursor-pointer whitespace-nowrap"
               >
                 <FileDown className="w-3.5 h-3.5 text-[#4e402e]" />
-                <span>Export Print PDF</span>
+                <span className="hidden md:inline">Export Print PDF</span>
+                <span className="md:hidden">PDF</span>
               </button>
             )}
 
             <button
               type="button"
               onClick={onOpen3DPreview}
-              className="inline-flex items-center gap-1.5 px-3 py-1 text-xs font-semibold text-white bg-[#5d4d38] hover:bg-[#493c2b] rounded-lg cursor-pointer whitespace-nowrap shadow-xs transition-colors"
+              className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1 text-xs font-semibold text-white bg-[#5d4d38] hover:bg-[#493c2b] rounded-lg cursor-pointer whitespace-nowrap shadow-xs transition-colors"
             >
               <Box className="w-3.5 h-3.5" />
-              <span>Preview on 3D Box</span>
+              <span className="hidden sm:inline">Preview on 3D Box</span>
+              <span className="sm:hidden">3D</span>
             </button>
           </div>
         </div>
@@ -1842,14 +2095,31 @@ export function WrapDesignView({
         {/* Interactive UV SVG Artboard */}
         <div
           ref={containerRef}
-          className="flex-1 relative overflow-hidden bg-[#2f2a22] select-none"
+          className="flex-1 min-h-0 relative overflow-hidden bg-[#2f2a22] rounded-xl lg:rounded-none select-none touch-none"
         >
           <svg
             ref={svgRef}
-            className="w-full h-full block fc-cursor-crosshair"
+            className="w-full h-full block fc-cursor-crosshair touch-none"
             viewBox={`${viewBox.x} ${viewBox.y} ${viewBox.w} ${viewBox.h}`}
-            onWheel={handleWheel}
-            onMouseDown={(e) => {
+            onPointerDown={(e) => {
+              activePointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+              try {
+                e.currentTarget.setPointerCapture(e.pointerId);
+              } catch {
+                // ignore if synthetic pointer
+              }
+              if (activePointersRef.current.size >= 2) {
+                const pts = Array.from(activePointersRef.current.values());
+                const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+                pinchStateRef.current = {
+                  dist: Math.max(10, dist),
+                  midX: (pts[0].x + pts[1].x) / 2,
+                  midY: (pts[0].y + pts[1].y) / 2,
+                  vb: viewBox,
+                };
+                dragRef.current = null;
+                return;
+              }
               if (e.target === svgRef.current || (e.target as HTMLElement).dataset.bg === '1') {
                 setSelectedId(null);
                 dragRef.current = {
@@ -1861,9 +2131,10 @@ export function WrapDesignView({
                 };
               }
             }}
-            onMouseMove={handlePointerMove}
-            onMouseUp={handlePointerUp}
-            onMouseLeave={handlePointerUp}
+            onPointerMove={handlePointerMove}
+            onPointerUp={handlePointerUp}
+            onPointerCancel={handlePointerUp}
+            onPointerLeave={handlePointerUp}
           >
             <defs>
               <clipPath id={clipId}>
@@ -1920,7 +2191,15 @@ export function WrapDesignView({
               {design.elements.map((el) => {
                 if (el.hidden) return null;
                 const transform = `translate(${el.x} ${el.y}) rotate(${el.rotation || 0})`;
-                const startDrag = (e: React.MouseEvent) => {
+                const startDrag = (e: React.PointerEvent) => {
+                  if (activePointersRef.current.size >= 1) {
+                    activePointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+                    if (activePointersRef.current.size >= 2) {
+                      return;
+                    }
+                  } else {
+                    activePointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+                  }
                   e.stopPropagation();
                   setSelectedId(el.id);
                   if (el.locked) return;
@@ -1941,7 +2220,7 @@ export function WrapDesignView({
                       key={el.id}
                       transform={transform}
                       opacity={el.opacity ?? 1}
-                      onMouseDown={startDrag}
+                      onPointerDown={startDrag}
                       className={el.locked ? 'cursor-default' : 'cursor-move'}
                     >
                       <rect
@@ -1964,7 +2243,7 @@ export function WrapDesignView({
                       key={el.id}
                       transform={transform}
                       opacity={el.opacity ?? 1}
-                      onMouseDown={startDrag}
+                      onPointerDown={startDrag}
                       className={el.locked ? 'cursor-default' : 'cursor-move'}
                     >
                       <ellipse
@@ -1986,7 +2265,7 @@ export function WrapDesignView({
                       key={el.id}
                       transform={transform}
                       opacity={el.opacity ?? 1}
-                      onMouseDown={startDrag}
+                      onPointerDown={startDrag}
                       className={el.locked ? 'cursor-default' : 'cursor-move'}
                     >
                       <line
@@ -2017,7 +2296,7 @@ export function WrapDesignView({
                       key={el.id}
                       transform={transform}
                       opacity={el.opacity ?? 1}
-                      onMouseDown={startDrag}
+                      onPointerDown={startDrag}
                       className={el.locked ? 'cursor-default' : 'cursor-move'}
                     >
                       <image
@@ -2052,7 +2331,7 @@ export function WrapDesignView({
                       key={el.id}
                       transform={transform}
                       opacity={el.opacity ?? 1}
-                      onMouseDown={startDrag}
+                      onPointerDown={startDrag}
                       className={el.locked ? 'cursor-default' : 'cursor-move'}
                     >
                       <text
@@ -2277,15 +2556,14 @@ export function WrapDesignView({
                     strokeWidth={strokePx}
                     pointerEvents="none"
                   />
+                  {/* Larger invisible touch target for rotate handle */}
                   <circle
                     cx={0}
                     cy={-rotDist}
-                    r={handleR}
-                    fill="#FFFFFF"
-                    stroke="#2563EB"
-                    strokeWidth={strokePx * 1.2}
+                    r={handleR * 2.4}
+                    fill="transparent"
                     className="cursor-grab"
-                    onMouseDown={(e) => {
+                    onPointerDown={(e) => {
                       e.stopPropagation();
                       dragRef.current = {
                         type: 'rotate',
@@ -2295,17 +2573,23 @@ export function WrapDesignView({
                       };
                     }}
                   />
-                  {/* Bottom-right resize handle */}
-                  <rect
-                    x={boxW / 2 - handleR}
-                    y={boxH / 2 - handleR}
-                    width={handleR * 2}
-                    height={handleR * 2}
-                    fill="#2563EB"
-                    stroke="#FFFFFF"
-                    strokeWidth={strokePx * 0.8}
+                  <circle
+                    cx={0}
+                    cy={-rotDist}
+                    r={handleR}
+                    fill="#FFFFFF"
+                    stroke="#2563EB"
+                    strokeWidth={strokePx * 1.2}
+                    className="pointer-events-none"
+                  />
+                  {/* Larger invisible touch target for bottom-right resize handle */}
+                  <circle
+                    cx={boxW / 2}
+                    cy={boxH / 2}
+                    r={handleR * 2.4}
+                    fill="transparent"
                     className="cursor-nwse-resize"
-                    onMouseDown={(e) => {
+                    onPointerDown={(e) => {
                       e.stopPropagation();
                       const pt = clientToWorld(e.clientX, e.clientY);
                       dragRef.current = {
@@ -2320,20 +2604,134 @@ export function WrapDesignView({
                       };
                     }}
                   />
+                  {/* Bottom-right resize handle */}
+                  <rect
+                    x={boxW / 2 - handleR}
+                    y={boxH / 2 - handleR}
+                    width={handleR * 2}
+                    height={handleR * 2}
+                    fill="#2563EB"
+                    stroke="#FFFFFF"
+                    strokeWidth={strokePx * 0.8}
+                    className="pointer-events-none"
+                  />
                 </g>
               );
             })()}
           </svg>
 
-          {/* Bottom-left Legend Strip */}
-          <div className="absolute bottom-3 left-3 pdf-bottom-bar rounded-[5px] px-3 py-1.5 text-[11px] text-[#4d453a] flex items-center gap-3 pointer-events-none">
+          {/* Bottom-left Legend Strip (hidden on narrow phones so canvas stays clear) */}
+          <div className="hidden sm:flex absolute bottom-3 left-3 pdf-bottom-bar rounded-[5px] px-3 py-1.5 text-[11px] text-[#4d453a] items-center gap-3 pointer-events-none">
             <span>Amber: Wrap Cut</span>
             <span className="text-[#c4b8a1]/60">·</span>
             <span>Blue: Fold Crease (Minimal)</span>
             <span className="text-[#c4b8a1]/60">·</span>
             <span>Magenta: Print Bleed</span>
           </div>
+
+          {/* Mobile Quick Floating Actions Pill when an element is selected */}
+          {selectedEl && !mobileSheetOpen && (
+            <div className="lg:hidden absolute bottom-2.5 left-1/2 -translate-x-1/2 z-20 flex items-center gap-1 px-2 py-1 rounded-full bg-[#faf7f0]/95 backdrop-blur-sm border border-[#c4b8a1] shadow-[0_8px_24px_rgba(37,32,25,0.28)]">
+              <button
+                type="button"
+                onClick={() => openMobileTab('edit')}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-[#5d4d38] text-[#faf6ed] cursor-pointer whitespace-nowrap"
+              >
+                <SlidersHorizontal className="w-3 h-3" />
+                <span>Edit</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const dup: WrapElement = {
+                    ...selectedEl,
+                    id: `el-${Date.now()}`,
+                    x: selectedEl.x + 8,
+                    y: selectedEl.y + 8,
+                    label: `${selectedEl.label || selectedEl.kind} copy`,
+                  };
+                  updateDesign((prev) => ({ ...prev, elements: [...prev.elements, dup] }), true);
+                  setSelectedId(dup.id);
+                }}
+                aria-label="Duplicate selected element"
+                className="p-1.5 rounded-full text-[#4d453a] hover:bg-[#dcd2be] cursor-pointer"
+              >
+                <Copy className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => updateElement(selectedEl.id, { locked: !selectedEl.locked })}
+                aria-label={selectedEl.locked ? 'Unlock element' : 'Lock element'}
+                className="p-1.5 rounded-full text-[#4d453a] hover:bg-[#dcd2be] cursor-pointer"
+              >
+                {selectedEl.locked ? <Lock className="w-3.5 h-3.5" /> : <Unlock className="w-3.5 h-3.5" />}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  updateDesign(
+                    (prev) => ({
+                      ...prev,
+                      elements: prev.elements.filter((it) => it.id !== selectedEl.id),
+                    }),
+                    true
+                  );
+                  setSelectedId(null);
+                }}
+                aria-label="Delete selected element"
+                className="p-1.5 rounded-full text-[#9b2c2c] hover:bg-[#fee2e2] cursor-pointer"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
         </div>
+
+        {/* Thumb-Reachable Mobile Studio Bar */}
+        <nav
+          aria-label="Wrap Studio tools"
+          className="lg:hidden shrink-0 grid grid-cols-5 gap-1 p-1 rounded-xl bg-[#ebe4d5]/95 border border-[#c4b8a1] shadow-[0_2px_10px_rgba(37,32,25,0.08)] pb-[max(0.25rem,env(safe-area-inset-bottom))]"
+        >
+          {mobileTabs.map((t) => {
+            const active = mobileSheetOpen && mobileTab === t.id;
+            const highlightEdit = t.id === 'edit' && Boolean(selectedEl) && !active;
+            return (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => openMobileTab(t.id)}
+                className={`relative flex flex-col items-center justify-center gap-0.5 py-1.5 px-1 rounded-lg text-[10px] font-semibold transition-colors cursor-pointer ${
+                  active
+                    ? 'bg-[#5d4d38] text-[#faf6ed] shadow-xs'
+                    : highlightEdit
+                      ? 'bg-[#dfd5c2] text-[#252019] ring-1 ring-[#b7791f]/45'
+                      : 'text-[#5b5246] hover:bg-[#dcd2be]/70 hover:text-[#252019]'
+                }`}
+              >
+                <span className="relative flex items-center justify-center">
+                  {t.icon}
+                  {typeof t.badge === 'number' && (
+                    <span
+                      className={`absolute -top-1.5 -right-2.5 min-w-[14px] h-[14px] px-0.5 rounded-full text-[9px] font-mono leading-[14px] text-center tabular-nums ${
+                        active ? 'bg-[#faf6ed] text-[#5d4d38]' : 'bg-[#5d4d38] text-[#faf6ed]'
+                      }`}
+                    >
+                      {t.badge}
+                    </span>
+                  )}
+                  {t.badge === true && (
+                    <span
+                      className={`absolute -top-0.5 -right-1.5 w-2 h-2 rounded-full ${
+                        active ? 'bg-[#f4d58d]' : 'bg-[#b7791f]'
+                      }`}
+                    />
+                  )}
+                </span>
+                <span className="truncate max-w-full leading-tight">{t.label}</span>
+              </button>
+            );
+          })}
+        </nav>
       </div>
     </div>
   );

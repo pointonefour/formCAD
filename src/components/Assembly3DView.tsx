@@ -47,6 +47,14 @@ import {
   CameraOrientationGizmoHandle,
 } from './CameraOrientationGizmo';
 import {
+  loadPreferredCameraProjection,
+  savePreferredCameraProjection,
+} from '../utils/cameraPrefs';
+import {
+  createDepthMappedFloor,
+  DepthFloorHandle,
+} from '../utils/studioFloorShader';
+import {
   buildBox3DScene,
   Mat4,
   SlabSpec,
@@ -303,7 +311,9 @@ export function Assembly3DView({
   const [wireframe, setWireframe] = useState(false);
   const [outlineMode, setOutlineMode] = useState<OutlineMode>('off');
   const [showPaperCraftLines, setShowPaperCraftLines] = useState(true);
-  const [projectionMode, setProjectionMode] = useState<CameraProjectionMode>('persp');
+  const [projectionMode, setProjectionMode] = useState<CameraProjectionMode>(() =>
+    loadPreferredCameraProjection() === 'orthographic' ? 'ortho' : 'persp'
+  );
   const [showFlapsHighlight, setShowFlapsHighlight] = useState(true);
   const [showWrapArtwork, setShowWrapArtwork] = useState(true);
   const [showCompartment, setShowCompartment] = useState(true);
@@ -383,6 +393,7 @@ export function Assembly3DView({
     productsGroup: THREE.Group;
     floorMesh: THREE.Mesh;
     floorMat: THREE.ShadowMaterial;
+    depthFloor: DepthFloorHandle;
     gridHelper: THREE.GridHelper;
     hemiLight: THREE.HemisphereLight;
     keyLight: THREE.DirectionalLight;
@@ -587,6 +598,17 @@ export function Assembly3DView({
     );
     scene.add(rimLight);
 
+    const depthFloor = createDepthMappedFloor(Math.max(1200, sceneScaleRef * 5.2));
+    depthFloor.update({
+      bgHex: initStudio.bgColor,
+      keyAzimuthDeg: initStudio.keyAzimuthDeg,
+      keyIntensity: initStudio.keyIntensity,
+      ambientIntensity: initStudio.ambientIntensity,
+      radius: Math.max(1200, sceneScaleRef * 5.2),
+      centerY: -0.42,
+    });
+    scene.add(depthFloor.mesh);
+
     const floorGeo = new THREE.PlaneGeometry(8000, 8000);
     floorGeo.rotateX(-Math.PI / 2);
     const floorMat = new THREE.ShadowMaterial({ opacity: initStudio.shadowOpacity });
@@ -761,6 +783,9 @@ export function Assembly3DView({
       orthoCam.far = sceneScaleRef * 14;
       orthoCam.updateProjectionMatrix();
     };
+    if (activeCam === orthoCam) {
+      syncOrthoFrustum(initW, initH);
+    }
 
     let rafId = 0;
     let swTimer = 0;
@@ -943,6 +968,7 @@ export function Assembly3DView({
       productsGroup,
       floorMesh,
       floorMat,
+      depthFloor,
       gridHelper,
       hemiLight,
       keyLight,
@@ -993,6 +1019,7 @@ export function Assembly3DView({
       disposeObjectChildren(cavityGroup, true);
       floorGeo.dispose();
       floorMat.dispose();
+      depthFloor.dispose();
       gridHelper.geometry.dispose();
       gridMats.forEach((m) => m.dispose());
 
@@ -1106,6 +1133,14 @@ export function Assembly3DView({
     );
 
     ctx.floorMat.opacity = studio.shadowOpacity;
+    ctx.depthFloor.update({
+      bgHex: studio.bgColor,
+      keyAzimuthDeg: studio.keyAzimuthDeg,
+      keyIntensity: studio.keyIntensity,
+      ambientIntensity: studio.ambientIntensity,
+      radius: Math.max(1200, sceneScaleRef * 5.2),
+      centerY: ctx.floorMesh.position.y - 0.08,
+    });
 
     ctx.boardMat.envMapIntensity = studio.envIntensity;
     ctx.boardMat.sheen = studio.paperSheen * 0.85;
@@ -1186,6 +1221,7 @@ export function Assembly3DView({
     ctx.controls.object = nextCam;
     ctx.controls.update();
     ctx.requestRender();
+    savePreferredCameraProjection(projectionMode === 'ortho' ? 'orthographic' : 'perspective');
   }, [projectionMode]);
 
   // Upload wrap artwork CanvasTextures whenever wrapDesigns or params update
@@ -3021,6 +3057,7 @@ material.specularColorBlended = mix(material.specularColor, material.diffuseColo
     // Keep ground floor cleanly beneath lowest slab with wider gap to grid to prevent depth fighting
     const groundY = Math.min(0, minWorldY) - 0.35;
     ctx.floorMesh.position.y = groundY;
+    ctx.depthFloor.mesh.position.y = groundY - 0.08;
     ctx.gridHelper.position.y = groundY - 0.25;
 
     ctx.requestRender();

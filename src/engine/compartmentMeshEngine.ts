@@ -1706,7 +1706,7 @@ export function addCircleCutout(
 ): CompartmentMeshState {
   const state = cloneCompartmentState(prev);
   const id = allocId(state, 'c');
-  const cleanRadius = Math.max(2, Number(radius.toFixed(2)));
+  const cleanRadius = Math.max(0.2, Number(radius.toFixed(2)));
   state.cutouts.push({
     id,
     cx: Number((projection ? projection.center[0] : cx).toFixed(2)),
@@ -1995,8 +1995,8 @@ export function imprintEditableRectHole(
     dirV.y = -dirV.y;
   }
 
-  const hw = Math.max(2, widthMm * 0.5);
-  const hd = Math.max(2, depthMm * 0.5);
+  const hw = Math.max(0.2, widthMm * 0.5);
+  const hd = Math.max(0.2, depthMm * 0.5);
 
   const holeLocalCorners: Vec2[] = [
     { x: cLocal.x - dirU.x * hw - dirV.x * hd, y: cLocal.y - dirU.y * hw - dirV.y * hd },
@@ -3563,7 +3563,7 @@ export function getFaceCutoutsInLocal2D(
       }
 
       const t = Math.max(0.02, Math.min(0.98, slot.tAlongEdge));
-      const slotLen = Math.min(Math.max(1.0, slot.depthMm), Math.max(1.0, eLen - 0.4));
+      const slotLen = Math.min(Math.max(0.2, slot.depthMm), Math.max(0.2, eLen - 0.2));
       const halfLen = slotLen * 0.5;
       const cAlong =
         eLen > slotLen + 0.4
@@ -5617,7 +5617,7 @@ export function resolveEdgeSlotGeometry3D(
   if (edgeLen < 0.25) return empty;
   const edgeDir = { x: dx / edgeLen, y: dy / edgeLen, z: dz / edgeLen };
   const t = Math.max(0.02, Math.min(0.98, slot.tAlongEdge));
-  const slotLen = Math.min(Math.max(1.0, slot.depthMm), Math.max(1.0, edgeLen - 0.4));
+  const slotLen = Math.min(Math.max(0.2, slot.depthMm), Math.max(0.2, edgeLen - 0.2));
   const halfLen = slotLen * 0.5;
   const cAlong =
     edgeLen > slotLen + 0.4

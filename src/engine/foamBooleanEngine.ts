@@ -1067,7 +1067,7 @@ export function extractMeshSdfCutouts(
       : Math.min(foamH - 2, Math.max(5, Number((rawMeshHeight * 0.55).toFixed(1))));
   const cutDepth =
     cutDepthOverride !== undefined && Number.isFinite(cutDepthOverride)
-      ? Math.max(2, Math.min(foamH, Number(cutDepthOverride.toFixed(1))))
+      ? Math.max(0.2, Math.min(foamH, Number(cutDepthOverride.toFixed(1))))
       : autoDepth;
 
   return {

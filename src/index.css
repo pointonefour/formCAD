@@ -109,21 +109,43 @@
 }
 
 .pdf-mint-pill {
-  background-color: rgba(253, 251, 247, 0.96);
+  background: linear-gradient(
+    115deg,
+    rgba(253, 251, 247, 0.96) 0%,
+    rgba(244, 236, 222, 0.96) 32%,
+    rgba(237, 240, 231, 0.95) 64%,
+    rgba(251, 245, 235, 0.96) 100%
+  );
+  background-size: 260% 260%;
+  animation: fc-band-shift 20s ease-in-out infinite alternate;
   border: 1px solid #d1c6b2;
   color: #252019;
   box-shadow: 0 8px 24px -14px rgba(37, 32, 25, 0.22);
 }
 
 .pdf-bottom-bar {
-  background-color: rgba(250, 247, 240, 0.96);
+  background: linear-gradient(
+    120deg,
+    rgba(250, 247, 240, 0.96) 0%,
+    rgba(241, 233, 218, 0.96) 50%,
+    rgba(235, 238, 229, 0.96) 100%
+  );
+  background-size: 240% 240%;
+  animation: fc-band-shift 24s ease-in-out infinite alternate-reverse;
   border: 1px solid #d6ccb8;
   color: #252019;
   box-shadow: 0 4px 16px -10px rgba(37, 32, 25, 0.16);
 }
 
 .sage-hud-surface {
-  background-color: rgba(253, 251, 247, 0.96);
+  background: linear-gradient(
+    115deg,
+    rgba(253, 251, 247, 0.96) 0%,
+    rgba(244, 236, 222, 0.96) 45%,
+    rgba(236, 240, 232, 0.96) 100%
+  );
+  background-size: 240% 240%;
+  animation: fc-band-shift 22s ease-in-out infinite alternate;
   border-color: #d1c6b2;
   color: #252019;
   box-shadow: 0 8px 24px -14px rgba(37, 32, 25, 0.22);
@@ -137,9 +159,44 @@
 }
 
 .studio-dock {
-  background-color: rgba(253, 251, 247, 0.96);
+  background: linear-gradient(
+    115deg,
+    rgba(253, 251, 247, 0.96) 0%,
+    rgba(243, 235, 220, 0.96) 38%,
+    rgba(235, 239, 231, 0.96) 72%,
+    rgba(250, 243, 232, 0.96) 100%
+  );
+  background-size: 260% 260%;
+  animation: fc-band-shift 22s ease-in-out infinite alternate;
   border: 1px solid #d1c6b2;
   box-shadow: 0 10px 28px -14px rgba(37, 32, 25, 0.22), 0 1px 2px rgba(37, 32, 25, 0.05);
+}
+
+/* Slowly shifting warm gradient window bands for top header & workbench nav chrome */
+.fc-window-band {
+  background: linear-gradient(
+    108deg,
+    #fbf8f2 0%,
+    #f2e9d8 26%,
+    #e9eee5 52%,
+    #f5ebe0 76%,
+    #efe5d2 100%
+  );
+  background-size: 280% 280%;
+  animation: fc-band-shift 18s ease-in-out infinite alternate;
+}
+
+.fc-window-band-subtle {
+  background: linear-gradient(
+    108deg,
+    #f4efe4 0%,
+    #ece2cf 28%,
+    #e3e8df 56%,
+    #efe5d7 80%,
+    #ebe0cc 100%
+  );
+  background-size: 280% 280%;
+  animation: fc-band-shift 24s ease-in-out infinite alternate-reverse;
 }
 
 .tabular-nums {
@@ -260,6 +317,18 @@
   }
   100% {
     transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes fc-band-shift {
+  0% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 42%;
+  }
+  100% {
+    background-position: 22% 58%;
   }
 }
 

@@ -1810,7 +1810,7 @@ export default function App() {
         )}
 
         {!isHomeActive && activeView === 'wrap' && (
-          <div className="flex-1 min-h-0 p-3 flex flex-col overflow-hidden">
+          <div className="flex-1 min-h-0 p-1.5 sm:p-3 flex flex-col overflow-hidden">
             <WrapDesignView
               params={params}
               wrapDesigns={wrapDesigns}

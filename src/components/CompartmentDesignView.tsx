@@ -55,6 +55,14 @@ import {
 } from './StudioSceneControls';
 import { createStudioSoftboxEnvironment } from '../engine/paperMaterials';
 import {
+  loadPreferredCameraProjection,
+  savePreferredCameraProjection,
+} from '../utils/cameraPrefs';
+import {
+  createDepthMappedFloor,
+  DepthFloorHandle,
+} from '../utils/studioFloorShader';
+import {
   BoxParams,
   CompartmentHistorySnapshot,
   CompartmentMeshState,
@@ -397,7 +405,9 @@ export function CompartmentDesignView({
   const [importError, setImportError] = useState<string | null>(null);
   const [gizmoMode, setGizmoMode] = useState<'translate' | 'rotate' | 'scale'>('translate');
   const [showCavityGhost, setShowCavityGhost] = useState<boolean>(true);
-  const [cameraMode, setCameraMode] = useState<'perspective' | 'orthographic'>('perspective');
+  const [cameraMode, setCameraMode] = useState<'perspective' | 'orthographic'>(() =>
+    loadPreferredCameraProjection()
+  );
   const [cameraPresetState, setCameraPresetState] = useState<{
     active: 'iso' | '+y' | '-y' | '+z' | '-z' | '+x' | '-x';
     topDir: '+y' | '-y';
@@ -714,6 +724,7 @@ export function CompartmentDesignView({
     fillLight: THREE.DirectionalLight;
     rimLight: THREE.DirectionalLight;
     grid: THREE.GridHelper;
+    depthFloor: DepthFloorHandle;
     isSoftwareGl: boolean;
     boxGroup: THREE.Group;
     paperGroup: THREE.Group;
@@ -936,7 +947,12 @@ export function CompartmentDesignView({
     const camSpan = Math.max(cavityRef.current.cavityL, cavityRef.current.cavityW, 140);
     perspCamera.position.set(camSpan * 0.95, camSpan * 0.9, camSpan * 1.15);
 
-    const orthoHalfH = camSpan * 0.65;
+    const initTargetY = Math.min(24, cavityRef.current.cavityH * 0.4);
+    const initDist = Math.max(
+      20,
+      perspCamera.position.distanceTo(new THREE.Vector3(0, initTargetY, 0))
+    );
+    const orthoHalfH = initDist * Math.tan(THREE.MathUtils.degToRad(perspCamera.fov * 0.5));
     const orthoCamera = new THREE.OrthographicCamera(
       -orthoHalfH * aspect,
       orthoHalfH * aspect,
@@ -946,8 +962,11 @@ export function CompartmentDesignView({
       4000
     );
     orthoCamera.position.copy(perspCamera.position);
+    orthoCamera.lookAt(0, initTargetY, 0);
+    orthoCamera.updateProjectionMatrix();
 
-    const camera = perspCamera;
+    const camera =
+      cameraModeRef.current === 'orthographic' ? orthoCamera : perspCamera;
 
     const renderer = new THREE.WebGLRenderer({
       antialias: false,
@@ -1039,6 +1058,17 @@ export function CompartmentDesignView({
     const rimLight = new THREE.DirectionalLight(0xdbeafe, initStudio.rimIntensity);
     rimLight.position.set(-140, 120, -160);
     scene.add(rimLight);
+
+    const depthFloor = createDepthMappedFloor(950);
+    depthFloor.update({
+      bgHex: initStudio.bgColor,
+      keyAzimuthDeg: initStudio.keyAzimuthDeg,
+      keyIntensity: initStudio.keyIntensity,
+      ambientIntensity: initStudio.ambientIntensity,
+      radius: 950,
+      centerY: -0.35,
+    });
+    scene.add(depthFloor.mesh);
 
     const initLightBg = isLightHexColor(initStudio.bgColor);
     const grid = new THREE.GridHelper(
@@ -1230,7 +1260,7 @@ export function CompartmentDesignView({
       scene,
       perspCamera,
       orthoCamera,
-      activeCamera: perspCamera,
+      activeCamera: camera,
       renderer,
       aaPipeline,
       orbit,
@@ -1241,6 +1271,7 @@ export function CompartmentDesignView({
       fillLight,
       rimLight,
       grid,
+      depthFloor,
       isSoftwareGl,
       boxGroup,
       paperGroup,
@@ -4725,6 +4756,7 @@ export function CompartmentDesignView({
       disposeGroup(snapMarkerGroup);
       Object.values(paperMaterials).forEach((m) => m.dispose());
       aaPipeline.dispose();
+      sceneRefs.current?.depthFloor.dispose();
       envTarget.dispose();
       renderer.dispose();
       if (renderer.domElement.parentNode === container) {
@@ -4803,6 +4835,15 @@ export function CompartmentDesignView({
     } else {
       oldGrid.visible = studio.showGrid;
     }
+
+    refs.depthFloor.update({
+      bgHex: studio.bgColor,
+      keyAzimuthDeg: studio.keyAzimuthDeg,
+      keyIntensity: studio.keyIntensity,
+      ambientIntensity: studio.ambientIntensity,
+      radius: 950,
+      centerY: -0.35,
+    });
 
     refs.invalidateShadows();
   }, [studio]);
@@ -6811,7 +6852,7 @@ export function CompartmentDesignView({
     const tris = collectWorldMeshTriangles(rec.group);
     const customDepth =
       foamSdfDepthMode === 'custom'
-        ? Math.max(2, Math.min(foamState.foamHeight, foamSdfCutDepthMm))
+        ? Math.max(0.2, Math.min(foamState.foamHeight, foamSdfCutDepthMm))
         : undefined;
     const cutout = extractMeshSdfCutouts(
       tris,
@@ -6891,6 +6932,7 @@ export function CompartmentDesignView({
     refs.orbit.saveState();
     refs.orbit.enableDamping = prevDamping;
     setCameraMode(nextMode);
+    savePreferredCameraProjection(nextMode);
     refs.requestRender();
   };
 
@@ -7889,12 +7931,14 @@ export function CompartmentDesignView({
                   <span className="text-[10px] text-[#574e41] block mb-0.5">Length (mm)</span>
                   <input
                     type="number"
-                    min={2}
+                    min={0.1}
                     max={150}
-                    step={1}
+                    step={0.5}
                     value={pendingSlotDraft.depthMm}
                     onChange={(e) => {
-                      const d = Math.max(2, parseFloat(e.target.value) || 12);
+                      const v = parseFloat(e.target.value);
+                      if (!Number.isFinite(v)) return;
+                      const d = Math.max(0.1, v);
                       setSlotDepthMm(d);
                       setPendingSlotDraft((prev) => (prev ? { ...prev, depthMm: d } : null));
                     }}
@@ -9255,14 +9299,16 @@ export function CompartmentDesignView({
                           </span>
                           <input
                             type="number"
-                            min={2}
+                            min={0.1}
                             max={150}
-                            step={1}
+                            step={0.5}
                             disabled={isConfirmed}
                             value={slotDepthMm}
-                            onChange={(e) =>
-                              setSlotDepthMm(Math.max(2, parseFloat(e.target.value) || 12))
-                            }
+                            onChange={(e) => {
+                              const v = parseFloat(e.target.value);
+                              if (!Number.isFinite(v)) return;
+                              setSlotDepthMm(Math.max(0.1, v));
+                            }}
                             className="w-full px-2 py-1 border border-[#c4b8a1]/40 rounded font-mono text-xs bg-[#efe9dc]"
                           />
                         </label>
@@ -9472,25 +9518,24 @@ export function CompartmentDesignView({
                                       ))}
                                       <input
                                         type="number"
-                                        min={2}
+                                        min={0.1}
                                         max={150}
-                                        step={1}
+                                        step={0.5}
                                         disabled={isConfirmed}
                                         value={sl.depthMm}
                                         title="Slot length along edge (mm)"
                                         onFocus={armContinuousHistory}
                                         onBlur={disarmContinuousHistory}
                                         onChange={(e) => {
+                                          const v = parseFloat(e.target.value);
+                                          if (!Number.isFinite(v)) return;
                                           armContinuousHistory();
                                           onChangePaperMesh(
                                             updateEdgeSlot(
                                               paperMesh,
                                               sl.id,
                                               {
-                                                depthMm: Math.max(
-                                                  2,
-                                                  parseFloat(e.target.value) || 12
-                                                ),
+                                                depthMm: Math.max(0.1, v),
                                               },
                                               paperBodies
                                             )
@@ -9615,12 +9660,14 @@ export function CompartmentDesignView({
                           <span className="text-[10px] text-[#574e41] block mb-0.5">Width</span>
                           <input
                             type="number"
-                            min={2}
+                            min={0.1}
                             max={60}
                             step={0.5}
                             value={chasmWidthMm}
                             onChange={(e) => {
-                              const nextW = Math.max(2, parseFloat(e.target.value) || 8);
+                              const v = parseFloat(e.target.value);
+                              if (!Number.isFinite(v)) return;
+                              const nextW = Math.max(0.1, v);
                               setChasmWidthMm(nextW);
                               const minR = Number((nextW * 0.5 * Math.SQRT2 + 0.35).toFixed(2));
                               setChasmCircleRadiusMm((prevR) => (prevR < minR ? minR : prevR));
@@ -9634,13 +9681,15 @@ export function CompartmentDesignView({
                           </span>
                           <input
                             type="number"
-                            min={1}
+                            min={0.1}
                             max={cavity.cavityH}
-                            step={1}
+                            step={0.5}
                             value={chasmDepthMm}
-                            onChange={(e) =>
-                              setChasmDepthMm(Math.max(1, parseFloat(e.target.value) || 10))
-                            }
+                            onChange={(e) => {
+                              const v = parseFloat(e.target.value);
+                              if (!Number.isFinite(v)) return;
+                              setChasmDepthMm(Math.max(0.1, v));
+                            }}
                             className="w-full px-1.5 py-1 border border-[#c4b8a1]/40 rounded font-mono text-xs bg-[#efe9dc]"
                           />
                         </label>
@@ -10507,14 +10556,16 @@ export function CompartmentDesignView({
                       <span className="text-[11px] text-[#574e41]">Ø mm</span>
                       <input
                         type="number"
-                        min={4}
+                        min={0.4}
                         max={200}
-                        step={1}
+                        step={0.5}
                         disabled={isConfirmed}
                         value={circleDiameterMm}
-                        onChange={(e) =>
-                          setCircleDiameterMm(Math.max(4, parseFloat(e.target.value) || 10))
-                        }
+                        onChange={(e) => {
+                          const v = parseFloat(e.target.value);
+                          if (!Number.isFinite(v)) return;
+                          setCircleDiameterMm(Math.max(0.4, v));
+                        }}
                         className="w-16 px-2 py-0.5 border border-[#c4b8a1]/40 rounded font-mono text-xs bg-[#efe9dc]"
                       />
                     </div>
@@ -10669,17 +10720,19 @@ export function CompartmentDesignView({
                             <span className="text-[10px] text-[#6b6152] block">Ø mm</span>
                             <input
                               type="number"
-                              min={4}
-                              step={1}
+                              min={0.4}
+                              step={0.5}
                               disabled={isConfirmed}
                               value={Number((c.radius * 2).toFixed(1))}
                               onFocus={armContinuousHistory}
                               onBlur={disarmContinuousHistory}
                               onChange={(e) => {
+                                const v = parseFloat(e.target.value);
+                                if (!Number.isFinite(v)) return;
                                 armContinuousHistory();
                                 onChangePaperMesh(
                                   updateCircleCutout(paperMesh, c.id, {
-                                    radius: Math.max(2, (parseFloat(e.target.value) || 4) / 2),
+                                    radius: Math.max(0.2, v / 2),
                                   })
                                 );
                               }}
@@ -10783,17 +10836,19 @@ export function CompartmentDesignView({
                       <span className="text-[10px] text-[#6b6152]">W mm</span>
                       <input
                         type="number"
-                        min={4}
+                        min={0.4}
                         max={300}
-                        step={1}
+                        step={0.5}
                         disabled={isConfirmed}
                         value={rectCutSize.width}
-                        onChange={(e) =>
+                        onChange={(e) => {
+                          const v = parseFloat(e.target.value);
+                          if (!Number.isFinite(v)) return;
                           setRectCutSize((prev) => ({
                             ...prev,
-                            width: Math.max(4, parseFloat(e.target.value) || 10),
-                          }))
-                        }
+                            width: Math.max(0.4, v),
+                          }));
+                        }}
                         className="w-full px-1.5 py-0.5 border border-[#c4b8a1]/40 rounded font-mono bg-[#efe9dc]"
                       />
                     </label>
@@ -10801,17 +10856,19 @@ export function CompartmentDesignView({
                       <span className="text-[10px] text-[#6b6152]">D mm</span>
                       <input
                         type="number"
-                        min={4}
+                        min={0.4}
                         max={300}
-                        step={1}
+                        step={0.5}
                         disabled={isConfirmed}
                         value={rectCutSize.depth}
-                        onChange={(e) =>
+                        onChange={(e) => {
+                          const v = parseFloat(e.target.value);
+                          if (!Number.isFinite(v)) return;
                           setRectCutSize((prev) => ({
                             ...prev,
-                            depth: Math.max(4, parseFloat(e.target.value) || 10),
-                          }))
-                        }
+                            depth: Math.max(0.4, v),
+                          }));
+                        }}
                         className="w-full px-1.5 py-0.5 border border-[#c4b8a1]/40 rounded font-mono bg-[#efe9dc]"
                       />
                     </label>
@@ -11290,7 +11347,7 @@ export function CompartmentDesignView({
                     </div>
                     <input
                       type="range"
-                      min={6}
+                      min={1}
                       max={cavity.cavityH}
                       step={0.5}
                       value={foamState.foamHeight}
@@ -11378,28 +11435,32 @@ export function CompartmentDesignView({
                       <div className="flex items-center gap-2">
                         <input
                           type="range"
-                          min={2}
+                          min={0.2}
                           max={foamState.foamHeight}
-                          step={0.5}
+                          step={0.2}
                           value={Math.min(foamState.foamHeight, foamSdfCutDepthMm)}
-                          onChange={(e) =>
+                          onChange={(e) => {
+                            const v = parseFloat(e.target.value);
+                            if (!Number.isFinite(v)) return;
                             setFoamSdfCutDepthMm(
-                              Math.max(2, Math.min(foamState.foamHeight, parseFloat(e.target.value) || 2))
-                            )
-                          }
+                              Math.max(0.2, Math.min(foamState.foamHeight, v))
+                            );
+                          }}
                           className="flex-1 accent-blue-600 cursor-pointer"
                         />
                         <input
                           type="number"
-                          min={2}
+                          min={0.2}
                           max={foamState.foamHeight}
                           step={0.5}
                           value={Math.min(foamState.foamHeight, foamSdfCutDepthMm)}
-                          onChange={(e) =>
+                          onChange={(e) => {
+                            const v = parseFloat(e.target.value);
+                            if (!Number.isFinite(v)) return;
                             setFoamSdfCutDepthMm(
-                              Math.max(2, Math.min(foamState.foamHeight, parseFloat(e.target.value) || 2))
-                            )
-                          }
+                              Math.max(0.2, Math.min(foamState.foamHeight, v))
+                            );
+                          }}
                           className="w-16 px-1.5 py-0.5 border border-[#c4b8a1]/40 rounded font-mono text-xs bg-[#efe9dc]"
                         />
                       </div>
@@ -11644,16 +11705,20 @@ export function CompartmentDesignView({
                             <span className="text-[10px] text-[#6b6152]">W (mm)</span>
                             <input
                               type="number"
+                              min={0.4}
+                              step={0.5}
                               value={c.width}
                               onFocus={armContinuousHistory}
                               onBlur={disarmContinuousHistory}
                               onChange={(e) => {
+                                const v = parseFloat(e.target.value);
+                                if (!Number.isFinite(v)) return;
                                 armContinuousHistory();
                                 onChangeFoamState({
                                   ...foamState,
                                   cutouts: foamState.cutouts.map((x) =>
                                     x.id === c.id && x.kind === 'rect'
-                                      ? { ...x, width: Math.max(4, parseFloat(e.target.value) || 4) }
+                                      ? { ...x, width: Math.max(0.4, v) }
                                       : x
                                   ),
                                 });
@@ -11665,16 +11730,20 @@ export function CompartmentDesignView({
                             <span className="text-[10px] text-[#6b6152]">D (mm)</span>
                             <input
                               type="number"
+                              min={0.4}
+                              step={0.5}
                               value={c.depth}
                               onFocus={armContinuousHistory}
                               onBlur={disarmContinuousHistory}
                               onChange={(e) => {
+                                const v = parseFloat(e.target.value);
+                                if (!Number.isFinite(v)) return;
                                 armContinuousHistory();
                                 onChangeFoamState({
                                   ...foamState,
                                   cutouts: foamState.cutouts.map((x) =>
                                     x.id === c.id && x.kind === 'rect'
-                                      ? { ...x, depth: Math.max(4, parseFloat(e.target.value) || 4) }
+                                      ? { ...x, depth: Math.max(0.4, v) }
                                       : x
                                   ),
                                 });
@@ -11686,11 +11755,15 @@ export function CompartmentDesignView({
                             <span className="text-[10px] text-[#6b6152]">Depth</span>
                             <input
                               type="number"
+                              min={0.2}
+                              step={0.5}
                               max={foamState.foamHeight}
                               value={c.cutDepth}
                               onFocus={armContinuousHistory}
                               onBlur={disarmContinuousHistory}
                               onChange={(e) => {
+                                const v = parseFloat(e.target.value);
+                                if (!Number.isFinite(v)) return;
                                 armContinuousHistory();
                                 onChangeFoamState({
                                   ...foamState,
@@ -11699,8 +11772,8 @@ export function CompartmentDesignView({
                                       ? {
                                           ...x,
                                           cutDepth: Math.max(
-                                            2,
-                                            Math.min(foamState.foamHeight, parseFloat(e.target.value) || 2)
+                                            0.2,
+                                            Math.min(foamState.foamHeight, v)
                                           ),
                                         }
                                       : x
@@ -11824,17 +11897,20 @@ export function CompartmentDesignView({
                             <span className="text-[10px] text-[#6b6152]">Ø mm</span>
                             <input
                               type="number"
-                              min={4}
+                              min={0.4}
+                              step={0.5}
                               value={Number((c.radius * 2).toFixed(1))}
                               onFocus={armContinuousHistory}
                               onBlur={disarmContinuousHistory}
                               onChange={(e) => {
+                                const v = parseFloat(e.target.value);
+                                if (!Number.isFinite(v)) return;
                                 armContinuousHistory();
                                 onChangeFoamState({
                                   ...foamState,
                                   cutouts: foamState.cutouts.map((x) =>
                                     x.id === c.id && x.kind === 'circle'
-                                      ? { ...x, radius: Math.max(2, (parseFloat(e.target.value) || 4) / 2) }
+                                      ? { ...x, radius: Math.max(0.2, v / 2) }
                                       : x
                                   ),
                                 });
@@ -11846,11 +11922,15 @@ export function CompartmentDesignView({
                             <span className="text-[10px] text-[#6b6152]">Depth</span>
                             <input
                               type="number"
+                              min={0.2}
+                              step={0.5}
                               max={foamState.foamHeight}
                               value={c.cutDepth}
                               onFocus={armContinuousHistory}
                               onBlur={disarmContinuousHistory}
                               onChange={(e) => {
+                                const v = parseFloat(e.target.value);
+                                if (!Number.isFinite(v)) return;
                                 armContinuousHistory();
                                 onChangeFoamState({
                                   ...foamState,
@@ -11859,8 +11939,8 @@ export function CompartmentDesignView({
                                       ? {
                                           ...x,
                                           cutDepth: Math.max(
-                                            2,
-                                            Math.min(foamState.foamHeight, parseFloat(e.target.value) || 2)
+                                            0.2,
+                                            Math.min(foamState.foamHeight, v)
                                           ),
                                         }
                                       : x
@@ -11903,18 +11983,20 @@ export function CompartmentDesignView({
                             <span className="text-[10px] text-[#6b6152] shrink-0">Depth</span>
                             <input
                               type="range"
-                              min={2}
+                              min={0.2}
                               max={foamState.foamHeight}
-                              step={0.5}
+                              step={0.2}
                               value={Math.min(foamState.foamHeight, c.cutDepth)}
                               onPointerDown={armContinuousHistory}
                               onPointerUp={disarmContinuousHistory}
                               onBlur={disarmContinuousHistory}
                               onChange={(e) => {
+                                const v = parseFloat(e.target.value);
+                                if (!Number.isFinite(v)) return;
                                 armContinuousHistory();
                                 const nextD = Math.max(
-                                  2,
-                                  Math.min(foamState.foamHeight, parseFloat(e.target.value) || 2)
+                                  0.2,
+                                  Math.min(foamState.foamHeight, v)
                                 );
                                 onChangeFoamState({
                                   ...foamState,
@@ -11929,13 +12011,15 @@ export function CompartmentDesignView({
                             />
                             <input
                               type="number"
-                              min={2}
+                              min={0.2}
                               max={foamState.foamHeight}
                               step={0.5}
                               value={c.cutDepth}
                               onFocus={armContinuousHistory}
                               onBlur={disarmContinuousHistory}
                               onChange={(e) => {
+                                const v = parseFloat(e.target.value);
+                                if (!Number.isFinite(v)) return;
                                 armContinuousHistory();
                                 onChangeFoamState({
                                   ...foamState,
@@ -11944,8 +12028,8 @@ export function CompartmentDesignView({
                                       ? {
                                           ...x,
                                           cutDepth: Math.max(
-                                            2,
-                                            Math.min(foamState.foamHeight, parseFloat(e.target.value) || 2)
+                                            0.2,
+                                            Math.min(foamState.foamHeight, v)
                                           ),
                                         }
                                       : x
@@ -12327,15 +12411,17 @@ export function CompartmentDesignView({
                             {foamSdfDepthMode === 'custom' && (
                               <input
                                 type="number"
-                                min={2}
+                                min={0.2}
                                 max={foamState.foamHeight}
                                 step={0.5}
                                 value={Math.min(foamState.foamHeight, foamSdfCutDepthMm)}
-                                onChange={(e) =>
+                                onChange={(e) => {
+                                  const v = parseFloat(e.target.value);
+                                  if (!Number.isFinite(v)) return;
                                   setFoamSdfCutDepthMm(
-                                    Math.max(2, Math.min(foamState.foamHeight, parseFloat(e.target.value) || 2))
-                                  )
-                                }
+                                    Math.max(0.2, Math.min(foamState.foamHeight, v))
+                                  );
+                                }}
                                 className="w-14 px-1.5 py-0.5 border border-[#c4b8a1]/38 rounded font-mono text-[11px] bg-[#efe9dc]"
                               />
                             )}

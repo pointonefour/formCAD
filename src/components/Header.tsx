@@ -53,7 +53,7 @@ export function Header({
 
   return (
     <div className="shrink-0 z-40">
-      <header className="h-12 px-3 sm:px-5 bg-[#faf7f0] border-b border-[#d6ccb8] flex items-center justify-between gap-2 sm:gap-6">
+      <header className="h-12 px-3 sm:px-5 fc-window-band border-b border-[#d6ccb8] flex items-center justify-between gap-2 sm:gap-6">
         {/* Zone 1: FormaCAD Logo + Wordmark */}
         <button
           type="button"
@@ -161,7 +161,7 @@ export function Header({
       {showStageNav && (
         <nav
           aria-label="Workbench views"
-          className="h-9 px-2 sm:px-5 bg-[#f3eee3] border-b border-[#d6ccb8] flex items-center justify-start md:justify-center gap-0.5 sm:gap-1 overflow-x-auto no-scrollbar"
+          className="h-9 px-2 sm:px-5 fc-window-band-subtle border-b border-[#d6ccb8] flex items-center justify-start md:justify-center gap-0.5 sm:gap-1 overflow-x-auto no-scrollbar"
         >
           {/* Mobile-only Stage controls so Define/Engineer/Check are always one tap away */}
           <div className="flex md:hidden items-center gap-0.5 h-full shrink-0 pr-1.5 mr-1 border-r border-[#d6ccb8]">
