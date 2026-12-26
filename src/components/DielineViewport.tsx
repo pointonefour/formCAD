@@ -24,6 +24,7 @@ import { formatDim } from '../engine/presets';
 import { createDefaultWrapDesigns, hasCustomWrapDesign } from '../engine/wrapUvEngine';
 import { computeContentBlockGeometry } from '../engine/wrapBlockGeometry';
 import { DielineIssue, DielineValidationResult } from '../engine/dielineValidator';
+import { WorkStage } from './StageDrawer';
 
 export type CanvasStudioShortcut = 'dieline' | 'assembly3d' | 'wrap' | 'compartment' | 'spec';
 
@@ -51,6 +52,8 @@ interface DielineViewportProps {
   onUpdateParams?: (patch: Partial<BoxParams>, recordUndo?: boolean) => void;
   show3DPreview?: boolean;
   onToggle3DPreview?: () => void;
+  activeStage?: WorkStage | null;
+  onSelectStage?: (stage: WorkStage) => void;
   onSwitchStudio?: (view: CanvasStudioShortcut) => void;
   wrapDesigns?: WrapDesignMap;
   readOnlyPhone?: boolean;
@@ -98,6 +101,8 @@ export function DielineViewport({
   onUpdateParams,
   show3DPreview = true,
   onToggle3DPreview,
+  activeStage = null,
+  onSelectStage,
   wrapDesigns,
   readOnlyPhone = false,
 }: DielineViewportProps) {
@@ -2020,8 +2025,47 @@ export function DielineViewport({
           )}
         </div>
 
-        {/* Row directly below top toolbar: Left-Side 3D Preview button (opposite-end gradient color) + Trust pill */}
+        {/* Row directly below top toolbar: Define / Engineer / Check + 3D Preview + Trust pill */}
         <div className="flex flex-wrap items-center gap-2 pointer-events-none">
+          {!readOnlyPhone && onSelectStage && (
+            <div
+              role="group"
+              aria-label="Workflow stages"
+              className="pointer-events-auto studio-dock rounded-xl p-1 flex items-center gap-0.5"
+            >
+              {(
+                [
+                  { id: 'define' as const, label: 'Define' },
+                  { id: 'engineer' as const, label: 'Engineer' },
+                  {
+                    id: 'check' as const,
+                    label:
+                      validation.issues.length > 0
+                        ? `Check (${validation.issues.length})`
+                        : 'Check',
+                  },
+                ]
+              ).map((item) => {
+                const active = activeStage === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => onSelectStage(item.id)}
+                    aria-pressed={active}
+                    className={`h-7 px-2.5 text-xs rounded-lg whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                      active
+                        ? 'bg-[#5d4d38] dark:bg-[#b5894f] text-white dark:text-[#111214] font-semibold shadow-2xs'
+                        : 'text-[#544c40] dark:text-[#f0ede6] hover:bg-[#ebe4d5] dark:hover:bg-[#2e343d] hover:text-[#252019] dark:hover:text-white font-medium'
+                    }`}
+                  >
+                    {item.label}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
           {!readOnlyPhone && onToggle3DPreview && (
             <button
               type="button"

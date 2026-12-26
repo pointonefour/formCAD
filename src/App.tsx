@@ -1608,9 +1608,6 @@ export default function App() {
       />
 
       <Header
-        activeView={activeView}
-        activeStage={activeStage}
-        issueCount={validation.issues.length}
         projectName={params.partName}
         hasActiveProject={Boolean(activeProject)}
         isHome={isHomeActive}
@@ -1632,14 +1629,6 @@ export default function App() {
         onRenameProject={(nextName) => handleChangeParams({ ...params, partName: nextName }, false)}
         onSaveProject={() => handleSaveProject(activeProjectId ?? undefined)}
         onOpenSaveAs={() => setSaveAsOpen(true)}
-        onSelectStage={(stage) => {
-          if (activeView !== 'dieline') {
-            setActiveView('dieline');
-            setActiveStage(stage);
-          } else {
-            setActiveStage((cur) => (cur === stage ? null : stage));
-          }
-        }}
         onOpenCommand={() => {
           setAgentError(null);
           setCommandOpen(true);
@@ -1710,6 +1699,10 @@ export default function App() {
                 }
                 show3DPreview={show3DPreview}
                 onToggle3DPreview={isPhone ? undefined : () => setShow3DPreview((v) => !v)}
+                activeStage={activeStage}
+                onSelectStage={(stage) =>
+                  setActiveStage((cur) => (cur === stage ? null : stage))
+                }
                 wrapDesigns={wrapDesigns}
                 readOnlyPhone={false}
               />

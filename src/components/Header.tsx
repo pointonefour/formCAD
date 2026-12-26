@@ -12,7 +12,6 @@ import {
 } from 'lucide-react';
 import { PROJECT_LOGO_URL } from '../engine/projectFile';
 import { useAppSettings } from '../utils/appSettings';
-import { WorkStage } from './StageDrawer';
 import {
   applyWindowBandGradientToDom,
   useWindowBandGradient,
@@ -29,9 +28,6 @@ export type WorkspaceView =
   | 'presets';
 
 interface HeaderProps {
-  activeView: WorkspaceView;
-  activeStage: WorkStage | null;
-  issueCount: number;
   projectName?: string;
   hasActiveProject?: boolean;
   isHome: boolean;
@@ -41,16 +37,12 @@ interface HeaderProps {
   onRenameProject?: (nextName: string) => void;
   onSaveProject?: () => void;
   onOpenSaveAs?: () => void;
-  onSelectStage: (stage: WorkStage) => void;
   onOpenCommand: () => void;
   onOpenExport: () => void;
   onOpenSettings: () => void;
 }
 
 export function Header({
-  activeView,
-  activeStage,
-  issueCount,
   projectName = '',
   hasActiveProject = false,
   isHome,
@@ -60,7 +52,6 @@ export function Header({
   onRenameProject,
   onSaveProject,
   onOpenSaveAs,
-  onSelectStage,
   onOpenCommand,
   onOpenExport,
   onOpenSettings,
@@ -120,53 +111,24 @@ export function Header({
           )}
         </div>
 
-        {/* Zone 2: Minimal Stage Switcher (Desktop/Tablet) */}
+        {/* Zone 2: Intent trigger only */}
         <nav
-          aria-label="Workflow stages"
-          className="hidden md:flex items-center gap-5 text-[13px] font-medium text-[#544c40] dark:text-[#ece9e2]"
+          aria-label="Command and intent"
+          className="hidden md:flex items-center text-[13px] font-medium text-[#544c40] dark:text-[#ece9e2]"
         >
           {showStageNav && (
-            <>
-              {(
-                [
-                  { id: 'define' as const, label: 'Define' },
-                  { id: 'engineer' as const, label: 'Engineer' },
-                  {
-                    id: 'check' as const,
-                    label: issueCount > 0 ? `Check (${issueCount})` : 'Check',
-                  },
-                ]
-              ).map((item) => {
-                const active = activeView === 'dieline' && activeStage === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => onSelectStage(item.id)}
-                    aria-pressed={active}
-                    className={`py-1 whitespace-nowrap shrink-0 transition-colors cursor-pointer border-b-2 ${
-                      active
-                        ? 'text-[#252019] dark:text-white border-[#5d4d38] dark:border-[#cfa268] font-semibold'
-                        : 'text-[#544c40] dark:text-[#ece9e2] border-transparent hover:text-[#252019] dark:hover:text-[#f0ece3]'
-                    }`}
-                  >
-                    {item.label}
-                  </button>
-                );
-              })}
-              <button
-                type="button"
-                onClick={onOpenCommand}
-                aria-label="Open command and intent bar"
-                className="inline-flex items-center gap-1.5 text-[#736858] dark:text-[#d8d4cc] hover:text-[#252019] dark:hover:text-[#f0ece3] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <Search className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>Intent</span>
-                <kbd className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-[#ebe4d5] dark:bg-[#25292f] text-[#544c40] dark:text-[#ece9e2] border border-[#d6ccb8]/70 dark:border-[#3c414b]">
-                  ⌘K
-                </kbd>
-              </button>
-            </>
+            <button
+              type="button"
+              onClick={onOpenCommand}
+              aria-label="Open command and intent bar"
+              className="inline-flex items-center gap-1.5 text-[#736858] dark:text-[#d8d4cc] hover:text-[#252019] dark:hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Search className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Intent</span>
+              <kbd className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-[#ebe4d5] dark:bg-[#25292f] text-[#544c40] dark:text-[#ece9e2] border border-[#d6ccb8]/70 dark:border-[#3c414b]">
+                ⌘K
+              </kbd>
+            </button>
           )}
         </nav>
 
@@ -351,42 +313,6 @@ export function Header({
           )}
         </div>
       </header>
-
-      {/* Mobile-only Stage Strip on 2D view so Define/Engineer/Check remain one tap away */}
-      {showStageNav && activeView === 'dieline' && (
-        <div
-          aria-label="Mobile workflow stages"
-          className="md:hidden h-9 px-2 fc-window-band-subtle border-b border-[#d6ccb8] dark:border-[#2d3138] flex items-center justify-center gap-1"
-        >
-          {(
-            [
-              { id: 'define' as const, label: 'Define' },
-              { id: 'engineer' as const, label: 'Engineer' },
-              {
-                id: 'check' as const,
-                label: issueCount > 0 ? `Check (${issueCount})` : 'Check',
-              },
-            ]
-          ).map((item) => {
-            const active = activeStage === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => onSelectStage(item.id)}
-                aria-pressed={active}
-                className={`h-full px-3.5 text-xs font-medium inline-flex items-center whitespace-nowrap shrink-0 transition-colors cursor-pointer border-b-2 ${
-                  active
-                    ? 'text-[#252019] dark:text-white font-semibold border-[#5d4d38] dark:border-[#cfa268] bg-[#faf7f0]/80 dark:bg-[#1f2226]/80'
-                    : 'text-[#544c40] dark:text-[#ece9e2] border-transparent hover:text-[#252019] dark:hover:text-[#f0ece3]'
-                }`}
-              >
-                {item.label}
-              </button>
-            );
-          })}
-        </div>
-      )}
     </div>
   );
 }
