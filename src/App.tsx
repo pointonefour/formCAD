@@ -1,6 +1,6 @@
 import { ChangeEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
-import { Check, Undo2 } from 'lucide-react';
+import { Check, Monitor, Undo2 } from 'lucide-react';
 import { AdaptiveCursor } from './components/AdaptiveCursor';
 import { Assembly3DView } from './components/Assembly3DView';
 import { CompartmentDesignView } from './components/CompartmentDesignView';
@@ -8,6 +8,7 @@ import { DielineViewport } from './components/DielineViewport';
 import { ActiveProposal, CommandSurface } from './components/CommandSurface';
 import { EmptyIntentView } from './components/EmptyIntentView';
 import { ExportDrawer, ExportPresetId } from './components/ExportDrawer';
+import { BottomWorkspaceMenu } from './components/BottomWorkspaceMenu';
 import { Header, WorkspaceView } from './components/Header';
 import { PresetsView } from './components/PresetsView';
 import { SaveAsModal } from './components/SaveAsModal';
@@ -41,10 +42,12 @@ import {
   createDefaultDrawerSlot,
   createProjectDocument,
   downloadProjectJson,
+  ensureJsonExtension,
   loadStoredWorkspace,
   parseProjectJson,
   ProjectDocument,
   ProjectWorkspaceView,
+  sanitizeFileBaseName,
   saveStoredWorkspace,
 } from './engine/projectFile';
 import { generateRigidBoxDieline } from './engine/rigidBoxGenerator';
@@ -174,9 +177,8 @@ export default function App() {
   const [activeProjectId, setActiveProjectId] = useState<string | null>(
     initialActiveProject?.id ?? null
   );
-  const [activeView, setActiveView] = useState<WorkspaceView>(
-    initialActiveProject ? initialActiveProject.lastActiveView : 'home'
-  );
+  // Always launch on the Home page while preserving the paused project for instant resume
+  const [activeView, setActiveView] = useState<WorkspaceView>('home');
 
   // Calm stage drawer & canvas tool state (closed by default so canvas is the hero)
   const [activeStage, setActiveStage] = useState<WorkStage | null>(null);
@@ -402,9 +404,15 @@ export default function App() {
 
       if (!docDataChanged && cur.lastActiveView === nextLastView) return prev;
 
+      const nameChanged = cur.params.partName !== snap.params.partName;
+      const nextFileName = nameChanged
+        ? ensureJsonExtension(sanitizeFileBaseName(snap.params.partName, 'Untitled Box'))
+        : cur.fileName;
+
       const next = [...prev];
       next[idx] = {
         ...cur,
+        fileName: nextFileName,
         params: snap.params,
         scope: snap.scope,
         wrapDesigns: snap.wrapDesigns,
@@ -1587,6 +1595,9 @@ export default function App() {
             lastNonHomeViewRef.current !== 'home' ? lastNonHomeViewRef.current : 'dieline';
           setActiveView(target);
         }}
+        onRenameProject={(nextName) => handleChangeParams({ ...params, partName: nextName }, false)}
+        onSaveProject={() => handleSaveProject(activeProjectId ?? undefined)}
+        onOpenSaveAs={() => setSaveAsOpen(true)}
         onSelectStage={(stage) => {
           if (activeView !== 'dieline') {
             setActiveView('dieline');
@@ -1594,10 +1605,6 @@ export default function App() {
           } else {
             setActiveStage((cur) => (cur === stage ? null : stage));
           }
-        }}
-        onSelectView={(view) => {
-          setActiveStage(null);
-          setActiveView(view);
         }}
         onOpenCommand={() => {
           setAgentError(null);
@@ -1810,7 +1817,7 @@ export default function App() {
         )}
 
         {!isHomeActive && activeView === 'wrap' && (
-          <div className="flex-1 min-h-0 p-1.5 sm:p-3 flex flex-col overflow-hidden">
+          <div className="flex-1 min-h-0 p-1.5 sm:p-3 pb-20 sm:pb-20 flex flex-col overflow-hidden">
             <WrapDesignView
               params={params}
               wrapDesigns={wrapDesigns}
@@ -1827,57 +1834,105 @@ export default function App() {
         )}
 
         {!isHomeActive && activeView === 'compartment' && unfoldResult && (
-          <div className="flex-1 min-h-0 p-3 flex flex-col overflow-hidden">
-            <CompartmentDesignView
-              params={params}
-              drawerCount={params.style === 'drawer' ? drawerCount : 1}
-              activeDrawerIndex={clampedDrawerIndex}
-              drawerModes={drawerModes}
-              onSelectDrawerIndex={(idx) => {
-                setActiveDrawerIndex(idx);
-                setCompartmentSelection(null);
-              }}
-              onCopyDrawerToAll={handleCopyDrawerToAll}
-              mode={compartmentMode}
-              onChangeMode={setCompartmentMode}
-              paperBodies={paperBodies}
-              activePaperBodyId={activePaperBody.id}
-              onSelectPaperBody={(id) => {
-                setActivePaperBodyId(id);
-                setCompartmentSelection(null);
-              }}
-              onAddPaperBody={handleAddPaperBody}
-              onDuplicatePaperBody={handleDuplicatePaperBody}
-              onUpdatePaperBodyMeta={handleUpdatePaperBodyMeta}
-              onDeletePaperBody={handleDeletePaperBody}
-              paperMesh={paperMesh}
-              onChangePaperMesh={handleChangeActivePaperMesh}
-              foamState={foamState}
-              onChangeFoamState={setFoamState}
-              importedMeshes={importedMeshes}
-              onChangeImportedMeshes={setImportedMeshes}
-              importedMeshObjectsRef={importedMeshObjectsRef}
-              selection={compartmentSelection}
-              onChangeSelection={handleChangeCompartmentSelection}
-              canUndo={activeHistory.past.length > 0}
-              canRedo={activeHistory.future.length > 0}
-              onPushHistory={pushCompartmentHistory}
-              onUndo={handleUndoCompartment}
-              onRedo={handleRedoCompartment}
-              unfoldResult={unfoldResult}
-              paperBodyUnfolds={paperBodyUnfolds}
-              combinedSeparatedDieline={combinedSeparatedDieline}
-              foamDieline={foamDieline}
-              onExportCompartment={() => {
-                setExportPreset('print');
-                setExportOpen(true);
-              }}
-            />
+          <div className="flex-1 min-h-0 p-3 pb-24 md:pb-20 flex flex-col overflow-hidden">
+            {/* Formal notice for phones & small viewports (< 768px) */}
+            <div className="flex md:hidden flex-1 min-h-0 items-center justify-center px-3 py-4 overflow-y-auto">
+              <div className="w-full max-w-md rounded-2xl border border-[#c4b8a1] bg-[#faf7f0] p-6 shadow-[0_18px_42px_-16px_rgba(37,32,25,0.22)] space-y-5">
+                <div className="flex items-start gap-3.5">
+                  <div className="w-11 h-11 rounded-xl bg-[#ebe4d5] border border-[#c4b8a1]/60 flex items-center justify-center shrink-0 text-[#5d4d38]">
+                    <Monitor className="w-5 h-5" aria-hidden="true" />
+                  </div>
+                  <div className="min-w-0 space-y-1">
+                    <p className="text-[11px] font-mono uppercase tracking-[0.14em] text-[#736858]">
+                      Workspace Notice
+                    </p>
+                    <h2 className="text-lg font-semibold leading-snug text-[#252019]">
+                      Insert Studio Requires a Larger Screen
+                    </h2>
+                  </div>
+                </div>
+
+                <div className="space-y-3 text-sm leading-relaxed text-[#4d453a]">
+                  <p>
+                    Insert Studio includes a comprehensive suite of precision 3D modeling controls—including loop cuts, face extrusions, slot clearances, and multi-cavity cutout tools—that cannot be comfortably or accurately operated on a phone or compact display.
+                  </p>
+                  <p>
+                    To design or edit structural inserts, please open this project on a tablet or desktop screen (minimum 768 px width). Your project data remains preserved across workspaces.
+                  </p>
+                </div>
+
+                <div className="pt-1 flex flex-col sm:flex-row gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => setActiveView('dieline')}
+                    className="flex-1 min-h-[44px] px-4 py-2.5 rounded-xl bg-[#5d4d38] hover:bg-[#493c2b] text-[#faf6ed] text-sm font-semibold transition-colors cursor-pointer"
+                  >
+                    Return to 2D Dieline
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActiveView('assembly3d')}
+                    className="flex-1 min-h-[44px] px-4 py-2.5 rounded-xl bg-[#ebe4d5] hover:bg-[#dfd5c2] border border-[#c4b8a1] text-[#252019] text-sm font-semibold transition-colors cursor-pointer"
+                  >
+                    Open 3D View
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {/* Full Insert Studio workspace on tablet & desktop (>= 768px) */}
+            <div className="hidden md:flex flex-1 min-h-0 flex-col overflow-hidden">
+              <CompartmentDesignView
+                params={params}
+                drawerCount={params.style === 'drawer' ? drawerCount : 1}
+                activeDrawerIndex={clampedDrawerIndex}
+                drawerModes={drawerModes}
+                onSelectDrawerIndex={(idx) => {
+                  setActiveDrawerIndex(idx);
+                  setCompartmentSelection(null);
+                }}
+                onCopyDrawerToAll={handleCopyDrawerToAll}
+                mode={compartmentMode}
+                onChangeMode={setCompartmentMode}
+                paperBodies={paperBodies}
+                activePaperBodyId={activePaperBody.id}
+                onSelectPaperBody={(id) => {
+                  setActivePaperBodyId(id);
+                  setCompartmentSelection(null);
+                }}
+                onAddPaperBody={handleAddPaperBody}
+                onDuplicatePaperBody={handleDuplicatePaperBody}
+                onUpdatePaperBodyMeta={handleUpdatePaperBodyMeta}
+                onDeletePaperBody={handleDeletePaperBody}
+                paperMesh={paperMesh}
+                onChangePaperMesh={handleChangeActivePaperMesh}
+                foamState={foamState}
+                onChangeFoamState={setFoamState}
+                importedMeshes={importedMeshes}
+                onChangeImportedMeshes={setImportedMeshes}
+                importedMeshObjectsRef={importedMeshObjectsRef}
+                selection={compartmentSelection}
+                onChangeSelection={handleChangeCompartmentSelection}
+                canUndo={activeHistory.past.length > 0}
+                canRedo={activeHistory.future.length > 0}
+                onPushHistory={pushCompartmentHistory}
+                onUndo={handleUndoCompartment}
+                onRedo={handleRedoCompartment}
+                unfoldResult={unfoldResult}
+                paperBodyUnfolds={paperBodyUnfolds}
+                combinedSeparatedDieline={combinedSeparatedDieline}
+                foamDieline={foamDieline}
+                onExportCompartment={() => {
+                  setExportPreset('print');
+                  setExportOpen(true);
+                }}
+              />
+            </div>
           </div>
         )}
 
         {!isHomeActive && activeView === 'assembly3d' && (
-          <div className="flex-1 min-h-0 p-3 flex flex-col overflow-hidden">
+          <div className="flex-1 min-h-0 p-3 pb-20 flex flex-col overflow-hidden">
             <Assembly3DView
               params={params}
               simProgress={simProgress}
@@ -1900,13 +1955,17 @@ export default function App() {
         )}
 
         {!isHomeActive && activeView === 'spec' && (
-          <div className="flex-1 min-h-0 p-3 flex flex-col overflow-y-auto">
-            <SpecSheetView dieline={dieline} params={params} />
+          <div className="flex-1 min-h-0 p-3 pb-24 flex flex-col overflow-y-auto">
+            <SpecSheetView
+              dieline={dieline}
+              params={params}
+              onDeleteProject={activeProjectId ? () => handleDeleteProject(activeProjectId) : undefined}
+            />
           </div>
         )}
 
         {!isHomeActive && activeView === 'presets' && (
-          <div className="flex-1 min-h-0 p-3 flex flex-col overflow-y-auto">
+          <div className="flex-1 min-h-0 p-3 pb-16 flex flex-col overflow-y-auto">
             <PresetsView
               currentParams={params}
               customPresets={customPresets}
@@ -1927,6 +1986,16 @@ export default function App() {
               onDeletePreset={(id) => setCustomPresets((prev) => prev.filter((p) => p.id !== id))}
             />
           </div>
+        )}
+
+        {!isHomeActive && (
+          <BottomWorkspaceMenu
+            activeView={activeView}
+            onSelectView={(view) => {
+              setActiveStage(null);
+              setActiveView(view);
+            }}
+          />
         )}
       </main>
 
@@ -1992,7 +2061,7 @@ export default function App() {
         <div
           role="status"
           aria-live="polite"
-          className="fixed bottom-16 left-1/2 -translate-x-1/2 z-50 inline-flex items-center gap-3 px-4 py-2 rounded-xl bg-[#252019] text-white text-xs shadow-xl animate-fade-up"
+          className="fixed bottom-20 left-1/2 -translate-x-1/2 z-50 inline-flex items-center gap-3 px-4 py-2 rounded-xl bg-[#252019] text-white text-xs shadow-xl animate-fade-up"
         >
           <span>{undoBanner}</span>
           <button
@@ -2010,7 +2079,7 @@ export default function App() {
         <div
           role="status"
           aria-live="polite"
-          className="fixed bottom-16 right-4 z-50 inline-flex items-center gap-2 px-3.5 py-2 rounded-lg bg-[#252019] text-white text-xs font-medium shadow-lg"
+          className="fixed bottom-20 right-4 z-50 inline-flex items-center gap-2 px-3.5 py-2 rounded-lg bg-[#252019] text-white text-xs font-medium shadow-lg"
         >
           <Check className="w-3.5 h-3.5 text-[#86efac]" aria-hidden="true" />
           <span>{toastMessage}</span>

@@ -259,6 +259,66 @@ export interface WrapImageAdjustments {
   hueRotate: number; // -180 to +180 degrees (0 = neutral)
 }
 
+export type WrapFillMode = 'solid' | 'gradient' | 'progressive';
+
+export interface WrapGradientStop {
+  id: string;
+  offset: number; // 0..1
+  color: string;
+}
+
+export interface WrapProgressivePoint {
+  id: string;
+  /** Normalized coordinates (0..1) inside the stock sheet or shape bounds */
+  x: number;
+  y: number;
+  /** Optional cubic Bezier outgoing/incoming handle offsets in normalized coords */
+  hxOut?: number;
+  hyOut?: number;
+  hxIn?: number;
+  hyIn?: number;
+  color: string;
+  weight?: number;
+}
+
+export interface WrapFillSpec {
+  mode: WrapFillMode;
+  solidColor: string;
+  gradientKind?: 'linear' | 'radial';
+  gradientAngle?: number; // degrees
+  gradientStops?: WrapGradientStop[];
+  progressivePoints?: WrapProgressivePoint[];
+  progressiveSmoothness?: number; // 0.25..1.5
+}
+
+export type WrapBarcodeFormat = 'CODE128' | 'EAN13' | 'UPC' | 'CODE39';
+
+export interface WrapCodeMeta {
+  kind: 'qr' | 'barcode';
+  payload: string;
+  format?: WrapBarcodeFormat;
+  fgColor: string;
+  bgColor: string;
+}
+
+export interface WrapIngredientRow {
+  id: string;
+  name: string;
+  amount: string;
+}
+
+export type WrapContentBlockKind = 'ingredients' | 'directions' | 'about';
+
+export interface WrapContentBlock {
+  kind: WrapContentBlockKind;
+  heading: string;
+  bodyText?: string;
+  rows?: WrapIngredientRow[];
+  textColor: string;
+  fontSize?: number; // base body font size in mm
+  fontFamily?: string;
+}
+
 export interface WrapElement {
   id: string;
   kind: WrapElementKind;
@@ -274,6 +334,12 @@ export interface WrapElement {
   rotation: number;
   opacity: number;
   color: string;
+  /** Optional advanced fill for shapes (gradient or progressive Bezier spline) */
+  fill?: WrapFillSpec;
+  /** Optional metadata for live editable QR codes and barcodes */
+  codeMeta?: WrapCodeMeta;
+  /** Optional structured packaging content (Ingredient Table / Directions / About box) inside rect container */
+  contentBlock?: WrapContentBlock;
   text?: string;
   fontSize?: number; // mm
   fontFamily?: string;
@@ -291,6 +357,8 @@ export interface WrapElement {
   borderRadius?: number; // mm
   strokeColor?: string;
   strokeWidth?: number; // mm
+  strokeOpacity?: number;
+  linkDimensions?: boolean;
   hidden?: boolean;
   locked?: boolean;
   label?: string;
@@ -298,6 +366,8 @@ export interface WrapElement {
 
 export interface WrapSurfaceDesign {
   paperColor: string;
+  /** Optional stock background gradient / progressive Bezier spline fill */
+  paperFill?: WrapFillSpec;
   paperFinish: 'matte' | 'satin' | 'kraft' | 'linen';
   elements: WrapElement[];
 }

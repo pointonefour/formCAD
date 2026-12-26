@@ -3,8 +3,11 @@ import {
   GeneratedDieline,
   LayerName,
   WrapDesignMap,
+  WrapFillSpec,
 } from '../types/dieline';
 import { ExportOptions } from './dxfExporter';
+import { computeContentBlockGeometry } from './wrapBlockGeometry';
+import { getProgressiveFillDataUrl, resolveFillSpec } from './wrapFillEngine';
 
 export interface SvgExportOptions extends ExportOptions {
   includeWrapArtwork?: boolean;
@@ -193,27 +196,137 @@ export function exportToSvg(
       const ptsStr = placement.outline.map(([px, py]) => `${fmt(px)},${fmt(py)}`).join(' ');
       clipDefs.push(`    <clipPath id="${clipId}"><polygon points="${ptsStr}" /></clipPath>`);
 
+      const pushSvgFillDef = (
+        defId: string,
+        fillSpec: WrapFillSpec | undefined,
+        fallbackColor: string
+      ): { fillAttr: string; patternImageHref?: string } => {
+        if (!fillSpec && fallbackColor === 'transparent') return { fillAttr: 'none' };
+        const resolved = resolveFillSpec(fillSpec, fallbackColor);
+        if (resolved.mode === 'solid') {
+          return { fillAttr: escapeXml(resolved.solidColor) };
+        }
+        if (resolved.mode === 'gradient') {
+          const stops = [...(resolved.gradientStops ?? [])]
+            .sort((a, b) => a.offset - b.offset)
+            .map(
+              (s) =>
+                `<stop offset="${Math.round(s.offset * 100)}%" stop-color="${escapeXml(s.color)}" />`
+            )
+            .join('');
+          if (resolved.gradientKind === 'radial') {
+            clipDefs.push(`    <radialGradient id="${defId}" gradientUnits="objectBoundingBox" cx="50%" cy="50%" r="70%">${stops}</radialGradient>`);
+          } else {
+            const rad = (((resolved.gradientAngle ?? 135) - 90) * Math.PI) / 180;
+            const x1 = 50 - Math.cos(rad) * 50;
+            const y1 = 50 - Math.sin(rad) * 50;
+            const x2 = 50 + Math.cos(rad) * 50;
+            const y2 = 50 + Math.sin(rad) * 50;
+            clipDefs.push(
+              `    <linearGradient id="${defId}" gradientUnits="objectBoundingBox" x1="${fmt(x1)}%" y1="${fmt(y1)}%" x2="${fmt(
+                x2
+              )}%" y2="${fmt(y2)}%">${stops}</linearGradient>`
+            );
+          }
+          return { fillAttr: `url(#${defId})` };
+        }
+        const href = getProgressiveFillDataUrl(resolved, 160, 120);
+        if (href) {
+          return { fillAttr: `url(#${defId})`, patternImageHref: href };
+        }
+        return { fillAttr: escapeXml(resolved.solidColor) };
+      };
+
+      const stockFill = pushSvgFillDef(
+        `wrap-stock-fill-${idx}`,
+        design.paperFill,
+        design.paperColor || '#F8FAFC'
+      );
+      if (stockFill.patternImageHref) {
+        clipDefs.push(
+          `    <pattern id="wrap-stock-fill-${idx}" patternUnits="objectBoundingBox" patternContentUnits="objectBoundingBox" width="1" height="1"><image href="${escapeXml(
+            stockFill.patternImageHref
+          )}" width="1" height="1" preserveAspectRatio="none" /></pattern>`
+        );
+      }
+
       const inner: string[] = [
         `    <rect x="${fmt(placement.centerX - placement.width / 2 - 2)}" y="${fmt(
           placement.centerY - placement.height / 2 - 2
         )}" width="${fmt(placement.width + 4)}" height="${fmt(
           placement.height + 4
-        )}" fill="${escapeXml(design.paperColor || '#F8FAFC')}" />`,
+        )}" fill="${stockFill.fillAttr}" />`,
       ];
 
-      for (const el of design.elements) {
+      design.elements.forEach((el, elIdx) => {
+        if (el.hidden) return;
         const absX = placement.centerX + el.x;
         const absY = placement.centerY + el.y;
         const tf = `translate(${fmt(absX)} ${fmt(absY)}) rotate(${fmt(el.rotation || 0)})`;
         const op = el.opacity ?? 1;
 
         if (el.kind === 'rect') {
+          const elFill = pushSvgFillDef(`wrap-el-fill-${idx}-${elIdx}`, el.fill, el.color);
+          if (elFill.patternImageHref) {
+            clipDefs.push(
+              `    <pattern id="wrap-el-fill-${idx}-${elIdx}" patternUnits="objectBoundingBox" patternContentUnits="objectBoundingBox" width="1" height="1"><image href="${escapeXml(
+                elFill.patternImageHref
+              )}" width="1" height="1" preserveAspectRatio="none" /></pattern>`
+            );
+          }
+          const strokeAttrs =
+            el.strokeWidth && el.strokeWidth > 0
+              ? ` stroke="${escapeXml(el.strokeColor || '#252019')}" stroke-width="${fmt(el.strokeWidth)}" stroke-opacity="${fmt(el.strokeOpacity ?? 1)}"`
+              : '';
           inner.push(
             `    <rect x="${fmt(-el.width / 2)}" y="${fmt(-el.height / 2)}" width="${fmt(
               el.width
-            )}" height="${fmt(el.height)}" rx="${fmt(el.borderRadius ?? 0)}" fill="${escapeXml(
-              el.color
-            )}" fill-opacity="${fmt(op)}" transform="${tf}" />`
+            )}" height="${fmt(el.height)}" rx="${fmt(el.borderRadius ?? 0)}" fill="${
+              elFill.fillAttr
+            }" fill-opacity="${fmt(op)}"${strokeAttrs} transform="${tf}" />`
+          );
+          if (el.contentBlock) {
+            const blockGeo = computeContentBlockGeometry(el);
+            if (blockGeo) {
+              const blockInner: string[] = [];
+              for (const ln of blockGeo.lines) {
+                blockInner.push(
+                  `      <line x1="${fmt(ln.x1)}" y1="${fmt(ln.y1)}" x2="${fmt(ln.x2)}" y2="${fmt(ln.y2)}" stroke="${escapeXml(blockGeo.textColor)}" stroke-opacity="${fmt(ln.opacity)}" stroke-width="${fmt(ln.strokeWidth)}" />`
+                );
+              }
+              for (const t of blockGeo.texts) {
+                const anchor = t.align === 'right' ? 'end' : 'start';
+                const ls = t.letterSpacing ? ` letter-spacing="${fmt(t.letterSpacing)}"` : '';
+                blockInner.push(
+                  `      <text x="${fmt(t.x)}" y="${fmt(t.y)}" font-family="${escapeXml(t.fontFamily)}" font-size="${fmt(t.fontSize)}" font-weight="${t.fontWeight}"${ls} fill="${escapeXml(blockGeo.textColor)}" fill-opacity="${fmt(t.opacity ?? 1)}" text-anchor="${anchor}" dominant-baseline="central">${escapeXml(t.text)}</text>`
+                );
+              }
+              inner.push(`    <g transform="${tf}">\n${blockInner.join('\n')}\n    </g>`);
+            }
+          }
+        } else if (el.kind === 'ellipse') {
+          const elFill = pushSvgFillDef(`wrap-el-fill-${idx}-${elIdx}`, el.fill, el.color);
+          if (elFill.patternImageHref) {
+            clipDefs.push(
+              `    <pattern id="wrap-el-fill-${idx}-${elIdx}" patternUnits="objectBoundingBox" patternContentUnits="objectBoundingBox" width="1" height="1"><image href="${escapeXml(
+                elFill.patternImageHref
+              )}" width="1" height="1" preserveAspectRatio="none" /></pattern>`
+            );
+          }
+          const strokeAttrs =
+            el.strokeWidth && el.strokeWidth > 0
+              ? ` stroke="${escapeXml(el.strokeColor || '#252019')}" stroke-width="${fmt(el.strokeWidth)}" stroke-opacity="${fmt(el.strokeOpacity ?? 1)}"`
+              : '';
+          inner.push(
+            `    <ellipse cx="0" cy="0" rx="${fmt(Math.max(0.5, el.width / 2))}" ry="${fmt(
+              Math.max(0.5, el.height / 2)
+            )}" fill="${elFill.fillAttr}" fill-opacity="${fmt(op)}"${strokeAttrs} transform="${tf}" />`
+          );
+        } else if (el.kind === 'line') {
+          inner.push(
+            `    <line x1="${fmt(-el.width / 2)}" y1="0" x2="${fmt(el.width / 2)}" y2="0" stroke="${escapeXml(
+              el.color || '#0F172A'
+            )}" stroke-width="${fmt(Math.max(0.25, el.height || el.strokeWidth || 0.6))}" stroke-linecap="round" opacity="${fmt(op)}" transform="${tf}" />`
           );
         } else if (el.kind === 'image' && el.imageDataUrl) {
           inner.push(
@@ -236,7 +349,7 @@ export function exportToSvg(
             )}</text>`
           );
         }
-      }
+      });
 
       artworkGroups.push(`  <g id="WRAP_ARTWORK_${placement.targetId}" clip-path="url(#${clipId})">\n${inner.join('\n')}\n  </g>`);
     });

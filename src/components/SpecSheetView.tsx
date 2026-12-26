@@ -1,3 +1,5 @@
+import { useState } from 'react';
+import { Trash2 } from 'lucide-react';
 import { BoxParams, GeneratedDieline } from '../types/dieline';
 import { formatDim } from '../engine/presets';
 import { CollapsiblePanel } from './ui/CollapsiblePanel';
@@ -6,6 +8,7 @@ import { BoxLineDrawingPreview } from './BoxLineDrawingPreview';
 interface SpecSheetViewProps {
   dieline: GeneratedDieline;
   params: BoxParams;
+  onDeleteProject?: () => void;
 }
 
 const MILL_SHEETS = [
@@ -14,7 +17,8 @@ const MILL_SHEETS = [
   { name: 'Euro Mill Sheet (1000 × 1400 mm)', w: 1000, h: 1400 },
 ];
 
-export function SpecSheetView({ dieline, params }: SpecSheetViewProps) {
+export function SpecSheetView({ dieline, params, onDeleteProject }: SpecSheetViewProps) {
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const unit = params.unit;
   const comp = dieline.compensationSummary;
 
@@ -34,7 +38,7 @@ export function SpecSheetView({ dieline, params }: SpecSheetViewProps) {
   };
 
   return (
-    <div className="flex-1 pdf-panel border border-[#c4b8a1] rounded-[6px] min-h-0 lg:h-full overflow-y-auto p-6 lg:p-8">
+    <div className="flex-1 pdf-panel border border-[#c4b8a1] rounded-[6px] min-h-0 lg:h-full overflow-y-auto p-6 lg:p-8 pb-24 lg:pb-24">
       <div className="max-w-5xl mx-auto space-y-6">
         {/* Header block with orthographic line-drawing preview */}
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-5 pb-5 border-b border-[#c4b8a1]/38">
@@ -333,6 +337,49 @@ export function SpecSheetView({ dieline, params }: SpecSheetViewProps) {
             </div>
           )}
         </CollapsiblePanel>
+
+        {/* Bottom Project Management: Delete Project */}
+        {onDeleteProject && (
+          <div className="pt-4 border-t border-[#c4b8a1]/45 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="min-w-0">
+              <div className="text-xs font-semibold text-[#252019]">Remove project</div>
+              <p className="text-[11px] text-[#6b6152] mt-0.5 truncate">
+                Permanently delete “{params.partName || 'Untitled Box'}” from this workspace.
+              </p>
+            </div>
+            {confirmDelete ? (
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setConfirmDelete(false)}
+                  className="h-9 px-3.5 text-xs font-medium rounded-lg bg-[#ebe4d5] hover:bg-[#dfd5c2] text-[#252019] cursor-pointer transition-colors"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setConfirmDelete(false);
+                    onDeleteProject();
+                  }}
+                  className="inline-flex items-center gap-1.5 h-9 px-3.5 text-xs font-semibold rounded-lg bg-[#b91c1c] hover:bg-[#991b1b] text-white cursor-pointer transition-colors"
+                >
+                  <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Confirm Delete</span>
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setConfirmDelete(true)}
+                className="inline-flex items-center gap-1.5 h-9 px-3.5 text-xs font-semibold rounded-lg border border-[#b91c1c]/35 bg-[#fef2f2] hover:bg-[#fee2e2] text-[#b91c1c] cursor-pointer transition-colors shrink-0 self-start sm:self-auto"
+              >
+                <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Delete Project</span>
+              </button>
+            )}
+          </div>
+        )}
       </div>
     </div>
   );

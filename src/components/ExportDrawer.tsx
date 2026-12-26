@@ -30,6 +30,7 @@ import {
   resolveModel3DUnitScale,
 } from '../engine/model3dExporter';
 import { formatDim } from '../engine/presets';
+import { sanitizeFileBaseName } from '../engine/projectFile';
 import { loadInitialStudioSettings } from './StudioSceneControls';
 import { CompartmentExportSheet, ExportFormat } from './ExportModal';
 
@@ -106,15 +107,14 @@ const PRESET_DEFS: Array<{
   },
 ];
 
-function buildFileName(params: BoxParams, format: ExportFormat, target: 'box' | 'compartment'): string {
-  const slug = (params.partName || 'formacad-box')
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '') || 'formacad-box';
-  const dim = `${Math.round(params.length)}x${Math.round(params.width)}x${Math.round(params.height)}`;
-  const t = `${params.boardThickness.toFixed(params.boardThickness < 1 ? 2 : 1)}mm`;
-  const suffix = target === 'compartment' ? '-insert' : '';
-  return `${slug}-${dim}-${t}${suffix}.${format}`;
+function buildDefaultBaseName(params: BoxParams, target: 'box' | 'compartment'): string {
+  const base = sanitizeFileBaseName(params.partName, 'Untitled Box');
+  return target === 'compartment' ? `${base} - Insert` : base;
+}
+
+function formatExportFileName(baseName: string, format: ExportFormat, fallbackBase: string): string {
+  const safe = sanitizeFileBaseName(baseName, fallbackBase);
+  return `${safe}.${format}`;
 }
 
 function triggerDownload(content: BlobPart, fileName: string, mime: string) {
@@ -168,11 +168,17 @@ export function ExportDrawer({
   const [glbAnimMode, setGlbAnimMode] = useState<GlbAnimationMode>('none');
   const [isDownloading, setIsDownloading] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [customFileBase, setCustomFileBase] = useState<string>(() =>
+    buildDefaultBaseName(params, initialTarget)
+  );
+  const [hasCustomFileBase, setHasCustomFileBase] = useState(false);
   const [decodedImages, setDecodedImages] = useState<Map<string, PdfDecodedImage>>(() => new Map());
 
   useEffect(() => {
     if (!isOpen) return;
     setExportTarget(initialTarget);
+    setCustomFileBase(buildDefaultBaseName(params, initialTarget));
+    setHasCustomFileBase(false);
     setStatusMessage(null);
     if (initialPreset === '3d') {
       setPreset('3d');
@@ -187,7 +193,7 @@ export function ExportDrawer({
       setDrawingMode(def.drawingMode);
       setLayers(new Set(def.layers));
     }
-  }, [isOpen, initialPreset, initialTarget]);
+  }, [isOpen, initialPreset, initialTarget, params]);
 
   // Escape closes drawer
   useEffect(() => {
@@ -264,9 +270,20 @@ export function ExportDrawer({
   const activeDieline =
     exportTarget === 'compartment' && compartmentDieline ? compartmentDieline : dieline;
 
+  const defaultBaseName = useMemo(
+    () => buildDefaultBaseName(params, exportTarget),
+    [params, exportTarget]
+  );
+
+  useEffect(() => {
+    if (!hasCustomFileBase) {
+      setCustomFileBase(defaultBaseName);
+    }
+  }, [defaultBaseName, hasCustomFileBase]);
+
   const outputFileName = useMemo(
-    () => buildFileName(effectiveParams, format, exportTarget),
-    [effectiveParams, format, exportTarget]
+    () => formatExportFileName(customFileBase, format, defaultBaseName),
+    [customFileBase, format, defaultBaseName]
   );
 
   const insertExportData = useMemo<InsertExportData>(
@@ -481,14 +498,41 @@ export function ExportDrawer({
             </div>
           </div>
 
-          {/* Pre-download Output Summary */}
-          <div className="rounded-xl border border-[#d6ccb8] bg-[#f3eee3] p-4 space-y-2.5 text-xs">
-            <div className="flex items-center justify-between gap-3">
-              <span className="text-[#544c40]">File</span>
-              <span className="font-mono font-medium text-[#252019] truncate max-w-[230px]" title={outputFileName}>
-                {outputFileName}
-              </span>
-            </div>
+          {/* Pre-download Output Summary + Editable Export File Name */}
+          <div className="rounded-xl border border-[#d6ccb8] bg-[#f3eee3] p-4 space-y-3 text-xs">
+            <label className="block space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-medium text-[#544c40]">File name</span>
+                {hasCustomFileBase && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setHasCustomFileBase(false);
+                      setCustomFileBase(defaultBaseName);
+                    }}
+                    className="text-[11px] font-medium text-[#5d4d38] hover:underline cursor-pointer"
+                  >
+                    Use project name
+                  </button>
+                )}
+              </div>
+              <div className="flex items-center bg-[#fdfbf7] border border-[#cfc4ae] focus-within:border-[#5d4d38] focus-within:ring-2 focus-within:ring-[#5d4d38]/15 rounded-lg overflow-hidden">
+                <input
+                  type="text"
+                  value={customFileBase}
+                  onChange={(e) => {
+                    setHasCustomFileBase(true);
+                    setCustomFileBase(e.target.value);
+                  }}
+                  placeholder={defaultBaseName}
+                  aria-label="Export file name"
+                  className="flex-1 min-w-0 h-9 px-3 text-xs font-mono font-medium text-[#252019] bg-transparent focus:outline-none"
+                />
+                <span className="px-2.5 h-9 inline-flex items-center text-[11px] font-mono font-semibold uppercase text-[#544c40] bg-[#ebe4d5] border-l border-[#d6ccb8] shrink-0">
+                  .{format}
+                </span>
+              </div>
+            </label>
             <div className="flex items-center justify-between gap-3">
               <span className="text-[#544c40]">Scale</span>
               <span

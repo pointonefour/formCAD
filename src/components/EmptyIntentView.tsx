@@ -1,5 +1,5 @@
 import { FormEvent, memo, useMemo, useRef, useState } from 'react';
-import { AlertCircle, ArrowRight, ArrowUp, FolderOpen, X } from 'lucide-react';
+import { AlertCircle, ArrowRight, ArrowUp, ChevronDown, Compass, FolderOpen, X } from 'lucide-react';
 import { AgentClarification, DielineAgentResponse, EXAMPLE_INTENTS } from '../agent/dielineAgent';
 import {
   ProjectDocument,
@@ -99,7 +99,6 @@ const AmbientDielineBackdrop = memo(function AmbientDielineBackdrop() {
     () =>
       MARQUEE_BANDS.map((band) => ({
         ...band,
-        // Duplicate the sequence twice so translate3d(-50%) loops seamlessly with zero jump
         sequence: [...band.presets, ...band.presets, ...band.presets, ...band.presets],
       })),
     []
@@ -170,12 +169,16 @@ export function EmptyIntentView({
   onSelectTemplate,
 }: EmptyIntentViewProps) {
   const [prompt, setPrompt] = useState('');
-  const [showSaved, setShowSaved] = useState(false);
+  const [discoverOpen, setDiscoverOpen] = useState(false);
   const [hoveredPresetId, setHoveredPresetId] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
-  const sortedProjects = [...projects].sort(
-    (a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()
+  const sortedProjects = useMemo(
+    () =>
+      [...projects].sort(
+        (a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()
+      ),
+    [projects]
   );
 
   const handleSubmit = (e: FormEvent) => {
@@ -185,7 +188,8 @@ export function EmptyIntentView({
   };
 
   const hasCurrentProject = Boolean(activeProject);
-  const currentProjectName = currentParams.partName || activeProject?.params.partName || 'Untitled Box';
+  const currentProjectName =
+    currentParams.partName || activeProject?.params.partName || 'Untitled Box';
 
   return (
     <section
@@ -196,8 +200,8 @@ export function EmptyIntentView({
       <AmbientDielineBackdrop />
 
       <div className="relative z-10 min-h-full flex flex-col items-center justify-center px-5 sm:px-8 py-10 sm:py-12">
-        <div className="w-full max-w-5xl space-y-8">
-          {/* Calm resume banner for current working project */}
+        <div className="w-full max-w-5xl space-y-6">
+          {/* Calm resume banner for currently paused working project */}
           {hasCurrentProject && (
             <div
               className="flex justify-center animate-welcome-in"
@@ -206,9 +210,9 @@ export function EmptyIntentView({
               <button
                 type="button"
                 onClick={onResumeProject}
-                className="group inline-flex items-center gap-3 pl-4 pr-3 py-2 rounded-lg bg-[#faf7f0]/90 hover:bg-[#fdfbf7] border border-[#d6ccb8] hover:border-[#5d4d38]/60 text-xs text-[#252019] shadow-[0_6px_20px_-14px_rgba(37,32,25,0.22)] transition-all duration-200 cursor-pointer max-w-full"
+                className="group inline-flex items-center gap-3 pl-4 pr-3 py-2 rounded-lg bg-[#faf7f0]/92 hover:bg-[#fdfbf7] border border-[#d6ccb8] hover:border-[#5d4d38]/60 text-xs text-[#252019] shadow-[0_6px_20px_-14px_rgba(37,32,25,0.22)] transition-all duration-200 cursor-pointer max-w-full"
               >
-                <span className="text-[#736858] whitespace-nowrap shrink-0">Current project</span>
+                <span className="text-[#736858] whitespace-nowrap shrink-0">Paused project</span>
                 <span className="text-[#c4b8a1]" aria-hidden="true">·</span>
                 <span className="font-semibold truncate max-w-[180px] sm:max-w-[260px]">
                   {currentProjectName}
@@ -219,7 +223,7 @@ export function EmptyIntentView({
                   {formatDim(currentParams.height, currentParams.unit, 0)} {currentParams.unit}
                 </span>
                 <span className="inline-flex items-center gap-1 pl-2 ml-0.5 border-l border-[#d6ccb8] font-semibold text-[#5d4d38] group-hover:text-[#252019] whitespace-nowrap shrink-0">
-                  Continue
+                  Resume
                   <ArrowRight
                     className="w-3.5 h-3.5 transition-transform duration-200 group-hover:translate-x-0.5"
                     aria-hidden="true"
@@ -253,7 +257,7 @@ export function EmptyIntentView({
                 Welcome to FormaCAD
               </h1>
               <p className="text-sm sm:text-[15px] text-[#544c40] leading-relaxed">
-                Start by describing your box below, or hover any template to preview how it folds.
+                Describe your box below, resume a paused workspace, or open Discover Projects for templates and recents.
               </p>
             </div>
           </div>
@@ -410,145 +414,253 @@ export function EmptyIntentView({
             )}
           </div>
 
-          {/* Square Template Showcase with Attention Expander & Hover Fold Animation */}
+          {/* Discover Projects Initiator & Expandable Panel */}
           <div
-            className="space-y-3 animate-welcome-in"
-            style={{ animationDelay: '300ms' }}
+            className="w-full space-y-4 animate-welcome-in"
+            style={{ animationDelay: '290ms' }}
           >
-            <div className="flex items-baseline justify-between gap-4 px-0.5">
-              <h2 className="text-[13px] font-semibold text-[#252019]">
-                Box Templates
-              </h2>
-              <p className="text-xs text-[#736858]">
-                Hover to preview fold motion · Click to start
-              </p>
-            </div>
+            {/* Header row: Discover moves smoothly from center to left edge when opened */}
+            <div className="w-full flex items-center gap-3">
+              <div
+                aria-hidden="true"
+                className="min-w-0 transition-[flex-grow] duration-350 ease-[cubic-bezier(0.22,1,0.36,1)]"
+                style={{ flexGrow: discoverOpen ? 0 : 1 }}
+              />
 
-            <div
-              className="grid grid-cols-2 sm:grid-cols-4 gap-3 sm:gap-3.5"
-              onMouseLeave={() => setHoveredPresetId(null)}
-            >
-              {BUILTIN_PRESETS.map((preset) => {
-                const isHovered = hoveredPresetId === preset.id;
-                const anotherHovered = hoveredPresetId !== null && !isHovered;
-                const displayName = SHORT_TEMPLATE_NAMES[preset.id] ?? preset.name;
-                const p = preset.params;
+              <button
+                type="button"
+                onClick={() => setDiscoverOpen((v) => !v)}
+                aria-expanded={discoverOpen}
+                aria-controls="discover-projects-panel"
+                className={`inline-flex items-center gap-2.5 h-10 px-4 rounded-xl border text-xs font-semibold transition-all duration-300 cursor-pointer shrink-0 ${
+                  discoverOpen
+                    ? 'bg-[#faf7f0] border-[#5d4d38]/55 text-[#252019] shadow-sm'
+                    : 'bg-[#faf7f0]/92 hover:bg-[#fdfbf7] border-[#d6ccb8] hover:border-[#5d4d38]/60 text-[#252019] shadow-[0_6px_20px_-14px_rgba(37,32,25,0.22)]'
+                }`}
+              >
+                <Compass className="w-4 h-4 text-[#5d4d38] shrink-0" aria-hidden="true" />
+                <span>Discover Projects</span>
+                <span className="text-[11px] font-mono font-normal text-[#736858] hidden sm:inline">
+                  {sortedProjects.length > 0 ? `${sortedProjects.length} recent · ` : ''}
+                  {BUILTIN_PRESETS.length} templates
+                </span>
+                <ChevronDown
+                  className={`w-3.5 h-3.5 text-[#736858] transition-transform duration-300 ${
+                    discoverOpen ? 'rotate-180' : ''
+                  }`}
+                  aria-hidden="true"
+                />
+              </button>
 
-                return (
+              <div
+                className="min-w-0 flex items-center justify-end gap-4 transition-[flex-grow] duration-350 ease-[cubic-bezier(0.22,1,0.36,1)]"
+                style={{ flexGrow: 1 }}
+              >
+                <div
+                  className={`flex items-center gap-3 transition-opacity duration-300 ${
+                    discoverOpen ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none w-0 overflow-hidden'
+                  }`}
+                >
                   <button
-                    key={preset.id}
                     type="button"
-                    onClick={() => onSelectTemplate(preset.params)}
-                    onMouseEnter={() => setHoveredPresetId(preset.id)}
-                    onFocus={() => setHoveredPresetId(preset.id)}
-                    onBlur={() => setHoveredPresetId((cur) => (cur === preset.id ? null : cur))}
-                    style={{
-                      transform: isHovered
-                        ? 'scale(1.06) translate3d(0, -4px, 0)'
-                        : anotherHovered
-                          ? 'scale(0.955) translate3d(0, 0, 0)'
-                          : 'scale(1) translate3d(0, 0, 0)',
-                      opacity: anotherHovered ? 0.72 : 1,
-                      transitionProperty: 'transform, opacity, border-color, box-shadow, background-color',
-                      transitionDuration: '240ms',
-                      transitionTimingFunction: 'cubic-bezier(0.16, 1, 0.3, 1)',
-                    }}
-                    className={`group relative aspect-square rounded-xl border p-3 flex flex-col justify-between text-left cursor-pointer focus-visible:outline-2 focus-visible:outline-[#5d4d38] focus-visible:outline-offset-2 ${
-                      isHovered
-                        ? 'z-20 bg-[#fffdf8] border-[#5d4d38] shadow-[0_20px_38px_-16px_rgba(37,32,25,0.28)]'
-                        : 'z-0 bg-[#faf7f0]/92 border-[#d6ccb8] shadow-[0_2px_10px_-6px_rgba(37,32,25,0.12)]'
-                    }`}
+                    onClick={onOpenJsonFile}
+                    className="inline-flex items-center gap-1.5 h-9 px-3 rounded-lg bg-[#faf7f0]/95 hover:bg-[#fdfbf7] border border-[#d6ccb8] text-xs font-medium text-[#4d453a] hover:text-[#252019] transition-colors whitespace-nowrap cursor-pointer"
                   >
-                    {/* Pure orthographic CAD line-art canvas */}
-                    <div className="flex-1 min-h-0 w-full flex items-center justify-center rounded-lg bg-[#fdfbf7] border border-[#ebe4d5] overflow-hidden p-2 pointer-events-none">
-                      <TemplateLineArt
-                        params={p}
-                        playing={isHovered}
-                        label={displayName}
-                      />
-                    </div>
-
-                    {/* Clean unboxed template name & dimensions */}
-                    <div className="pt-2.5 flex items-baseline justify-between gap-2 min-w-0">
-                      <span className="text-[13px] font-semibold text-[#252019] truncate">
-                        {displayName}
-                      </span>
-                      <span className="text-[11px] font-mono tabular-nums text-[#736858] shrink-0">
-                        {Math.round(p.length)}×{Math.round(p.width)}×{Math.round(p.height)}
-                      </span>
-                    </div>
+                    <FolderOpen className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Open .json</span>
                   </button>
-                );
-              })}
+                </div>
+              </div>
             </div>
-          </div>
 
-          {/* Quiet secondary file links */}
-          <div
-            className="pt-1 flex flex-wrap items-center justify-center gap-x-5 gap-y-2 text-xs text-[#544c40] animate-welcome-in"
-            style={{ animationDelay: '380ms' }}
-          >
-            <button
-              type="button"
-              onClick={onOpenJsonFile}
-              className="inline-flex items-center gap-1.5 hover:text-[#252019] transition-colors cursor-pointer"
+            {/* Collapsible Panel Content (fades in while header shifts left) */}
+            <div
+              id="discover-projects-panel"
+              aria-hidden={!discoverOpen}
+              className={`grid fc-collapse-grid ${
+                discoverOpen
+                  ? 'grid-rows-[1fr] opacity-100'
+                  : 'grid-rows-[0fr] opacity-0 pointer-events-none'
+              }`}
             >
-              <FolderOpen className="w-3.5 h-3.5" aria-hidden="true" />
-              Open .json file
-            </button>
-            {sortedProjects.length > 0 && (
-              <>
-                <span className="text-[#bdb097]" aria-hidden="true">·</span>
-                <button
-                  type="button"
-                  onClick={() => setShowSaved((v) => !v)}
-                  className="hover:text-[#252019] transition-colors cursor-pointer"
+              <div className="overflow-hidden min-h-0">
+                <div
+                  className={`bg-[#faf7f0]/92 backdrop-blur-xs border border-[#d6ccb8] rounded-2xl p-4 sm:p-6 space-y-6 shadow-[0_14px_38px_-22px_rgba(37,32,25,0.22)] transition-[opacity,transform] duration-350 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                    discoverOpen ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-2'
+                  }`}
                 >
-                  {showSaved ? 'Hide recent files' : `Recent files (${sortedProjects.length})`}
-                </button>
-              </>
-            )}
-            <span className="text-[#bdb097] hidden sm:inline" aria-hidden="true">·</span>
-            <span className="hidden sm:inline text-[#736858]">
-              Press{' '}
-              <kbd className="font-mono text-[11px] px-1.5 py-0.5 rounded bg-[#e1d8c5] text-[#252019]">
-                ⌘K
-              </kbd>{' '}
-              anytime
-            </span>
-          </div>
-
-          {/* Expandable list of saved projects */}
-          {showSaved && sortedProjects.length > 0 && (
-            <div className="max-w-2xl mx-auto bg-[#faf7f0] border border-[#d6ccb8] rounded-xl divide-y divide-[#d6ccb8] overflow-hidden animate-fade-up">
-              {sortedProjects.map((project) => (
-                <button
-                  key={project.id}
-                  type="button"
-                  onClick={() => onOpenProject(project.id)}
-                  className="w-full px-4 py-3 flex items-center justify-between gap-4 text-left hover:bg-[#f3eee3] transition-colors cursor-pointer"
-                >
-                  <div className="min-w-0">
-                    <div className="text-sm font-medium text-[#252019] truncate">
-                      {project.params.partName || 'Untitled Box'}
+                  {/* Recent Projects List */}
+                  <div className="space-y-2.5">
+                    <div className="flex items-center justify-between gap-3">
+                      <h2 className="text-[13px] font-semibold text-[#252019]">
+                        Recent Projects
+                      </h2>
+                      <button
+                        type="button"
+                        onClick={onOpenJsonFile}
+                        className="inline-flex items-center gap-1.5 text-xs font-medium text-[#5d4d38] hover:text-[#252019] transition-colors cursor-pointer sm:hidden"
+                      >
+                        <FolderOpen className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>Open .json</span>
+                      </button>
                     </div>
-                    <div className="text-xs text-[#736858] mt-0.5 flex items-center gap-2">
-                      <span>{getBoxStyleDisplayLabel(project.params.style)}</span>
-                      <span aria-hidden="true">·</span>
-                      <span className="font-mono tabular-nums">
-                        {formatDim(project.params.length, project.params.unit, 0)}×
-                        {formatDim(project.params.width, project.params.unit, 0)}×
-                        {formatDim(project.params.height, project.params.unit, 0)} {project.params.unit}
-                      </span>
+
+                    {sortedProjects.length > 0 ? (
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                        {sortedProjects.map((project) => {
+                          const isPaused = activeProject?.id === project.id;
+                          return (
+                            <button
+                              key={project.id}
+                              type="button"
+                              onClick={() =>
+                                isPaused ? onResumeProject() : onOpenProject(project.id)
+                              }
+                              className={`group w-full px-3.5 py-3 rounded-xl border text-left transition-colors cursor-pointer flex items-center justify-between gap-3 ${
+                                isPaused
+                                  ? 'bg-[#f4efe4] border-[#5d4d38]/55 hover:bg-[#efe8db]'
+                                  : 'bg-[#fdfbf7] border-[#d6ccb8] hover:border-[#5d4d38]/50 hover:bg-[#f4efe4]'
+                              }`}
+                            >
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-2 min-w-0">
+                                  <span className="text-sm font-semibold text-[#252019] truncate">
+                                    {project.params.partName || 'Untitled Box'}
+                                  </span>
+                                  {isPaused && (
+                                    <span className="text-[10px] font-mono uppercase tracking-wide text-[#5d4d38] font-semibold shrink-0">
+                                      Paused
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="text-xs text-[#736858] mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                                  <span>{getBoxStyleDisplayLabel(project.params.style)}</span>
+                                  <span aria-hidden="true">·</span>
+                                  <span className="font-mono tabular-nums">
+                                    {formatDim(project.params.length, project.params.unit, 0)}×
+                                    {formatDim(project.params.width, project.params.unit, 0)}×
+                                    {formatDim(project.params.height, project.params.unit, 0)}{' '}
+                                    {project.params.unit}
+                                  </span>
+                                </div>
+                              </div>
+                              <div className="flex items-center gap-2 shrink-0">
+                                <span className="text-[11px] text-[#736858] tabular-nums">
+                                  {formatRelativeTime(project.updatedAt)}
+                                </span>
+                                <ArrowRight
+                                  className="w-3.5 h-3.5 text-[#736858] group-hover:text-[#252019] group-hover:translate-x-0.5 transition-transform"
+                                  aria-hidden="true"
+                                />
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    ) : (
+                      <div className="px-4 py-3 rounded-xl border border-dashed border-[#d6ccb8] text-xs text-[#736858]">
+                        No recent projects yet. Describe a box above or pick a template below to start.
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Box Templates Square Grid (preserves hover fold animation + attention expander) */}
+                  <div className="space-y-3 pt-2 border-t border-[#d6ccb8]/75">
+                    <div className="flex items-baseline justify-between gap-4">
+                      <h2 className="text-[13px] font-semibold text-[#252019]">
+                        Box Templates
+                      </h2>
+                      <p className="text-xs text-[#736858]">
+                        Hover to preview fold motion · Click to start
+                      </p>
+                    </div>
+
+                    <div
+                      className="grid grid-cols-2 sm:grid-cols-4 gap-3 sm:gap-3.5"
+                      onMouseLeave={() => setHoveredPresetId(null)}
+                    >
+                      {BUILTIN_PRESETS.map((preset) => {
+                        const isHovered = hoveredPresetId === preset.id;
+                        const anotherHovered = hoveredPresetId !== null && !isHovered;
+                        const displayName = SHORT_TEMPLATE_NAMES[preset.id] ?? preset.name;
+                        const p = preset.params;
+
+                        return (
+                          <button
+                            key={preset.id}
+                            type="button"
+                            onClick={() => onSelectTemplate(preset.params)}
+                            onMouseEnter={() => setHoveredPresetId(preset.id)}
+                            onFocus={() => setHoveredPresetId(preset.id)}
+                            onBlur={() =>
+                              setHoveredPresetId((cur) => (cur === preset.id ? null : cur))
+                            }
+                            style={{
+                              transform: isHovered
+                                ? 'scale(1.06) translate3d(0, -4px, 0)'
+                                : anotherHovered
+                                  ? 'scale(0.955) translate3d(0, 0, 0)'
+                                  : 'scale(1) translate3d(0, 0, 0)',
+                              opacity: anotherHovered ? 0.72 : 1,
+                              transitionProperty:
+                                'transform, opacity, border-color, box-shadow, background-color',
+                              transitionDuration: '240ms',
+                              transitionTimingFunction: 'cubic-bezier(0.16, 1, 0.3, 1)',
+                            }}
+                            className={`group relative aspect-square rounded-xl border p-3 flex flex-col justify-between text-left cursor-pointer focus-visible:outline-2 focus-visible:outline-[#5d4d38] focus-visible:outline-offset-2 ${
+                              isHovered
+                                ? 'z-20 bg-[#fffdf8] border-[#5d4d38] shadow-[0_20px_38px_-16px_rgba(37,32,25,0.28)]'
+                                : 'z-0 bg-[#fdfbf7] border-[#d6ccb8] shadow-[0_2px_10px_-6px_rgba(37,32,25,0.12)]'
+                            }`}
+                          >
+                            {/* Pure orthographic CAD line-art canvas */}
+                            <div className="flex-1 min-h-0 w-full flex items-center justify-center rounded-lg bg-[#f8f4ec] border border-[#ebe4d5] overflow-hidden p-2 pointer-events-none">
+                              <TemplateLineArt
+                                params={p}
+                                playing={isHovered}
+                                label={displayName}
+                              />
+                            </div>
+
+                            {/* Clean unboxed template name & dimensions */}
+                            <div className="pt-2.5 flex items-baseline justify-between gap-2 min-w-0">
+                              <span className="text-[13px] font-semibold text-[#252019] truncate">
+                                {displayName}
+                              </span>
+                              <span className="text-[11px] font-mono tabular-nums text-[#736858] shrink-0">
+                                {Math.round(p.length)}×{Math.round(p.width)}×{Math.round(p.height)}
+                              </span>
+                            </div>
+                          </button>
+                        );
+                      })}
                     </div>
                   </div>
-                  <span className="text-xs text-[#736858] shrink-0">
-                    {formatRelativeTime(project.updatedAt)}
-                  </span>
-                </button>
-              ))}
+                </div>
+              </div>
             </div>
-          )}
+
+            {!discoverOpen && (
+              <div className="flex flex-wrap items-center justify-center gap-x-5 gap-y-2 text-xs text-[#736858]">
+                <button
+                  type="button"
+                  onClick={onOpenJsonFile}
+                  className="inline-flex items-center gap-1.5 text-[#544c40] hover:text-[#252019] transition-colors cursor-pointer"
+                >
+                  <FolderOpen className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Open .json file</span>
+                </button>
+                <span className="text-[#bdb097] hidden sm:inline" aria-hidden="true">·</span>
+                <span className="hidden sm:inline">
+                  Press{' '}
+                  <kbd className="font-mono text-[11px] px-1.5 py-0.5 rounded bg-[#e1d8c5] text-[#252019]">
+                    ⌘K
+                  </kbd>{' '}
+                  anytime
+                </span>
+              </div>
+            )}
+          </div>
         </div>
       </div>
     </section>

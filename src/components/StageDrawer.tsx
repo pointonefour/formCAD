@@ -338,6 +338,18 @@ export function StageDrawer({
               <p className="text-xs text-[#736858]">Internal usable cavity measurements.</p>
             </div>
 
+            {/* Project name right up front so saving & exports follow it */}
+            <label className="flex flex-col gap-1.5">
+              <span className="text-xs font-medium text-[#544c40]">Project name</span>
+              <input
+                type="text"
+                value={params.partName}
+                onChange={(e) => update('partName', e.target.value)}
+                placeholder="Untitled Box"
+                className="h-9 px-3 text-sm font-medium text-[#252019] bg-[#f3eee3] border border-[#d6ccb8] rounded-lg focus:bg-white focus:border-[#5d4d38] focus:outline-none"
+              />
+            </label>
+
             {/* Unit toggle */}
             <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-medium text-[#544c40]">Units</span>
@@ -553,15 +565,6 @@ export function StageDrawer({
 
               {defineAdvanced && (
                 <div className="mt-4 space-y-4">
-                  <label className="flex flex-col gap-1.5">
-                    <span className="text-xs font-medium text-[#544c40]">Project name</span>
-                    <input
-                      type="text"
-                      value={params.partName}
-                      onChange={(e) => update('partName', e.target.value)}
-                      className="h-9 px-3 text-sm text-[#252019] bg-[#f3eee3] border border-[#d6ccb8] rounded-lg focus:bg-white focus:border-[#5d4d38] focus:outline-none"
-                    />
-                  </label>
                   <label className="flex flex-col gap-1.5">
                     <span className="text-xs font-medium text-[#544c40]">Drawing number</span>
                     <input

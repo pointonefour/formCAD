@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowLeftRight, ArrowRight, Download, RotateCcw, Search } from 'lucide-react';
+import { ArrowLeftRight, ArrowRight, Download, RotateCcw, Save, Search } from 'lucide-react';
 import { PROJECT_LOGO_URL } from '../engine/projectFile';
 import { WorkStage } from './StageDrawer';
 import {
@@ -26,31 +26,28 @@ interface HeaderProps {
   isPhone?: boolean;
   onGoHome: () => void;
   onResumeProject?: () => void;
+  onRenameProject?: (nextName: string) => void;
+  onSaveProject?: () => void;
+  onOpenSaveAs?: () => void;
   onSelectStage: (stage: WorkStage) => void;
-  onSelectView: (view: WorkspaceView) => void;
   onOpenCommand: () => void;
   onOpenExport: () => void;
 }
-
-const WORKBENCH_TABS: Array<{ id: WorkspaceView; label: string; shortcut?: string }> = [
-  { id: 'dieline', label: '2D' },
-  { id: 'assembly3d', label: '3D', shortcut: '4' },
-  { id: 'wrap', label: 'Wrap', shortcut: '5' },
-  { id: 'compartment', label: 'Inserts', shortcut: '6' },
-  { id: 'spec', label: 'Spec' },
-];
 
 export function Header({
   activeView,
   activeStage,
   issueCount,
+  projectName = '',
   hasActiveProject = false,
   isHome,
   isPhone = false,
   onGoHome,
   onResumeProject,
+  onRenameProject,
+  onSaveProject,
+  onOpenSaveAs,
   onSelectStage,
-  onSelectView,
   onOpenCommand,
   onOpenExport,
 }: HeaderProps) {
@@ -73,25 +70,41 @@ export function Header({
 
   return (
     <div className="shrink-0 z-40">
-      <header className="h-12 px-3 sm:px-5 fc-window-band border-b border-[#d6ccb8] flex items-center justify-between gap-2 sm:gap-6">
-        {/* Zone 1: FormaCAD Logo + Wordmark */}
-        <button
-          type="button"
-          onClick={onGoHome}
-          className="inline-flex items-center gap-2 sm:gap-2.5 text-[15px] font-semibold tracking-[-0.02em] text-[#252019] whitespace-nowrap shrink-0 cursor-pointer hover:text-[#5d4d38] transition-colors rounded-sm"
-        >
-          <img
-            src={PROJECT_LOGO_URL}
-            alt="FormaCAD"
-            className="w-7 h-7 rounded-md object-cover border border-[#d6ccb8] shadow-2xs shrink-0"
-          />
-          <span>FormaCAD</span>
-        </button>
+      <header className="h-12 px-3 sm:px-5 fc-window-band border-b border-[#d6ccb8] flex items-center justify-between gap-2 sm:gap-4">
+        {/* Zone 1: FormaCAD Logo + Inline Editable Project Name */}
+        <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+          <button
+            type="button"
+            onClick={onGoHome}
+            className="inline-flex items-center gap-2 text-[15px] font-semibold tracking-[-0.02em] text-[#252019] whitespace-nowrap shrink-0 cursor-pointer hover:text-[#5d4d38] transition-colors rounded-sm"
+          >
+            <img
+              src={PROJECT_LOGO_URL}
+              alt="FormaCAD"
+              className="w-7 h-7 rounded-md object-cover border border-[#d6ccb8] shadow-2xs shrink-0"
+            />
+            <span className={showStageNav ? 'hidden sm:inline' : ''}>FormaCAD</span>
+          </button>
+
+          {showStageNav && onRenameProject && (
+            <div className="flex items-center min-w-0 pl-2 sm:pl-3 border-l border-[#d6ccb8]">
+              <input
+                type="text"
+                value={projectName}
+                onChange={(e) => onRenameProject(e.target.value)}
+                placeholder="Untitled Box"
+                aria-label="Project name"
+                title="Rename project (syncs saved .json and export file names)"
+                className="w-28 sm:w-44 md:w-48 h-7 px-2 text-xs sm:text-[13px] font-semibold text-[#252019] bg-transparent hover:bg-[#faf7f0]/75 focus:bg-[#fdfbf7] border border-transparent hover:border-[#cfc4ae] focus:border-[#5d4d38] rounded-md truncate focus:outline-none transition-colors"
+              />
+            </div>
+          )}
+        </div>
 
         {/* Zone 2: Minimal Stage Switcher (Desktop/Tablet) */}
         <nav
           aria-label="Workflow stages"
-          className="hidden md:flex items-center gap-6 text-[13px] font-medium text-[#544c40]"
+          className="hidden md:flex items-center gap-5 text-[13px] font-medium text-[#544c40]"
         >
           {showStageNav && (
             <>
@@ -138,8 +151,8 @@ export function Header({
           )}
         </nav>
 
-        {/* Zone 3: Window Band Gradient + Mobile Intent trigger + Single Primary Action */}
-        <div className="flex items-center gap-2 shrink-0">
+        {/* Zone 3: Window Band Gradient + Save .json + Mobile Intent + Primary Export */}
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
           <div ref={gradRef} className="relative">
             <button
               type="button"
@@ -255,8 +268,20 @@ export function Header({
                 className="md:hidden h-8 px-2.5 inline-flex items-center gap-1.5 text-xs font-medium text-[#544c40] bg-[#ebe4d5]/80 hover:bg-[#ebe4d5] border border-[#d6ccb8] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <Search className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>Intent</span>
+                <span className="hidden xs:inline">Intent</span>
               </button>
+              {onSaveProject && (
+                <button
+                  type="button"
+                  onClick={onOpenSaveAs ?? onSaveProject}
+                  title="Save project config (.json)"
+                  aria-label="Save project config"
+                  className="h-8 px-2.5 inline-flex items-center gap-1.5 text-xs font-medium text-[#252019] bg-[#faf7f0]/85 hover:bg-[#f0eadc] border border-[#d6ccb8] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Save className="w-3.5 h-3.5 text-[#5d4d38]" aria-hidden="true" />
+                  <span className="hidden sm:inline">Save</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={onOpenExport}
@@ -283,63 +308,40 @@ export function Header({
         </div>
       </header>
 
-      {/* Secondary Workbench Navigation directly below the Stage/Intent bar */}
-      {showStageNav && (
-        <nav
-          aria-label="Workbench views"
-          className="h-9 px-2 sm:px-5 fc-window-band-subtle border-b border-[#d6ccb8] flex items-center justify-start md:justify-center gap-0.5 sm:gap-1 overflow-x-auto no-scrollbar"
+      {/* Mobile-only Stage Strip on 2D view so Define/Engineer/Check remain one tap away */}
+      {showStageNav && activeView === 'dieline' && (
+        <div
+          aria-label="Mobile workflow stages"
+          className="md:hidden h-9 px-2 fc-window-band-subtle border-b border-[#d6ccb8] flex items-center justify-center gap-1"
         >
-          {/* Mobile-only Stage controls so Define/Engineer/Check are always one tap away */}
-          <div className="flex md:hidden items-center gap-0.5 h-full shrink-0 pr-1.5 mr-1 border-r border-[#d6ccb8]">
-            {(
-              [
-                { id: 'define' as const, label: 'Define' },
-                { id: 'engineer' as const, label: 'Engineer' },
-                {
-                  id: 'check' as const,
-                  label: issueCount > 0 ? `Check (${issueCount})` : 'Check',
-                },
-              ]
-            ).map((item) => {
-              const active = activeView === 'dieline' && activeStage === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => onSelectStage(item.id)}
-                  aria-pressed={active}
-                  className={`h-full px-2.5 text-xs font-medium inline-flex items-center whitespace-nowrap shrink-0 transition-colors cursor-pointer border-b-2 ${
-                    active
-                      ? 'text-[#252019] font-semibold border-[#5d4d38] bg-[#faf7f0]/80'
-                      : 'text-[#544c40] border-transparent hover:text-[#252019]'
-                  }`}
-                >
-                  {item.label}
-                </button>
-              );
-            })}
-          </div>
-
-          {WORKBENCH_TABS.map((tab) => {
-            const active = activeView === tab.id;
+          {(
+            [
+              { id: 'define' as const, label: 'Define' },
+              { id: 'engineer' as const, label: 'Engineer' },
+              {
+                id: 'check' as const,
+                label: issueCount > 0 ? `Check (${issueCount})` : 'Check',
+              },
+            ]
+          ).map((item) => {
+            const active = activeStage === item.id;
             return (
               <button
-                key={tab.id}
+                key={item.id}
                 type="button"
-                onClick={() => onSelectView(tab.id)}
-                aria-current={active ? 'page' : undefined}
-                title={tab.shortcut ? `${tab.label} (${tab.shortcut})` : tab.label}
-                className={`relative h-full px-3 sm:px-3.5 text-xs font-medium inline-flex items-center transition-colors whitespace-nowrap shrink-0 cursor-pointer border-b-2 ${
+                onClick={() => onSelectStage(item.id)}
+                aria-pressed={active}
+                className={`h-full px-3.5 text-xs font-medium inline-flex items-center whitespace-nowrap shrink-0 transition-colors cursor-pointer border-b-2 ${
                   active
                     ? 'text-[#252019] font-semibold border-[#5d4d38] bg-[#faf7f0]/80'
-                    : 'text-[#544c40] border-transparent hover:text-[#252019] hover:bg-[#ebe4d5]/70'
+                    : 'text-[#544c40] border-transparent hover:text-[#252019]'
                 }`}
               >
-                {tab.label}
+                {item.label}
               </button>
             );
           })}
-        </nav>
+        </div>
       )}
     </div>
   );

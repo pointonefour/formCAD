@@ -22,6 +22,7 @@ import {
 } from '../types/dieline';
 import { formatDim } from '../engine/presets';
 import { createDefaultWrapDesigns, hasCustomWrapDesign } from '../engine/wrapUvEngine';
+import { computeContentBlockGeometry } from '../engine/wrapBlockGeometry';
 import { DielineIssue, DielineValidationResult } from '../engine/dielineValidator';
 
 export type CanvasStudioShortcut = 'dieline' | 'assembly3d' | 'wrap' | 'compartment' | 'spec';
@@ -848,20 +849,55 @@ export function DielineViewport({
             if (el.hidden) return null;
             const tf = `translate(${p.centerX + el.x} ${p.centerY + el.y}) rotate(${el.rotation || 0})`;
             if (el.kind === 'rect') {
+              const blockGeo = el.contentBlock ? computeContentBlockGeometry(el) : null;
               return (
-                <rect
-                  key={el.id}
-                  x={-el.width / 2}
-                  y={-el.height / 2}
-                  width={el.width}
-                  height={el.height}
-                  rx={el.borderRadius ?? 0}
-                  fill={el.color === 'transparent' ? 'none' : el.color}
-                  stroke={el.strokeWidth && el.strokeWidth > 0 ? el.strokeColor : undefined}
-                  strokeWidth={el.strokeWidth && el.strokeWidth > 0 ? el.strokeWidth : undefined}
-                  fillOpacity={el.opacity ?? 1}
-                  transform={tf}
-                />
+                <g key={el.id} transform={tf}>
+                  <rect
+                    x={-el.width / 2}
+                    y={-el.height / 2}
+                    width={el.width}
+                    height={el.height}
+                    rx={el.borderRadius ?? 0}
+                    fill={el.color === 'transparent' ? 'none' : el.color}
+                    stroke={el.strokeWidth && el.strokeWidth > 0 ? el.strokeColor : undefined}
+                    strokeWidth={el.strokeWidth && el.strokeWidth > 0 ? el.strokeWidth : undefined}
+                    strokeOpacity={el.strokeWidth && el.strokeWidth > 0 ? (el.strokeOpacity ?? 1) : undefined}
+                    fillOpacity={el.opacity ?? 1}
+                  />
+                  {blockGeo && (
+                    <g pointerEvents="none">
+                      {blockGeo.lines.map((ln, li) => (
+                        <line
+                          key={`blk-ln-${li}`}
+                          x1={ln.x1}
+                          y1={ln.y1}
+                          x2={ln.x2}
+                          y2={ln.y2}
+                          stroke={blockGeo.textColor}
+                          strokeOpacity={ln.opacity}
+                          strokeWidth={ln.strokeWidth}
+                        />
+                      ))}
+                      {blockGeo.texts.map((t, ti) => (
+                        <text
+                          key={`blk-tx-${ti}`}
+                          x={t.x}
+                          y={t.y}
+                          fill={blockGeo.textColor}
+                          fillOpacity={t.opacity ?? 1}
+                          fontSize={t.fontSize}
+                          fontWeight={t.fontWeight}
+                          fontFamily={t.fontFamily}
+                          letterSpacing={t.letterSpacing ?? 0}
+                          textAnchor={t.align === 'right' ? 'end' : 'start'}
+                          dominantBaseline="central"
+                        >
+                          {t.text}
+                        </text>
+                      ))}
+                    </g>
+                  )}
+                </g>
               );
             }
             if (el.kind === 'ellipse') {
@@ -875,6 +911,7 @@ export function DielineViewport({
                   fill={el.color === 'transparent' ? 'none' : el.color}
                   stroke={el.strokeWidth && el.strokeWidth > 0 ? el.strokeColor : undefined}
                   strokeWidth={el.strokeWidth && el.strokeWidth > 0 ? el.strokeWidth : undefined}
+                  strokeOpacity={el.strokeWidth && el.strokeWidth > 0 ? (el.strokeOpacity ?? 1) : undefined}
                   fillOpacity={el.opacity ?? 1}
                   transform={tf}
                 />
@@ -1814,43 +1851,240 @@ export function DielineViewport({
           })()}
       </svg>
 
-      {/* Top-Left Trust Signal: Live Board Thickness & Crease Compensation */}
-      <div className="absolute top-3 left-3 flex flex-col items-start gap-2 pointer-events-none z-10">
-        <button
-          type="button"
-          onClick={onOpenEngineer}
-          disabled={readOnlyPhone}
-          className={`pointer-events-auto studio-dock rounded-lg px-3 py-1.5 text-left transition-all ${
-            readOnlyPhone ? 'cursor-default' : 'cursor-pointer hover:border-[#5d4d38]'
-          } ${thicknessJustChanged ? 'ring-2 ring-[#5d4d38]/35 border-[#5d4d38]' : ''}`}
-        >
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs tabular-nums">
-            <span className="font-mono font-semibold text-[#252019]">
-              {formatDim(params.boardThickness, u, 2)} {u}
-            </span>
-            <span className="text-[#bdb097]" aria-hidden="true">·</span>
-            <span className="text-[#544c40]">
-              {comp.method === 'v-groove'
-                ? `V-groove kerf ${formatDim(comp.vGrooveKerf, u, 2)} ${u}`
-                : `Double-crease Δ ${formatDim(comp.doubleCreaseGap, u, 2)} ${u}`}
-            </span>
-            {validation.issues.length > 0 && (
+      {/* Top Feature Dock + Left-Side 3D Preview & Trust Readouts */}
+      <div className="absolute top-3 left-3 right-3 flex flex-col items-start gap-2 pointer-events-none z-20">
+        {/* Main Feature Toolbar at Top */}
+        <div className="relative max-w-full pointer-events-auto">
+          <div className="studio-dock rounded-xl px-1.5 py-1.5 flex items-center gap-1 overflow-x-auto no-scrollbar">
+            {!readOnlyPhone && (
               <>
-                <span className="text-[#bdb097]" aria-hidden="true">·</span>
-                <span className="inline-flex items-center gap-1 text-[#b45309] font-medium">
-                  <AlertTriangle className="w-3 h-3" aria-hidden="true" />
-                  {validation.issues.length} {validation.issues.length === 1 ? 'check' : 'checks'}
-                </span>
+                <button
+                  type="button"
+                  onClick={() => setShowGizmos((v) => !v)}
+                  title="Toggle drag gizmos for L/W/H and die-cut window"
+                  aria-pressed={showGizmos}
+                  className={`h-9 px-2.5 inline-flex items-center gap-1.5 text-xs font-medium rounded-lg whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                    showGizmos
+                      ? 'bg-[#efe8db] text-[#252019] font-semibold'
+                      : 'text-[#544c40] hover:bg-[#ebe4d5] hover:text-[#252019]'
+                  }`}
+                >
+                  <Move className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span className="hidden sm:inline">Gizmos</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={onTogglePanelLabels}
+                  title="Toggle panel labels (L)"
+                  aria-pressed={showPanelLabels}
+                  className={`h-9 px-2.5 inline-flex items-center gap-1.5 text-xs font-medium rounded-lg whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                    showPanelLabels
+                      ? 'bg-[#efe8db] text-[#252019] font-semibold'
+                      : 'text-[#544c40] hover:bg-[#ebe4d5] hover:text-[#252019]'
+                  }`}
+                >
+                  <Tag className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span className="hidden sm:inline">Labels</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={onToggleCreaseAnnotations}
+                  title="Toggle crease compensation annotations (C)"
+                  aria-pressed={showCreaseAnnotations}
+                  className={`h-9 px-2.5 inline-flex items-center gap-1.5 text-xs font-medium rounded-lg whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                    showCreaseAnnotations
+                      ? 'bg-[#efe8db] text-[#252019] font-semibold'
+                      : 'text-[#544c40] hover:bg-[#ebe4d5] hover:text-[#252019]'
+                  }`}
+                >
+                  <span className="font-mono text-[11px] font-semibold">Δ</span>
+                  <span className="hidden sm:inline">Crease</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={onToggleMeasure}
+                  title="Measure distance (M)"
+                  aria-pressed={measureActive}
+                  className={`h-9 px-2.5 inline-flex items-center gap-1.5 text-xs font-medium rounded-lg whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                    measureActive
+                      ? 'bg-[#5d4d38] text-[#fdfbf7]'
+                      : 'text-[#544c40] hover:bg-[#ebe4d5] hover:text-[#252019]'
+                  }`}
+                >
+                  <Ruler className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span className="hidden sm:inline">Measure</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setLayersMenuOpen((v) => !v)}
+                  aria-expanded={layersMenuOpen}
+                  title="Toggle CAD layers"
+                  className={`h-9 px-2.5 inline-flex items-center gap-1.5 text-xs font-medium rounded-lg whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                    layersMenuOpen
+                      ? 'bg-[#ebe4d5] text-[#252019]'
+                      : 'text-[#544c40] hover:bg-[#ebe4d5] hover:text-[#252019]'
+                  }`}
+                >
+                  <Layers className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span className="hidden sm:inline">Layers</span>
+                </button>
+
+                <span className="w-px h-5 bg-[#d6ccb8] mx-0.5 shrink-0" aria-hidden="true" />
               </>
             )}
-          </div>
-        </button>
 
-        {isPreviewing && (
-          <div className="px-3 py-1 rounded-md bg-[#5d4d38] text-[#fdfbf7] text-xs font-medium shadow-sm">
-            Previewing proposed change
+            <button
+              type="button"
+              onClick={onToggleGrid}
+              title="Toggle grid (G)"
+              aria-label="Toggle grid"
+              aria-pressed={showGrid}
+              className={`w-9 h-9 inline-flex items-center justify-center rounded-lg shrink-0 transition-colors cursor-pointer ${
+                showGrid ? 'bg-[#ebe4d5] text-[#252019]' : 'text-[#736858] hover:bg-[#ebe4d5]'
+              }`}
+            >
+              <Grid className="w-3.5 h-3.5" aria-hidden="true" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setDarkCanvas((d) => !d)}
+              title={darkCanvas ? 'Light drafting sheet' : 'Dark CAD sheet'}
+              aria-label="Toggle canvas appearance"
+              className="w-9 h-9 inline-flex items-center justify-center rounded-lg text-[#544c40] hover:bg-[#ebe4d5] hover:text-[#252019] shrink-0 transition-colors cursor-pointer"
+            >
+              {darkCanvas ? <Sun className="w-3.5 h-3.5" aria-hidden="true" /> : <Moon className="w-3.5 h-3.5" aria-hidden="true" />}
+            </button>
+
+            <span className="w-px h-5 bg-[#d6ccb8] mx-0.5 shrink-0" aria-hidden="true" />
+
+            <button
+              type="button"
+              onClick={() => zoomBy(1.25)}
+              aria-label="Zoom out"
+              className="w-9 h-9 inline-flex items-center justify-center rounded-lg text-[#544c40] hover:bg-[#ebe4d5] hover:text-[#252019] shrink-0 cursor-pointer"
+            >
+              <Minus className="w-3.5 h-3.5" aria-hidden="true" />
+            </button>
+            <span className="px-1.5 text-xs font-mono font-medium tabular-nums text-[#252019] shrink-0">
+              {zoomPercent}%
+            </span>
+            <button
+              type="button"
+              onClick={() => zoomBy(0.8)}
+              aria-label="Zoom in"
+              className="w-9 h-9 inline-flex items-center justify-center rounded-lg text-[#544c40] hover:bg-[#ebe4d5] hover:text-[#252019] shrink-0 cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              onClick={fitToViewport}
+              title="Fit to screen (F)"
+              aria-label="Fit dieline to screen"
+              className="w-9 h-9 inline-flex items-center justify-center rounded-lg text-[#544c40] hover:bg-[#ebe4d5] hover:text-[#252019] shrink-0 cursor-pointer"
+            >
+              <Maximize2 className="w-3.5 h-3.5" aria-hidden="true" />
+            </button>
           </div>
-        )}
+
+          {/* Layers popover drops downward below the top toolbar */}
+          {layersMenuOpen && !readOnlyPhone && (
+            <div className="absolute top-full left-0 mt-2 w-52 studio-panel rounded-xl p-1.5 space-y-0.5 z-30">
+              {LAYER_META.map((layer) => {
+                const active = visibleLayers.has(layer.id);
+                return (
+                  <button
+                    key={layer.id}
+                    type="button"
+                    onClick={() => onToggleLayer(layer.id)}
+                    className="w-full px-2.5 py-2 rounded-md flex items-center justify-between text-xs hover:bg-[#f3eee3] transition-colors cursor-pointer"
+                  >
+                    <span className="flex items-center gap-2">
+                      <span className={`w-2 h-2 rounded-full ${active ? layer.dot : 'bg-[#cbc0ab]'}`} />
+                      <span className={active ? 'text-[#252019] font-medium' : 'text-[#736858]'}>
+                        {layer.label}
+                      </span>
+                    </span>
+                    <span className="font-mono text-[10px] text-[#736858]">
+                      {active ? 'On' : 'Off'}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        {/* Row directly below top toolbar: Left-Side 3D Preview button (opposite-end gradient color) + Trust pill */}
+        <div className="flex flex-wrap items-center gap-2 pointer-events-none">
+          {!readOnlyPhone && onToggle3DPreview && (
+            <button
+              type="button"
+              onClick={onToggle3DPreview}
+              aria-pressed={show3DPreview}
+              title={show3DPreview ? 'Hide side-by-side 3D preview' : 'Show side-by-side 3D preview'}
+              style={{
+                background:
+                  'linear-gradient(135deg, var(--fc-band-2, #e4ebe0) 0%, var(--fc-band-2-deep, #cfdac9) 100%)',
+                borderColor: 'var(--fc-band-2-border, #8fa389)',
+                color: 'var(--fc-band-2-ink, #1e201c)',
+              }}
+              className={`pointer-events-auto h-9 px-3 inline-flex items-center gap-2 text-xs font-semibold rounded-xl border shadow-[0_8px_20px_-10px_rgba(37,32,25,0.32)] transition-[filter,transform] hover:brightness-95 active:scale-[0.98] cursor-pointer ${
+                show3DPreview ? 'ring-2 ring-[#252019]/25' : ''
+              }`}
+            >
+              <Box className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              <span>3D Preview</span>
+              <span
+                className={`w-1.5 h-1.5 rounded-full transition-opacity ${
+                  show3DPreview ? 'bg-current opacity-95' : 'bg-current opacity-35'
+                }`}
+                aria-hidden="true"
+              />
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={onOpenEngineer}
+            disabled={readOnlyPhone}
+            className={`pointer-events-auto studio-dock rounded-lg px-3 py-1.5 text-left transition-all ${
+              readOnlyPhone ? 'cursor-default' : 'cursor-pointer hover:border-[#5d4d38]'
+            } ${thicknessJustChanged ? 'ring-2 ring-[#5d4d38]/35 border-[#5d4d38]' : ''}`}
+          >
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs tabular-nums">
+              <span className="font-mono font-semibold text-[#252019]">
+                {formatDim(params.boardThickness, u, 2)} {u}
+              </span>
+              <span className="text-[#bdb097]" aria-hidden="true">·</span>
+              <span className="text-[#544c40]">
+                {comp.method === 'v-groove'
+                  ? `V-groove kerf ${formatDim(comp.vGrooveKerf, u, 2)} ${u}`
+                  : `Double-crease Δ ${formatDim(comp.doubleCreaseGap, u, 2)} ${u}`}
+              </span>
+              {validation.issues.length > 0 && (
+                <>
+                  <span className="text-[#bdb097]" aria-hidden="true">·</span>
+                  <span className="inline-flex items-center gap-1 text-[#b45309] font-medium">
+                    <AlertTriangle className="w-3 h-3" aria-hidden="true" />
+                    {validation.issues.length} {validation.issues.length === 1 ? 'check' : 'checks'}
+                  </span>
+                </>
+              )}
+            </div>
+          </button>
+
+          {isPreviewing && (
+            <div className="px-3 py-1 rounded-md bg-[#5d4d38] text-[#fdfbf7] text-xs font-medium shadow-sm">
+              Previewing proposed change
+            </div>
+          )}
+        </div>
 
         {measureActive && !readOnlyPhone && (
           <div className="pointer-events-auto flex items-center gap-2 px-3 py-1 rounded-md bg-[#efe8db] border border-[#d6c8b0] text-[#493c2b] text-xs font-medium shadow-xs">
@@ -1878,8 +2112,6 @@ export function DielineViewport({
           </div>
         )}
       </div>
-
-      {/* Top-Right Studio Mode Switcher removed — now lives directly below the stage/intent bar */}
 
       {/* Designed Invalid Geometry Overlay */}
       {validation.isInvalidGeometry && (
@@ -1915,193 +2147,6 @@ export function DielineViewport({
           </span>
         </div>
       )}
-
-      {/* Ergonomic Floating Bottom Canvas Dock (thumb-reachable on phone & tablet) */}
-      <div className="absolute bottom-3 left-1/2 -translate-x-1/2 z-20 max-w-[calc(100%-16px)] pb-[env(safe-area-inset-bottom)]">
-        {/* Layers popover rendered outside overflow-x-auto so it never clips on small screens */}
-        {layersMenuOpen && !readOnlyPhone && (
-          <div className="mb-2 mx-auto w-52 studio-panel rounded-xl p-1.5 space-y-0.5 z-30">
-            {LAYER_META.map((layer) => {
-              const active = visibleLayers.has(layer.id);
-              return (
-                <button
-                  key={layer.id}
-                  type="button"
-                  onClick={() => onToggleLayer(layer.id)}
-                  className="w-full px-2.5 py-2 rounded-md flex items-center justify-between text-xs hover:bg-[#f3eee3] transition-colors cursor-pointer"
-                >
-                  <span className="flex items-center gap-2">
-                    <span className={`w-2 h-2 rounded-full ${active ? layer.dot : 'bg-[#cbc0ab]'}`} />
-                    <span className={active ? 'text-[#252019] font-medium' : 'text-[#736858]'}>
-                      {layer.label}
-                    </span>
-                  </span>
-                  <span className="font-mono text-[10px] text-[#736858]">
-                    {active ? 'On' : 'Off'}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-        )}
-
-        <div className="studio-dock rounded-xl px-1.5 py-1.5 flex items-center gap-1 overflow-x-auto no-scrollbar">
-          {!readOnlyPhone && (
-            <>
-              <button
-                type="button"
-                onClick={() => setShowGizmos((v) => !v)}
-                title="Toggle drag gizmos for L/W/H and die-cut window"
-                aria-pressed={showGizmos}
-                className={`h-9 px-2.5 inline-flex items-center gap-1.5 text-xs font-medium rounded-lg whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
-                  showGizmos
-                    ? 'bg-[#efe8db] text-[#252019] font-semibold'
-                    : 'text-[#544c40] hover:bg-[#ebe4d5] hover:text-[#252019]'
-                }`}
-              >
-                <Move className="w-3.5 h-3.5" aria-hidden="true" />
-                <span className="hidden sm:inline">Gizmos</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={onTogglePanelLabels}
-                title="Toggle panel labels (L)"
-                aria-pressed={showPanelLabels}
-                className={`h-9 px-2.5 inline-flex items-center gap-1.5 text-xs font-medium rounded-lg whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
-                  showPanelLabels
-                    ? 'bg-[#efe8db] text-[#252019] font-semibold'
-                    : 'text-[#544c40] hover:bg-[#ebe4d5] hover:text-[#252019]'
-                }`}
-              >
-                <Tag className="w-3.5 h-3.5" aria-hidden="true" />
-                <span className="hidden sm:inline">Labels</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={onToggleCreaseAnnotations}
-                title="Toggle crease compensation annotations (C)"
-                aria-pressed={showCreaseAnnotations}
-                className={`h-9 px-2.5 inline-flex items-center gap-1.5 text-xs font-medium rounded-lg whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
-                  showCreaseAnnotations
-                    ? 'bg-[#efe8db] text-[#252019] font-semibold'
-                    : 'text-[#544c40] hover:bg-[#ebe4d5] hover:text-[#252019]'
-                }`}
-              >
-                <span className="font-mono text-[11px] font-semibold">Δ</span>
-                <span className="hidden sm:inline">Crease</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={onToggleMeasure}
-                title="Measure distance (M)"
-                aria-pressed={measureActive}
-                className={`h-9 px-2.5 inline-flex items-center gap-1.5 text-xs font-medium rounded-lg whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
-                  measureActive
-                    ? 'bg-[#5d4d38] text-[#fdfbf7]'
-                    : 'text-[#544c40] hover:bg-[#ebe4d5] hover:text-[#252019]'
-                }`}
-              >
-                <Ruler className="w-3.5 h-3.5" aria-hidden="true" />
-                <span className="hidden sm:inline">Measure</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setLayersMenuOpen((v) => !v)}
-                aria-expanded={layersMenuOpen}
-                title="Toggle CAD layers"
-                className={`h-9 px-2.5 inline-flex items-center gap-1.5 text-xs font-medium rounded-lg whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
-                  layersMenuOpen
-                    ? 'bg-[#ebe4d5] text-[#252019]'
-                    : 'text-[#544c40] hover:bg-[#ebe4d5] hover:text-[#252019]'
-                }`}
-              >
-                <Layers className="w-3.5 h-3.5" aria-hidden="true" />
-                <span className="hidden sm:inline">Layers</span>
-              </button>
-
-              <span className="w-px h-5 bg-[#d6ccb8] mx-0.5 shrink-0" aria-hidden="true" />
-            </>
-          )}
-
-          <button
-            type="button"
-            onClick={onToggleGrid}
-            title="Toggle grid (G)"
-            aria-label="Toggle grid"
-            aria-pressed={showGrid}
-            className={`w-9 h-9 inline-flex items-center justify-center rounded-lg shrink-0 transition-colors cursor-pointer ${
-              showGrid ? 'bg-[#ebe4d5] text-[#252019]' : 'text-[#736858] hover:bg-[#ebe4d5]'
-            }`}
-          >
-            <Grid className="w-3.5 h-3.5" aria-hidden="true" />
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setDarkCanvas((d) => !d)}
-            title={darkCanvas ? 'Light drafting sheet' : 'Dark CAD sheet'}
-            aria-label="Toggle canvas appearance"
-            className="w-9 h-9 inline-flex items-center justify-center rounded-lg text-[#544c40] hover:bg-[#ebe4d5] hover:text-[#252019] shrink-0 transition-colors cursor-pointer"
-          >
-            {darkCanvas ? <Sun className="w-3.5 h-3.5" aria-hidden="true" /> : <Moon className="w-3.5 h-3.5" aria-hidden="true" />}
-          </button>
-
-          <span className="w-px h-5 bg-[#d6ccb8] mx-0.5 shrink-0" aria-hidden="true" />
-
-          <button
-            type="button"
-            onClick={() => zoomBy(1.25)}
-            aria-label="Zoom out"
-            className="w-9 h-9 inline-flex items-center justify-center rounded-lg text-[#544c40] hover:bg-[#ebe4d5] hover:text-[#252019] shrink-0 cursor-pointer"
-          >
-            <Minus className="w-3.5 h-3.5" aria-hidden="true" />
-          </button>
-          <span className="px-1.5 text-xs font-mono font-medium tabular-nums text-[#252019] shrink-0">
-            {zoomPercent}%
-          </span>
-          <button
-            type="button"
-            onClick={() => zoomBy(0.8)}
-            aria-label="Zoom in"
-            className="w-9 h-9 inline-flex items-center justify-center rounded-lg text-[#544c40] hover:bg-[#ebe4d5] hover:text-[#252019] shrink-0 cursor-pointer"
-          >
-            <Plus className="w-3.5 h-3.5" aria-hidden="true" />
-          </button>
-          <button
-            type="button"
-            onClick={fitToViewport}
-            title="Fit to screen (F)"
-            aria-label="Fit dieline to screen"
-            className="w-9 h-9 inline-flex items-center justify-center rounded-lg text-[#544c40] hover:bg-[#ebe4d5] hover:text-[#252019] shrink-0 cursor-pointer"
-          >
-            <Maximize2 className="w-3.5 h-3.5" aria-hidden="true" />
-          </button>
-
-          {!readOnlyPhone && onToggle3DPreview && (
-            <>
-              <span className="w-px h-5 bg-[#d6ccb8] mx-0.5 shrink-0" aria-hidden="true" />
-              <button
-                type="button"
-                onClick={onToggle3DPreview}
-                aria-pressed={show3DPreview}
-                title={show3DPreview ? 'Hide side-by-side 3D preview' : 'Show side-by-side 3D preview'}
-                className={`h-9 px-2.5 inline-flex items-center gap-1.5 text-xs font-medium rounded-lg whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
-                  show3DPreview
-                    ? 'bg-[#5d4d38] text-[#fdfbf7]'
-                    : 'text-[#544c40] hover:bg-[#ebe4d5] hover:text-[#252019]'
-                }`}
-              >
-                <Box className="w-3.5 h-3.5" aria-hidden="true" />
-                <span className="hidden sm:inline">3D Preview</span>
-              </button>
-            </>
-          )}
-        </div>
-      </div>
     </div>
   );
 }

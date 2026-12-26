@@ -64,6 +64,17 @@ export function createProjectId(): string {
   return `proj-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
 }
 
+export function sanitizeFileBaseName(name: string, fallback = 'Untitled Box'): string {
+  const cleaned = name
+    .trim()
+    .replace(/\.(json|pdf|svg|dxf|glb|obj)$/i, '')
+    .replace(/[\\/:*?"<>|\u0000-\u001f]+/g, '-')
+    .replace(/\s+/g, ' ')
+    .replace(/^-+|-+$/g, '')
+    .trim();
+  return cleaned || fallback;
+}
+
 export function slugifyFileName(name: string): string {
   const base = name
     .trim()
@@ -75,8 +86,8 @@ export function slugifyFileName(name: string): string {
 }
 
 export function ensureJsonExtension(name: string): string {
-  const trimmed = name.trim().replace(/[\\/:*?"<>|]+/g, '-');
-  if (!trimmed) return 'untitled-box.json';
+  const trimmed = name.trim().replace(/[\\/:*?"<>|\u0000-\u001f]+/g, '-');
+  if (!trimmed) return 'Untitled Box.json';
   return /\.json$/i.test(trimmed) ? trimmed : `${trimmed}.json`;
 }
 
@@ -149,7 +160,7 @@ export function createProjectDocument(
   };
   const count = getDrawerCount(params);
   const now = new Date().toISOString();
-  const baseName = overrides?.fileName ?? `${slugifyFileName(params.partName)}.json`;
+  const baseName = overrides?.fileName ?? `${sanitizeFileBaseName(params.partName, 'Untitled Box')}.json`;
   return {
     id: overrides?.id ?? createProjectId(),
     fileName: ensureJsonExtension(baseName),
@@ -179,7 +190,7 @@ export function duplicateProjectDocument(src: ProjectDocument): ProjectDocument 
   return {
     ...src,
     id: createProjectId(),
-    fileName: ensureJsonExtension(`${slugifyFileName(nextPartName)}.json`),
+    fileName: ensureJsonExtension(`${sanitizeFileBaseName(nextPartName, 'Untitled Project Copy')}.json`),
     updatedAt: now,
     savedAt: null,
     isDirty: true,
@@ -403,16 +414,12 @@ export function loadStoredWorkspace(): StoredWorkspaceState {
   try {
     const raw = localStorage.getItem(PROJECTS_STORAGE_KEY);
     if (!raw) {
-      const starter = createProjectDocument(DEFAULT_BOX_PARAMS, {
-        fileName: 'luxury-fragrance-rigid-box.json',
-      });
+      const starter = createProjectDocument(DEFAULT_BOX_PARAMS);
       return { projects: [starter], activeProjectId: starter.id };
     }
     const parsed = JSON.parse(raw) as Partial<StoredWorkspaceState>;
     if (!Array.isArray(parsed.projects) || parsed.projects.length === 0) {
-      const starter = createProjectDocument(DEFAULT_BOX_PARAMS, {
-        fileName: 'luxury-fragrance-rigid-box.json',
-      });
+      const starter = createProjectDocument(DEFAULT_BOX_PARAMS);
       return { projects: [starter], activeProjectId: starter.id };
     }
 
@@ -432,7 +439,9 @@ export function loadStoredWorkspace(): StoredWorkspaceState {
         return {
           id: typeof p.id === 'string' ? p.id : createProjectId(),
           fileName: ensureJsonExtension(
-            typeof p.fileName === 'string' ? p.fileName : slugifyFileName(mergedParams.partName)
+            typeof p.fileName === 'string'
+              ? p.fileName
+              : sanitizeFileBaseName(mergedParams.partName, 'Untitled Box')
           ),
           updatedAt: typeof p.updatedAt === 'string' ? p.updatedAt : new Date().toISOString(),
           savedAt: typeof p.savedAt === 'string' ? p.savedAt : null,
@@ -458,9 +467,7 @@ export function loadStoredWorkspace(): StoredWorkspaceState {
       });
 
     if (validProjects.length === 0) {
-      const starter = createProjectDocument(DEFAULT_BOX_PARAMS, {
-        fileName: 'luxury-fragrance-rigid-box.json',
-      });
+      const starter = createProjectDocument(DEFAULT_BOX_PARAMS);
       return { projects: [starter], activeProjectId: starter.id };
     }
 
@@ -471,9 +478,7 @@ export function loadStoredWorkspace(): StoredWorkspaceState {
       activeProjectId: openProject?.id ?? firstOpen?.id ?? null,
     };
   } catch {
-    const starter = createProjectDocument(DEFAULT_BOX_PARAMS, {
-      fileName: 'luxury-fragrance-rigid-box.json',
-    });
+    const starter = createProjectDocument(DEFAULT_BOX_PARAMS);
     return { projects: [starter], activeProjectId: starter.id };
   }
 }

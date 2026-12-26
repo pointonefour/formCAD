@@ -7,6 +7,8 @@ import {
   WrapTargetId,
 } from '../types/dieline';
 import { getAdjustedImageCanvas, hasActiveImageAdjustments } from './imageAdjustments';
+import { computeContentBlockGeometry } from './wrapBlockGeometry';
+import { fillCurrentPathWithSpec, resolveFillSpec } from './wrapFillEngine';
 import {
   computeBagMetrics,
   computeDrawerMetrics,
@@ -40,6 +42,14 @@ export interface WrapUvPanel {
   uprightRotation: number;
 }
 
+export interface WrapShadowZone {
+  id: string;
+  label: string;
+  kind: 'turn-in' | 'glue' | 'tuck' | 'fold-under';
+  rect?: { x: number; y: number; w: number; h: number };
+  polygon?: Array<[number, number]>;
+}
+
 export interface WrapTemplateLayout {
   targetId: WrapTargetId;
   title: string;
@@ -54,6 +64,8 @@ export interface WrapTemplateLayout {
   foldLines: Array<[number, number, number, number]>;
   /** Named panels with UV bounds */
   panels: WrapUvPanel[];
+  /** Regions hidden inside or behind board flaps upon final box assembly */
+  shadowZones?: WrapShadowZone[];
 }
 
 export function createDefaultWrapDesigns(): WrapDesignMap {
@@ -331,6 +343,33 @@ function buildTrayWrapLayout(
         },
       ];
 
+  const shadowZones: WrapShadowZone[] = [
+    {
+      id: 'turn-in-top',
+      label: 'Turn-In (Inside)',
+      kind: 'turn-in',
+      rect: { x: wfX0, y: wbY0, w: outerL, h: turnIn + wT + T },
+    },
+    {
+      id: 'turn-in-bottom',
+      label: 'Turn-In (Inside)',
+      kind: 'turn-in',
+      rect: { x: wfX0, y: wfY1 + wallH, w: outerL, h: turnIn + wT + T },
+    },
+    {
+      id: 'turn-in-left',
+      label: 'Turn-In (Inside)',
+      kind: 'turn-in',
+      rect: { x: wbX0, y: wfY0, w: turnIn + wT + T, h: outerW },
+    },
+    {
+      id: 'turn-in-right',
+      label: 'Turn-In (Inside)',
+      kind: 'turn-in',
+      rect: { x: wfX1 + wallH, y: wfY0, w: turnIn + wT + T, h: outerW },
+    },
+  ];
+
   return {
     targetId,
     title,
@@ -342,6 +381,7 @@ function buildTrayWrapLayout(
     wrapOutline,
     foldLines,
     panels,
+    shadowZones,
   };
 }
 
@@ -517,6 +557,54 @@ export function getWrapTemplateLayout(
             ]
           : []),
       ],
+      shadowZones: [
+        ...(m.glueLap > 0
+          ? [
+              {
+                id: 'rte-glue',
+                label: 'Glue Seam (Hidden)',
+                kind: 'glue' as const,
+                rect: { x: m.x0, y: m.y0, w: m.glueLap, h: m.bodyH },
+              },
+            ]
+          : []),
+        {
+          id: 'rte-dust-top-l',
+          label: 'Dust Flap (Tucked)',
+          kind: 'tuck',
+          rect: { x: m.x1, y: m.yTopDust, w: m.x2 - m.x1, h: m.y0 - m.yTopDust },
+        },
+        {
+          id: 'rte-dust-top-r',
+          label: 'Dust Flap (Tucked)',
+          kind: 'tuck',
+          rect: { x: m.x3, y: m.yTopDust, w: m.x4 - m.x3, h: m.y0 - m.yTopDust },
+        },
+        {
+          id: 'rte-tuck-top',
+          label: 'Tuck Tongue (Inside)',
+          kind: 'tuck',
+          rect: { x: m.x4, y: m.yTopTip, w: m.pMain, h: m.yTopCover - m.yTopTip },
+        },
+        {
+          id: 'rte-dust-bot-l',
+          label: 'Dust Flap (Tucked)',
+          kind: 'tuck',
+          rect: { x: m.x1, y: m.y1, w: m.x2 - m.x1, h: m.yBotDust - m.y1 },
+        },
+        {
+          id: 'rte-dust-bot-r',
+          label: 'Dust Flap (Tucked)',
+          kind: 'tuck',
+          rect: { x: m.x3, y: m.y1, w: m.x4 - m.x3, h: m.yBotDust - m.y1 },
+        },
+        {
+          id: 'rte-tuck-bot',
+          label: m.isBottomGlued ? 'Bottom Glue Flap (Hidden)' : 'Bottom Tongue (Inside)',
+          kind: m.isBottomGlued ? 'glue' : 'tuck',
+          rect: { x: m.x2, y: m.yBotCover, w: m.pMain, h: m.yBotTip - m.yBotCover },
+        },
+      ],
     };
   }
 
@@ -653,6 +741,30 @@ export function getWrapTemplateLayout(
               },
             ]
           : []),
+      ],
+      shadowZones: [
+        ...(m.glueLap > 0
+          ? [
+              {
+                id: 'bag-glue',
+                label: 'Side Glue Lap (Hidden)',
+                kind: 'glue' as const,
+                rect: { x: m.x0, y: m.yTopEdge, w: m.glueLap, h: m.yBotEdge - m.yTopEdge },
+              },
+            ]
+          : []),
+        {
+          id: 'bag-cuff',
+          label: 'Turn-Down Cuff (Inside)',
+          kind: 'turn-in',
+          rect: { x: m.x1, y: m.yTopEdge, w: m.x5 - m.x1, h: m.cuffH },
+        },
+        {
+          id: 'bag-bot-fold',
+          label: 'Base Interlock Fold (Underneath)',
+          kind: 'fold-under',
+          rect: { x: m.x1, y: m.yBotCrease, w: m.x5 - m.x1, h: m.botFlapH },
+        },
       ],
     };
   }
@@ -885,6 +997,50 @@ export function getWrapTemplateLayout(
           uprightRotation: 180,
         },
       ],
+      shadowZones: [
+        {
+          id: 'reft-tuck',
+          label: 'Front Tuck (Hidden Inside)',
+          kind: 'tuck',
+          rect: { x: flapL, y: m.yFrontLockEnd, w: flapR - flapL, h: m.yLidEnd - m.yFrontLockEnd },
+        },
+        {
+          id: 'reft-ear-l',
+          label: 'Lid Ear (Tucked)',
+          kind: 'tuck',
+          rect: { x: m.xBaseLeft - m.earW, y: m.yLidEnd, w: m.earW, h: m.yBackEnd - m.yLidEnd },
+        },
+        {
+          id: 'reft-ear-r',
+          label: 'Lid Ear (Tucked)',
+          kind: 'tuck',
+          rect: { x: m.xBaseRight, y: m.yLidEnd, w: m.earW, h: m.yBackEnd - m.yLidEnd },
+        },
+        {
+          id: 'reft-roll-l',
+          label: 'Roll-Over Inner Wall (Inside)',
+          kind: 'fold-under',
+          rect: { x: m.xLTab, y: outerWingTop, w: m.xLRoll1 - m.xLTab, h: outerWingBot - outerWingTop },
+        },
+        {
+          id: 'reft-roll-r',
+          label: 'Roll-Over Inner Wall (Inside)',
+          kind: 'fold-under',
+          rect: { x: m.xRRoll1, y: outerWingTop, w: m.xRTab - m.xRRoll1, h: outerWingBot - outerWingTop },
+        },
+        {
+          id: 'reft-dust-fl',
+          label: 'Dust Flap (Tucked)',
+          kind: 'tuck',
+          rect: { x: m.xBaseLeft - m.dustW, y: m.yBaseBot, w: m.dustW, h: m.yFrontEnd - m.yBaseBot },
+        },
+        {
+          id: 'reft-dust-fr',
+          label: 'Dust Flap (Tucked)',
+          kind: 'tuck',
+          rect: { x: m.xBaseRight, y: m.yBaseBot, w: m.dustW, h: m.yFrontEnd - m.yBaseBot },
+        },
+      ],
     };
   }
 
@@ -1043,6 +1199,44 @@ export function getWrapTemplateLayout(
               },
             ]
           : []),
+      ],
+      shadowZones: [
+        ...(m.glueLap > 0
+          ? [
+              {
+                id: 'gable-glue',
+                label: 'Glue Seam (Hidden)',
+                kind: 'glue' as const,
+                rect: { x: m.x0, y: m.yEavesTop, w: m.glueLap, h: m.bodyH },
+              },
+            ]
+          : []),
+        {
+          id: 'gable-gusset-r',
+          label: 'Side Gusset (Folded In)',
+          kind: 'fold-under',
+          polygon: [
+            [m.x2, m.yEavesTop],
+            [rightMidX, m.yEavesTop - m.triApexH],
+            [m.x3, m.yEavesTop],
+          ],
+        },
+        {
+          id: 'gable-gusset-l',
+          label: 'Side Gusset (Folded In)',
+          kind: 'fold-under',
+          polygon: [
+            [m.x4, m.yEavesTop],
+            [leftMidX, m.yEavesTop - m.triApexH],
+            [m.x5, m.yEavesTop],
+          ],
+        },
+        {
+          id: 'gable-bot',
+          label: 'Bottom Interlock Flaps (Underneath)',
+          kind: 'fold-under',
+          rect: { x: m.x1, y: m.yBotCrease, w: m.x5 - m.x1, h: m.yBotMainEdge - m.yBotCrease },
+        },
       ],
     };
   }
@@ -1231,6 +1425,32 @@ export function getWrapTemplateLayout(
           uprightRotation: 0,
         },
       ],
+      shadowZones: [
+        {
+          id: 'case-turn-top',
+          label: 'Turn-In (Covered by Liner)',
+          kind: 'turn-in',
+          rect: { x: wx0, y: wy0, w: sheetWidth, h: turnIn },
+        },
+        {
+          id: 'case-turn-bot',
+          label: 'Turn-In (Covered by Liner)',
+          kind: 'turn-in',
+          rect: { x: wx0, y: wy1 - turnIn, w: sheetWidth, h: turnIn },
+        },
+        {
+          id: 'case-turn-left',
+          label: 'Turn-In (Covered by Liner)',
+          kind: 'turn-in',
+          rect: { x: wx0, y: wy0 + turnIn, w: turnIn, h: sheetHeight - 2 * turnIn },
+        },
+        {
+          id: 'case-turn-right',
+          label: 'Turn-In (Covered by Liner)',
+          kind: 'turn-in',
+          rect: { x: wx1 - turnIn, y: wy0 + turnIn, w: turnIn, h: sheetHeight - 2 * turnIn },
+        },
+      ],
     };
   }
 
@@ -1322,6 +1542,32 @@ export function getWrapTemplateLayout(
           h: sleeveLength,
           advertInset: 3,
           uprightRotation: 90,
+        },
+      ],
+      shadowZones: [
+        {
+          id: 'sleeve-turn-top',
+          label: 'Turn-In Cuff (Inside Sleeve)',
+          kind: 'turn-in',
+          rect: { x: wx0, y: wy0, w: sheetWidth, h: turnIn },
+        },
+        {
+          id: 'sleeve-turn-bot',
+          label: 'Turn-In Cuff (Inside Sleeve)',
+          kind: 'turn-in',
+          rect: { x: wx0, y: y1, w: sheetWidth, h: turnIn },
+        },
+        {
+          id: 'sleeve-turn-left',
+          label: 'Wrap Overlap Margin',
+          kind: 'glue',
+          rect: { x: wx0, y: y0, w: turnIn, h: sleeveLength },
+        },
+        {
+          id: 'sleeve-turn-right',
+          label: 'Wrap Overlap Margin',
+          kind: 'glue',
+          rect: { x: x4, y: y0, w: turnIn, h: sleeveLength },
         },
       ],
     };
@@ -1524,10 +1770,11 @@ export function renderWrapTextureToCanvas(
 
   const pxPerMm = pxW / layout.sheetWidth;
 
-  // Base wrap paper fill
+  // Base wrap paper fill (supports solid, normal gradient, and progressive Bezier spline)
   ctx.save();
-  ctx.fillStyle = design.paperColor || '#F8FAFC';
-  ctx.fillRect(0, 0, pxW, pxH);
+  ctx.beginPath();
+  ctx.rect(0, 0, pxW, pxH);
+  fillCurrentPathWithSpec(ctx, design.paperFill, design.paperColor || '#F8FAFC', 0, 0, pxW, pxH);
 
   // Subtle physical paper finish texture
   if (design.paperFinish === 'kraft') {
@@ -1597,43 +1844,107 @@ export function renderWrapTextureToCanvas(
       const hw = el.width / 2;
       const hh = el.height / 2;
       const r = el.borderRadius ?? 0;
-      if (r > 0) {
-        const rr = Math.min(r, hw, hh);
+      const traceRectPath = () => {
         ctx.beginPath();
-        ctx.moveTo(-hw + rr, -hh);
-        ctx.lineTo(hw - rr, -hh);
-        ctx.quadraticCurveTo(hw, -hh, hw, -hh + rr);
-        ctx.lineTo(hw, hh - rr);
-        ctx.quadraticCurveTo(hw, hh, hw - rr, hh);
-        ctx.lineTo(-hw + rr, hh);
-        ctx.quadraticCurveTo(-hw, hh, -hw, hh - rr);
-        ctx.lineTo(-hw, -hh + rr);
-        ctx.quadraticCurveTo(-hw, -hh, -hw + rr, -hh);
-        ctx.closePath();
-      } else {
-        ctx.beginPath();
-        ctx.rect(-hw, -hh, el.width, el.height);
-      }
-      if (el.color && el.color !== 'transparent') {
-        ctx.fillStyle = el.color;
-        ctx.fill();
+        if (r > 0) {
+          const rr = Math.min(r, hw, hh);
+          ctx.moveTo(-hw + rr, -hh);
+          ctx.lineTo(hw - rr, -hh);
+          ctx.quadraticCurveTo(hw, -hh, hw, -hh + rr);
+          ctx.lineTo(hw, hh - rr);
+          ctx.quadraticCurveTo(hw, hh, hw - rr, hh);
+          ctx.lineTo(-hw + rr, hh);
+          ctx.quadraticCurveTo(-hw, hh, -hw, hh - rr);
+          ctx.lineTo(-hw, -hh + rr);
+          ctx.quadraticCurveTo(-hw, -hh, -hw + rr, -hh);
+          ctx.closePath();
+        } else {
+          ctx.rect(-hw, -hh, el.width, el.height);
+        }
+      };
+
+      if (el.fill || (el.color && el.color !== 'transparent')) {
+        ctx.save();
+        ctx.globalAlpha = Math.max(0, Math.min(1, el.opacity ?? 1));
+        traceRectPath();
+        fillCurrentPathWithSpec(
+          ctx,
+          el.fill,
+          el.color,
+          -hw,
+          -hh,
+          el.width,
+          el.height
+        );
+        ctx.restore();
       }
       if (el.strokeWidth && el.strokeWidth > 0 && el.strokeColor) {
+        ctx.save();
+        ctx.globalAlpha = Math.max(0, Math.min(1, el.strokeOpacity ?? 1));
+        traceRectPath();
         ctx.strokeStyle = el.strokeColor;
         ctx.lineWidth = el.strokeWidth;
         ctx.stroke();
+        ctx.restore();
+      }
+      if (el.contentBlock) {
+        const blockGeo = computeContentBlockGeometry(el);
+        if (blockGeo) {
+          ctx.save();
+          ctx.globalAlpha = 1;
+          for (const ln of blockGeo.lines) {
+            ctx.save();
+            ctx.globalAlpha = ln.opacity;
+            ctx.strokeStyle = blockGeo.textColor;
+            ctx.lineWidth = ln.strokeWidth;
+            ctx.beginPath();
+            ctx.moveTo(ln.x1, ln.y1);
+            ctx.lineTo(ln.x2, ln.y2);
+            ctx.stroke();
+            ctx.restore();
+          }
+          ctx.scale(1 / pxPerMm, 1 / pxPerMm);
+          for (const t of blockGeo.texts) {
+            ctx.save();
+            ctx.globalAlpha = t.opacity ?? 1;
+            ctx.fillStyle = blockGeo.textColor;
+            ctx.font = `${t.fontWeight} ${Math.max(3, t.fontSize * pxPerMm).toFixed(2)}px ${t.fontFamily}`;
+            ctx.textAlign = t.align;
+            ctx.textBaseline = 'middle';
+            ctx.fillText(t.text, t.x * pxPerMm, t.y * pxPerMm);
+            ctx.restore();
+          }
+          ctx.restore();
+        }
       }
     } else if (el.kind === 'ellipse') {
-      ctx.beginPath();
-      ctx.ellipse(0, 0, Math.max(0.5, el.width / 2), Math.max(0.5, el.height / 2), 0, 0, Math.PI * 2);
-      if (el.color && el.color !== 'transparent') {
-        ctx.fillStyle = el.color;
-        ctx.fill();
+      const rx = Math.max(0.5, el.width / 2);
+      const ry = Math.max(0.5, el.height / 2);
+      if (el.fill || (el.color && el.color !== 'transparent')) {
+        ctx.save();
+        ctx.globalAlpha = Math.max(0, Math.min(1, el.opacity ?? 1));
+        ctx.beginPath();
+        ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+        fillCurrentPathWithSpec(
+          ctx,
+          el.fill,
+          el.color,
+          -rx,
+          -ry,
+          rx * 2,
+          ry * 2
+        );
+        ctx.restore();
       }
       if (el.strokeWidth && el.strokeWidth > 0 && el.strokeColor) {
+        ctx.save();
+        ctx.globalAlpha = Math.max(0, Math.min(1, el.strokeOpacity ?? 1));
+        ctx.beginPath();
+        ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
         ctx.strokeStyle = el.strokeColor;
         ctx.lineWidth = el.strokeWidth;
         ctx.stroke();
+        ctx.restore();
       }
     } else if (el.kind === 'line') {
       ctx.strokeStyle = el.color || '#0F172A';
@@ -1802,7 +2113,7 @@ export function renderWrapPrintMaskToCanvas(
         ctx.quadraticCurveTo(-hw, -hh, -hw + rr, -hh);
         ctx.closePath();
         ctx.fill();
-      } else if (el.color && el.color !== 'transparent') {
+      } else if (el.fill || (el.color && el.color !== 'transparent')) {
         ctx.fillRect(-el.width / 2, -el.height / 2, el.width, el.height);
       }
       if (el.strokeWidth && el.strokeWidth > 0 && el.strokeColor) {
@@ -1813,7 +2124,7 @@ export function renderWrapPrintMaskToCanvas(
     } else if (el.kind === 'ellipse') {
       ctx.beginPath();
       ctx.ellipse(0, 0, Math.max(0.5, el.width / 2), Math.max(0.5, el.height / 2), 0, 0, Math.PI * 2);
-      if (el.color && el.color !== 'transparent') {
+      if (el.fill || (el.color && el.color !== 'transparent')) {
         ctx.fillStyle = '#ffffff';
         ctx.fill();
       }
@@ -1883,8 +2194,10 @@ export function hasCustomWrapDesign(
   defaultColor: string
 ): boolean {
   if (!design) return false;
+  const resolvedFill = resolveFillSpec(design.paperFill, design.paperColor);
   return (
     design.elements.length > 0 ||
+    resolvedFill.mode !== 'solid' ||
     design.paperColor.toLowerCase() !== defaultColor.toLowerCase() ||
     design.paperFinish !== 'matte'
   );

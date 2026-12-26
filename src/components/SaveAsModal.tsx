@@ -3,7 +3,7 @@ import { Save, X } from 'lucide-react';
 import {
   ensureJsonExtension,
   PROJECT_LOGO_URL,
-  slugifyFileName,
+  sanitizeFileBaseName,
 } from '../engine/projectFile';
 
 interface SaveAsModalProps {
@@ -26,7 +26,10 @@ export function SaveAsModal({
 
   useEffect(() => {
     if (!isOpen) return;
-    const base = (initialFileName || `${slugifyFileName(partName)}.json`).replace(/\.json$/i, '');
+    const base = sanitizeFileBaseName(
+      partName || initialFileName,
+      sanitizeFileBaseName(initialFileName, 'Untitled Box')
+    );
     setDraft(base);
     const id = window.setTimeout(() => {
       inputRef.current?.focus();
@@ -37,7 +40,9 @@ export function SaveAsModal({
 
   if (!isOpen) return null;
 
-  const resolvedFileName = ensureJsonExtension(draft || slugifyFileName(partName));
+  const resolvedFileName = ensureJsonExtension(
+    sanitizeFileBaseName(draft || partName, 'Untitled Box')
+  );
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();

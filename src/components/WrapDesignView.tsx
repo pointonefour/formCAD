@@ -34,12 +34,27 @@ import {
   Layers,
   X,
   PlusCircle,
+  QrCode,
+  ScanBarcode,
+  Link2,
+  Unlink2,
+  Pipette,
+  GripVertical,
+  ShieldAlert,
+  Table2,
+  ClipboardList,
+  Info,
 } from 'lucide-react';
 import {
   BoxParams,
+  WrapBarcodeFormat,
+  WrapCodeMeta,
+  WrapContentBlockKind,
   WrapDesignMap,
   WrapElement,
+  WrapFillSpec,
   WrapImageAdjustments,
+  WrapIngredientRow,
   WrapSurfaceDesign,
   WrapTargetId,
 } from '../types/dieline';
@@ -66,6 +81,10 @@ import {
   loadLocalFontFile,
   WrapFontOption,
 } from '../engine/wrapDesignLibrary';
+import { generateWrapCodeSvg } from '../engine/wrapCodeGenerator';
+import { computeContentBlockGeometry } from '../engine/wrapBlockGeometry';
+import { getProgressiveFillDataUrl, resolveFillSpec, rgbToHex } from '../engine/wrapFillEngine';
+import { WrapColorPicker, WrapSampleColorContext } from './WrapColorPicker';
 import { CollapsiblePanel } from './ui/CollapsiblePanel';
 
 interface WrapDesignViewProps {
@@ -177,11 +196,14 @@ export function WrapDesignView({
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [showGuides, setShowGuides] = useState(true);
+  const [showShadowZones, setShowShadowZones] = useState(true);
   const [snapGuide, setSnapGuide] = useState<{ x?: number; y?: number }>({});
   const [localFonts, setLocalFonts] = useState<WrapFontOption[]>([]);
   const [fontStatus, setFontStatus] = useState<string | null>(null);
   const [undoStack, setUndoStack] = useState<WrapSurfaceDesign[]>([]);
   const [redoStack, setRedoStack] = useState<WrapSurfaceDesign[]>([]);
+  const [dragLayerIdx, setDragLayerIdx] = useState<number | null>(null);
+  const [dropLayerSlot, setDropLayerSlot] = useState<number | null>(null);
   const [mobileSheetOpen, setMobileSheetOpen] = useState(false);
   const [mobileTab, setMobileTab] = useState<'stock' | 'add' | 'templates' | 'edit' | 'layers'>('add');
   const [viewBox, setViewBox] = useState<{ x: number; y: number; w: number; h: number }>({
@@ -211,6 +233,7 @@ export function WrapDesignView({
   const svgInputRef = useRef<HTMLInputElement>(null);
   const fontInputRef = useRef<HTMLInputElement>(null);
   const txtInputRef = useRef<HTMLInputElement>(null);
+  const layerListRef = useRef<HTMLDivElement>(null);
   const dragRef = useRef<DragMode | null>(null);
   const activePointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
   const pinchStateRef = useRef<{
@@ -222,6 +245,119 @@ export function WrapDesignView({
   const lastContainerSizeRef = useRef<{ w: number; h: number }>({ w: 0, h: 0 });
   const previewImgCacheRef = useRef<Map<string, HTMLImageElement>>(new Map());
   const [adjustedPreviewUrls, setAdjustedPreviewUrls] = useState<Record<string, string>>({});
+
+  // Cross-browser wrap canvas color sampler state
+  const [isSamplingColor, setIsSamplingColor] = useState(false);
+  const [hoveredSampleHex, setHoveredSampleHex] = useState<string | null>(null);
+  const sampleCallbackRef = useRef<((hex: string) => void) | null>(null);
+  const sampleCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const sampleReopenSheetRef = useRef(false);
+
+  const renderSampleCanvas = () => {
+    if (!sampleCanvasRef.current) {
+      sampleCanvasRef.current = document.createElement('canvas');
+    }
+    renderWrapTextureToCanvas(
+      sampleCanvasRef.current,
+      layout,
+      design,
+      previewImgCacheRef.current,
+      1024
+    );
+  };
+
+  const startColorSample = (onPick: (hex: string) => void) => {
+    sampleCallbackRef.current = onPick;
+    setHoveredSampleHex(null);
+    setIsSamplingColor(true);
+    // On mobile phones, temporarily tuck the bottom sheet so the user can see and tap the artwork
+    if (typeof window !== 'undefined' && window.innerWidth < 1024 && mobileSheetOpen) {
+      sampleReopenSheetRef.current = true;
+      setMobileSheetOpen(false);
+    } else {
+      sampleReopenSheetRef.current = false;
+    }
+
+    renderSampleCanvas();
+
+    const missingImages = design.elements.filter(
+      (el) =>
+        el.kind === 'image' &&
+        el.imageDataUrl &&
+        !previewImgCacheRef.current.get(el.imageDataUrl)?.complete
+    );
+    if (missingImages.length > 0) {
+      Promise.all(
+        missingImages.map(
+          (el) =>
+            new Promise<void>((resolve) => {
+              const img = new window.Image();
+              img.onload = () => {
+                previewImgCacheRef.current.set(el.imageDataUrl!, img);
+                resolve();
+              };
+              img.onerror = () => resolve();
+              img.src = el.imageDataUrl!;
+            })
+        )
+      ).then(() => {
+        if (sampleCallbackRef.current) {
+          renderSampleCanvas();
+        }
+      });
+    }
+  };
+
+  const cancelColorSample = () => {
+    sampleCallbackRef.current = null;
+    setIsSamplingColor(false);
+    setHoveredSampleHex(null);
+    if (sampleReopenSheetRef.current) {
+      sampleReopenSheetRef.current = false;
+      setMobileSheetOpen(true);
+    }
+  };
+
+  const commitColorSample = (hex: string) => {
+    const cb = sampleCallbackRef.current;
+    sampleCallbackRef.current = null;
+    setIsSamplingColor(false);
+    setHoveredSampleHex(null);
+    if (sampleReopenSheetRef.current) {
+      sampleReopenSheetRef.current = false;
+      setMobileSheetOpen(true);
+    }
+    cb?.(hex);
+  };
+
+  const sampleColorAtWorld = (wx: number, wy: number): string => {
+    const u = wx / Math.max(1, layout.sheetWidth) + 0.5;
+    const v = wy / Math.max(1, layout.sheetHeight) + 0.5;
+    if (u < 0 || u > 1 || v < 0 || v > 1) {
+      return '#2f2a22';
+    }
+    const canvas = sampleCanvasRef.current;
+    if (!canvas || canvas.width <= 0 || canvas.height <= 0) {
+      return design.paperColor || '#F8FAFC';
+    }
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return design.paperColor || '#F8FAFC';
+    const px = Math.max(0, Math.min(canvas.width - 1, Math.floor(u * canvas.width)));
+    const py = Math.max(0, Math.min(canvas.height - 1, Math.floor(v * canvas.height)));
+    const data = ctx.getImageData(px, py, 1, 1).data;
+    return rgbToHex(data[0], data[1], data[2]);
+  };
+
+  const sampleContextValue = useMemo(
+    () => ({
+      isSampling: isSamplingColor,
+      hoveredHex: hoveredSampleHex,
+      startSample: startColorSample,
+      cancelSample: cancelColorSample,
+    }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [isSamplingColor, hoveredSampleHex, layout, design, mobileSheetOpen]
+  );
 
   const allFonts = useMemo(
     () => [...localFonts, ...CURATED_WRAP_FONTS],
@@ -420,9 +556,14 @@ export function WrapDesignView({
     }));
   };
 
-  // Keyboard shortcuts: Undo/Redo, Duplicate, Delete, Arrow Nudge
+  // Keyboard shortcuts: Esc cancels sampling, Undo/Redo, Duplicate, Delete, Arrow Nudge
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && isSamplingColor) {
+        e.preventDefault();
+        cancelColorSample();
+        return;
+      }
       const target = e.target as HTMLElement | null;
       if (
         target &&
@@ -477,9 +618,14 @@ export function WrapDesignView({
     return () => window.removeEventListener('keydown', onKey);
   });
 
+  // Pick an upright primary panel so spawned graphics default to 0 deg orientation
   const heroPanel: WrapUvPanel =
-    layout.panels.find((p) => p.role === 'top') ??
-    layout.panels.find((p) => p.role === 'front') ??
+    (params.style === 'rte' || params.style === 'bag' || params.style === 'gable'
+      ? layout.panels.find((p) => p.role === 'front')
+      : layout.panels.find((p) => p.role === 'top' && p.uprightRotation === 0) ??
+        layout.panels.find((p) => p.role === 'front') ??
+        layout.panels.find((p) => p.role === 'top')) ??
+    layout.panels.find((p) => p.role === 'bottom') ??
     layout.panels[0];
 
   const handleAddText = (initialText = 'BRAND NAME') => {
@@ -492,7 +638,7 @@ export function WrapDesignView({
       y: targetPanel ? targetPanel.y + targetPanel.h / 2 : 0,
       width: targetPanel ? Math.max(30, targetPanel.w * 0.72) : 80,
       height: 16,
-      rotation: targetPanel?.uprightRotation ?? 0,
+      rotation: 0,
       opacity: 1,
       color:
         design.paperColor.toLowerCase() === '#0f172a' ||
@@ -532,8 +678,9 @@ export function WrapDesignView({
       y: targetPanel ? targetPanel.y + targetPanel.h / 2 : 0,
       width: w,
       height: h,
-      rotation: targetPanel?.uprightRotation ?? 0,
+      rotation: 0,
       opacity: 0.92,
+      strokeOpacity: 1,
       color: '#D4AF37',
       borderRadius: 2,
       label: 'Rounded Rect',
@@ -553,8 +700,10 @@ export function WrapDesignView({
       y: targetPanel ? targetPanel.y + targetPanel.h / 2 : 0,
       width: sz,
       height: sz,
-      rotation: targetPanel?.uprightRotation ?? 0,
+      linkDimensions: true,
+      rotation: 0,
       opacity: 0.9,
+      strokeOpacity: 1,
       color: '#5D4D38',
       label: 'Circle / Badge',
     };
@@ -573,13 +722,131 @@ export function WrapDesignView({
       y: targetPanel ? targetPanel.y + targetPanel.h / 2 : 0,
       width: w,
       height: 0.6,
-      rotation: targetPanel?.uprightRotation ?? 0,
+      rotation: 0,
       opacity: 0.9,
       color: '#5D4D38',
       label: 'Divider Line',
     };
     updateDesign((prev) => ({ ...prev, elements: [...prev.elements, newEl] }), true);
     setSelectedId(newEl.id);
+    closeSheetOnMobile();
+  };
+
+  const handleAddContentBlock = (blockKind: WrapContentBlockKind) => {
+    const targetPanel =
+      layout.panels.find((p) => p.role === 'back') ??
+      layout.panels.find((p) => p.role === 'front') ??
+      heroPanel;
+    const pW = targetPanel?.w ?? 90;
+    const pH = targetPanel?.h ?? 90;
+    const w = Number(Math.max(30, Math.min(84, pW * 0.72)).toFixed(1));
+    const h = Number(
+      (blockKind === 'ingredients'
+        ? Math.max(26, Math.min(pH * 0.76, w * 0.72))
+        : Math.max(22, Math.min(pH * 0.68, w * 0.54))
+      ).toFixed(1)
+    );
+    const defaultRows: WrapIngredientRow[] = [
+      { id: 'ing-1', name: 'Spring Water', amount: '62%' },
+      { id: 'ing-2', name: 'Botanical Extract', amount: '18%' },
+      { id: 'ing-3', name: 'Organic Cane Sugar', amount: '12%' },
+      { id: 'ing-4', name: 'Sea Salt & Citric Acid', amount: '8%' },
+    ];
+    const newEl: WrapElement = {
+      id: `blk-${blockKind}-${Date.now()}`,
+      kind: 'rect',
+      x: targetPanel ? targetPanel.x + targetPanel.w / 2 : 0,
+      y: targetPanel ? targetPanel.y + targetPanel.h / 2 : 0,
+      width: w,
+      height: h,
+      rotation: 0,
+      opacity: 0.96,
+      strokeOpacity: 1,
+      strokeWidth: 0.45,
+      strokeColor: '#252019',
+      color: '#FAF7F0',
+      borderRadius: 1.5,
+      contentBlock:
+        blockKind === 'ingredients'
+          ? {
+              kind: 'ingredients',
+              heading: 'INGREDIENTS',
+              textColor: '#1E1A14',
+              fontSize: 3.1,
+              rows: defaultRows,
+            }
+          : blockKind === 'directions'
+            ? {
+                kind: 'directions',
+                heading: 'DIRECTIONS FOR USE',
+                textColor: '#1E1A14',
+                fontSize: 3.1,
+                bodyText:
+                  '1. Shake gently before opening.\n2. Apply evenly across clean, dry surface.\n3. Store sealed in a cool place away from direct sun.',
+              }
+            : {
+                kind: 'about',
+                heading: 'ABOUT THIS PRODUCT',
+                textColor: '#1E1A14',
+                fontSize: 3.1,
+                bodyText:
+                  'Small-batch craft formulation developed for daily use. Packed in FSC-certified paperboard printed with low-VOC vegetable inks.',
+              },
+      label:
+        blockKind === 'ingredients'
+          ? 'Ingredients Table'
+          : blockKind === 'directions'
+            ? 'Directions Box'
+            : 'About Box',
+    };
+    updateDesign((prev) => ({ ...prev, elements: [...prev.elements, newEl] }), true);
+    setSelectedId(newEl.id);
+    setMobileTab('edit');
+    closeSheetOnMobile();
+  };
+
+  const handleAddCodeElement = (kind: 'qr' | 'barcode') => {
+    const targetPanel = heroPanel;
+    const payload =
+      kind === 'qr'
+        ? 'https://formacad.app'
+        : (params.partNumber || 'FC-89012345').replace(/\s+/g, '-');
+    const codeMeta: WrapCodeMeta = {
+      kind,
+      payload,
+      format: kind === 'barcode' ? 'CODE128' : undefined,
+      fgColor: '#0F172A',
+      bgColor: '#FFFFFF',
+    };
+    const generated = generateWrapCodeSvg(codeMeta);
+    const panelW = targetPanel?.w ?? 90;
+    const panelH = targetPanel?.h ?? 90;
+    const w =
+      kind === 'qr'
+        ? Math.max(14, Math.min(34, Math.min(panelW, panelH) * 0.42))
+        : Math.max(22, Math.min(54, panelW * 0.56));
+    const h = Number((w / generated.aspect).toFixed(1));
+
+    const newEl: WrapElement = {
+      id: `${kind}-${Date.now()}`,
+      kind: 'image',
+      x: targetPanel ? targetPanel.x + targetPanel.w / 2 : 0,
+      y: targetPanel ? targetPanel.y + targetPanel.h / 2 : 0,
+      width: Number(w.toFixed(1)),
+      height: Math.max(8, h),
+      rotation: 0,
+      opacity: 1,
+      color: codeMeta.fgColor,
+      imageDataUrl: generated.dataUrl,
+      imageAspect: generated.aspect,
+      isSvg: true,
+      svgOriginalUrl: generated.dataUrl,
+      codeMeta,
+      label: kind === 'qr' ? 'QR Code' : 'Barcode',
+    };
+    updateDesign((prev) => ({ ...prev, elements: [...prev.elements, newEl] }), true);
+    setSelectedId(newEl.id);
+    setMobileTab('edit');
     closeSheetOnMobile();
   };
 
@@ -649,7 +916,7 @@ export function WrapDesignView({
         y: targetPanel ? targetPanel.y + targetPanel.h / 2 : 0,
         width: Math.max(8, Number(w.toFixed(1))),
         height: Math.max(8, Number(h.toFixed(1))),
-        rotation: targetPanel?.uprightRotation ?? 0,
+        rotation: 0,
         opacity: 1,
         color: '#0F172A',
         imageDataUrl: dataUrl,
@@ -763,6 +1030,12 @@ export function WrapDesignView({
   };
 
   const handlePointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
+    if (isSamplingColor) {
+      const pt = clientToWorld(e.clientX, e.clientY);
+      setHoveredSampleHex(sampleColorAtWorld(pt.x, pt.y));
+      return;
+    }
+
     const ptrs = activePointersRef.current;
     if (ptrs.has(e.pointerId)) {
       ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
@@ -825,34 +1098,65 @@ export function WrapDesignView({
     if (drag.type === 'move') {
       let nx = drag.origX + (pt.x - drag.startWorldX);
       let ny = drag.origY + (pt.y - drag.startWorldY);
-      const snapThresh = viewBox.w * 0.012;
-      let snapX: number | undefined;
-      let snapY: number | undefined;
+      const el = design.elements.find((item) => item.id === drag.id);
+      const elW = el ? (el.kind === 'text' ? Math.max(10, (el.text?.length || 4) * (el.fontSize ?? 10) * 0.55) : el.width) : 0;
+      const elH = el ? (el.kind === 'text' ? (el.fontSize ?? 10) * 1.25 : el.height) : 0;
+      const hw = elW / 2;
+      const hh = elH / 2;
+      const snapThresh = Math.max(2.0, viewBox.w * 0.022);
+
+      const xTargets: number[] = [0];
+      const yTargets: number[] = [0];
 
       for (const p of layout.panels) {
-        const pcx = p.x + p.w / 2;
-        const pcy = p.y + p.h / 2;
-        if (Math.abs(nx - pcx) < snapThresh) {
-          nx = pcx;
-          snapX = pcx;
-        }
-        if (Math.abs(ny - pcy) < snapThresh) {
-          ny = pcy;
-          snapY = pcy;
+        xTargets.push(p.x, p.x + p.w / 2, p.x + p.w);
+        yTargets.push(p.y, p.y + p.h / 2, p.y + p.h);
+        if (p.advertInset > 0) {
+          xTargets.push(p.x + p.advertInset, p.x + p.w - p.advertInset);
+          yTargets.push(p.y + p.advertInset, p.y + p.h - p.advertInset);
         }
       }
-      // Smart element-to-element center & edge alignment (Figma-style guides)
+
       for (const other of design.elements) {
         if (other.id === drag.id || other.hidden) continue;
-        if (Math.abs(nx - other.x) < snapThresh) {
-          nx = other.x;
-          snapX = other.x;
-        }
-        if (Math.abs(ny - other.y) < snapThresh) {
-          ny = other.y;
-          snapY = other.y;
+        xTargets.push(other.x);
+        yTargets.push(other.y);
+        if (other.kind !== 'text') {
+          xTargets.push(other.x - other.width / 2, other.x + other.width / 2);
+          yTargets.push(other.y - other.height / 2, other.y + other.height / 2);
         }
       }
+
+      // Snap center or left/right edges to closest target on X
+      let bestDx = Infinity;
+      let snapX: number | undefined;
+      for (const probeOffset of [0, -hw, hw]) {
+        const probeX = nx + probeOffset;
+        for (const t of xTargets) {
+          const diff = t - probeX;
+          if (Math.abs(diff) < snapThresh && Math.abs(diff) < Math.abs(bestDx)) {
+            bestDx = diff;
+            snapX = t;
+          }
+        }
+      }
+      if (snapX !== undefined) nx += bestDx;
+
+      // Snap center or top/bottom edges to closest target on Y
+      let bestDy = Infinity;
+      let snapY: number | undefined;
+      for (const probeOffset of [0, -hh, hh]) {
+        const probeY = ny + probeOffset;
+        for (const t of yTargets) {
+          const diff = t - probeY;
+          if (Math.abs(diff) < snapThresh && Math.abs(diff) < Math.abs(bestDy)) {
+            bestDy = diff;
+            snapY = t;
+          }
+        }
+      }
+      if (snapY !== undefined) ny += bestDy;
+
       setSnapGuide({ x: snapX, y: snapY });
       updateElement(drag.id, {
         x: Number(nx.toFixed(2)),
@@ -871,9 +1175,14 @@ export function WrapDesignView({
         });
       } else {
         const nextW = Math.max(4, drag.origW + dx * 2);
-        const nextH = drag.aspectLock
-          ? Math.max(4, nextW / Math.max(0.1, el.imageAspect ?? drag.origW / drag.origH))
-          : Math.max(4, drag.origH + dy * 2);
+        let nextH: number;
+        if (el.linkDimensions && (el.kind === 'rect' || el.kind === 'ellipse')) {
+          nextH = nextW;
+        } else if (drag.aspectLock) {
+          nextH = Math.max(4, nextW / Math.max(0.1, el.imageAspect ?? drag.origW / drag.origH));
+        } else {
+          nextH = Math.max(4, drag.origH + dy * 2);
+        }
         updateElement(drag.id, {
           width: Number(nextW.toFixed(1)),
           height: Number(nextH.toFixed(1)),
@@ -883,8 +1192,8 @@ export function WrapDesignView({
       let deg = (Math.atan2(pt.y - drag.cy, pt.x - drag.cx) * 180) / Math.PI + 90;
       while (deg > 180) deg -= 360;
       while (deg < -180) deg += 360;
-      for (const snapAngle of [0, 90, -90, 180, -180]) {
-        if (Math.abs(deg - snapAngle) < 4) {
+      for (const snapAngle of [0, 45, 90, 135, 180, -45, -90, -135, -180]) {
+        if (Math.abs(deg - snapAngle) < 6) {
           deg = snapAngle === -180 ? 180 : snapAngle;
           break;
         }
@@ -934,6 +1243,55 @@ export function WrapDesignView({
     });
   };
 
+  const startLayerDrag = (displayIdx: number, e: React.PointerEvent<HTMLButtonElement>) => {
+    e.stopPropagation();
+    e.preventDefault();
+    setDragLayerIdx(displayIdx);
+    setDropLayerSlot(displayIdx);
+
+    const resolveSlot = (clientY: number) => {
+      const container = layerListRef.current;
+      if (!container) return displayIdx;
+      const rows = Array.from(container.querySelectorAll<HTMLElement>('[data-layer-row]'));
+      for (let i = 0; i < rows.length; i++) {
+        const rect = rows[i].getBoundingClientRect();
+        if (clientY < rect.top + rect.height / 2) {
+          return i;
+        }
+      }
+      return rows.length;
+    };
+
+    const onMove = (ev: PointerEvent) => {
+      setDropLayerSlot(resolveSlot(ev.clientY));
+    };
+
+    const onUp = (ev: PointerEvent) => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+      const slot = resolveSlot(ev.clientY);
+      setDragLayerIdx(null);
+      setDropLayerSlot(null);
+
+      const targetIdx = slot > displayIdx ? slot - 1 : slot;
+      if (targetIdx !== displayIdx) {
+        updateDesign((prev) => {
+          const rev = [...prev.elements].reverse();
+          if (displayIdx < 0 || displayIdx >= rev.length) return prev;
+          const [moved] = rev.splice(displayIdx, 1);
+          const clampedTarget = Math.max(0, Math.min(rev.length, targetIdx));
+          rev.splice(clampedTarget, 0, moved);
+          return { ...prev, elements: rev.reverse() };
+        }, true);
+      }
+    };
+
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+  };
+
   const zoomPercent = useMemo(() => {
     const cw = containerRef.current?.clientWidth || 900;
     return Math.round((cw / (viewBox.w * 3.7795)) * 100);
@@ -968,6 +1326,7 @@ export function WrapDesignView({
   const activeMobileTabMeta = mobileTabs.find((t) => t.id === mobileTab) ?? mobileTabs[1];
 
   return (
+    <WrapSampleColorContext.Provider value={sampleContextValue}>
     <div className="flex-1 flex flex-col lg:flex-row gap-2 lg:gap-3 min-w-0 min-h-0 h-full overflow-hidden relative">
       {/* Mobile Bottom Sheet Backdrop */}
       {mobileSheetOpen && (
@@ -1066,40 +1425,29 @@ export function WrapDesignView({
             </div>
 
             <div className="space-y-2.5 pt-1">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-medium text-[#4d453a]">Wrap Paper Stock</span>
-                <span className="font-mono text-[11px] text-[#6b6152] uppercase">
-                  {design.paperColor}
-                </span>
-              </div>
-              <div className="flex items-center gap-1.5 flex-wrap">
-                {PAPER_SWATCHES.map((sw) => (
-                  <button
-                    key={sw.hex}
-                    type="button"
-                    onClick={() => updateDesign((prev) => ({ ...prev, paperColor: sw.hex }))}
-                    title={sw.label}
-                    aria-label={sw.label}
-                    className={`w-6 h-6 rounded-md border cursor-pointer transition-transform ${
-                      design.paperColor.toLowerCase() === sw.hex.toLowerCase()
-                        ? 'border-[#4d453a]/55 ring-2 ring-[#5d4d38]/30 scale-105'
-                        : 'border-[#c4b8a1]/42'
-                    }`}
-                    style={{ backgroundColor: sw.hex }}
-                  />
-                ))}
-                <label className="inline-flex items-center gap-1 ml-1 text-[11px] text-[#4d453a] cursor-pointer">
-                  <input
-                    type="color"
-                    value={design.paperColor}
-                    onChange={(e) =>
-                      updateDesign((prev) => ({ ...prev, paperColor: e.target.value }))
-                    }
-                    className="w-6 h-6 p-0 border border-[#c4b8a1]/42 rounded cursor-pointer bg-transparent"
-                  />
-                  <span>Custom</span>
-                </label>
-              </div>
+              <WrapColorPicker
+                label="Wrap Paper Stock"
+                color={design.paperColor}
+                fill={design.paperFill}
+                allowGradients={true}
+                quickSwatches={PAPER_SWATCHES.map((s) => s.hex)}
+                onChangeColor={(nextHex) =>
+                  updateDesign((prev) => ({
+                    ...prev,
+                    paperColor: nextHex,
+                    paperFill: prev.paperFill
+                      ? { ...prev.paperFill, solidColor: nextHex }
+                      : undefined,
+                  }))
+                }
+                onChangeFill={(nextFill) =>
+                  updateDesign((prev) => ({
+                    ...prev,
+                    paperColor: nextFill.solidColor || prev.paperColor,
+                    paperFill: nextFill,
+                  }))
+                }
+              />
 
               <div className="grid grid-cols-4 gap-1 p-1 bg-[#dfd5c2] rounded-lg border border-[#c4b8a1]/38">
                 {(['matte', 'satin', 'kraft', 'linen'] as const).map((fin) => (
@@ -1140,11 +1488,11 @@ export function WrapDesignView({
             </button>
           }
         >
-          <div className="grid grid-cols-3 gap-1.5">
+          <div className="grid grid-cols-4 gap-1.5">
             <button
               type="button"
               onClick={() => handleAddText()}
-              className="flex flex-col items-center justify-center gap-1 py-2 px-1.5 text-[11px] font-medium text-[#332d24] bg-[#f4efe4]/90 hover:bg-[#dcd2be] border border-[#c4b8a1]/38 rounded-lg cursor-pointer transition-colors"
+              className="flex flex-col items-center justify-center gap-1 py-2 px-1 text-[11px] font-medium text-[#332d24] bg-[#f4efe4]/90 hover:bg-[#dcd2be] border border-[#c4b8a1]/38 rounded-lg cursor-pointer transition-colors"
             >
               <Type className="w-4 h-4 text-[#4e402e]" />
               <span>Text</span>
@@ -1152,7 +1500,7 @@ export function WrapDesignView({
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
-              className="flex flex-col items-center justify-center gap-1 py-2 px-1.5 text-[11px] font-medium text-[#332d24] bg-[#f4efe4]/90 hover:bg-[#dcd2be] border border-[#c4b8a1]/38 rounded-lg cursor-pointer transition-colors"
+              className="flex flex-col items-center justify-center gap-1 py-2 px-1 text-[11px] font-medium text-[#332d24] bg-[#f4efe4]/90 hover:bg-[#dcd2be] border border-[#c4b8a1]/38 rounded-lg cursor-pointer transition-colors"
             >
               <ImageIcon className="w-4 h-4 text-[#4e402e]" />
               <span>Image</span>
@@ -1160,7 +1508,7 @@ export function WrapDesignView({
             <button
               type="button"
               onClick={() => svgInputRef.current?.click()}
-              className="flex flex-col items-center justify-center gap-1 py-2 px-1.5 text-[11px] font-medium text-[#332d24] bg-[#f4efe4]/90 hover:bg-[#dcd2be] border border-[#c4b8a1]/38 rounded-lg cursor-pointer transition-colors"
+              className="flex flex-col items-center justify-center gap-1 py-2 px-1 text-[11px] font-medium text-[#332d24] bg-[#f4efe4]/90 hover:bg-[#dcd2be] border border-[#c4b8a1]/38 rounded-lg cursor-pointer transition-colors"
             >
               <FileCode2 className="w-4 h-4 text-[#4e402e]" />
               <span>SVG</span>
@@ -1168,7 +1516,7 @@ export function WrapDesignView({
             <button
               type="button"
               onClick={handleAddRect}
-              className="flex flex-col items-center justify-center gap-1 py-2 px-1.5 text-[11px] font-medium text-[#332d24] bg-[#f4efe4]/90 hover:bg-[#dcd2be] border border-[#c4b8a1]/38 rounded-lg cursor-pointer transition-colors"
+              className="flex flex-col items-center justify-center gap-1 py-2 px-1 text-[11px] font-medium text-[#332d24] bg-[#f4efe4]/90 hover:bg-[#dcd2be] border border-[#c4b8a1]/38 rounded-lg cursor-pointer transition-colors"
             >
               <Square className="w-4 h-4 text-amber-600" />
               <span>Rect</span>
@@ -1176,7 +1524,7 @@ export function WrapDesignView({
             <button
               type="button"
               onClick={handleAddEllipse}
-              className="flex flex-col items-center justify-center gap-1 py-2 px-1.5 text-[11px] font-medium text-[#332d24] bg-[#f4efe4]/90 hover:bg-[#dcd2be] border border-[#c4b8a1]/38 rounded-lg cursor-pointer transition-colors"
+              className="flex flex-col items-center justify-center gap-1 py-2 px-1 text-[11px] font-medium text-[#332d24] bg-[#f4efe4]/90 hover:bg-[#dcd2be] border border-[#c4b8a1]/38 rounded-lg cursor-pointer transition-colors"
             >
               <Circle className="w-4 h-4 text-[#5d4d38]" />
               <span>Circle</span>
@@ -1184,11 +1532,60 @@ export function WrapDesignView({
             <button
               type="button"
               onClick={handleAddLine}
-              className="flex flex-col items-center justify-center gap-1 py-2 px-1.5 text-[11px] font-medium text-[#332d24] bg-[#f4efe4]/90 hover:bg-[#dcd2be] border border-[#c4b8a1]/38 rounded-lg cursor-pointer transition-colors"
+              className="flex flex-col items-center justify-center gap-1 py-2 px-1 text-[11px] font-medium text-[#332d24] bg-[#f4efe4]/90 hover:bg-[#dcd2be] border border-[#c4b8a1]/38 rounded-lg cursor-pointer transition-colors"
             >
               <Minus className="w-4 h-4 text-[#5d4d38]" />
               <span>Line</span>
             </button>
+            <button
+              type="button"
+              onClick={() => handleAddCodeElement('qr')}
+              title="Generate scannable QR code for any URL or text"
+              className="flex flex-col items-center justify-center gap-1 py-2 px-1 text-[11px] font-medium text-[#332d24] bg-[#f4efe4]/90 hover:bg-[#dcd2be] border border-[#c4b8a1]/38 rounded-lg cursor-pointer transition-colors"
+            >
+              <QrCode className="w-4 h-4 text-[#252019]" />
+              <span>QR</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => handleAddCodeElement('barcode')}
+              title="Generate scannable Barcode (Code128 / EAN-13 / UPC)"
+              className="flex flex-col items-center justify-center gap-1 py-2 px-1 text-[11px] font-medium text-[#332d24] bg-[#f4efe4]/90 hover:bg-[#dcd2be] border border-[#c4b8a1]/38 rounded-lg cursor-pointer transition-colors"
+            >
+              <ScanBarcode className="w-4 h-4 text-[#252019]" />
+              <span>Barcode</span>
+            </button>
+          </div>
+          <div className="mt-2 pt-2 border-t border-[#c4b8a1]/28">
+            <span className="block text-[10px] font-semibold uppercase tracking-[0.06em] text-[#7a6f5f] mb-1.5">
+              Packaging Containers
+            </span>
+            <div className="grid grid-cols-3 gap-1.5">
+              <button
+                type="button"
+                onClick={() => handleAddContentBlock('ingredients')}
+                className="flex flex-col items-center justify-center gap-1 py-1.5 px-1 text-[10px] font-medium text-[#332d24] bg-[#f4efe4]/90 hover:bg-[#dcd2be] border border-[#c4b8a1]/38 rounded-lg cursor-pointer transition-colors"
+              >
+                <Table2 className="w-3.5 h-3.5 text-[#5d4d38]" />
+                <span>Ingredients</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleAddContentBlock('directions')}
+                className="flex flex-col items-center justify-center gap-1 py-1.5 px-1 text-[10px] font-medium text-[#332d24] bg-[#f4efe4]/90 hover:bg-[#dcd2be] border border-[#c4b8a1]/38 rounded-lg cursor-pointer transition-colors"
+              >
+                <ClipboardList className="w-3.5 h-3.5 text-[#5d4d38]" />
+                <span>Directions</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleAddContentBlock('about')}
+                className="flex flex-col items-center justify-center gap-1 py-1.5 px-1 text-[10px] font-medium text-[#332d24] bg-[#f4efe4]/90 hover:bg-[#dcd2be] border border-[#c4b8a1]/38 rounded-lg cursor-pointer transition-colors"
+              >
+                <Info className="w-3.5 h-3.5 text-[#5d4d38]" />
+                <span>About</span>
+              </button>
+            </div>
           </div>
           <div className="mt-2 grid grid-cols-2 gap-1.5">
             <button
@@ -1577,42 +1974,96 @@ export function WrapDesignView({
             )}
 
             {(selectedEl.kind === 'rect' || selectedEl.kind === 'ellipse') && (
-              <div className="grid grid-cols-2 gap-2 pt-1">
-                <label className="block">
-                  <span className="text-[11px] font-medium text-[#574e41]">Border (mm)</span>
-                  <input
-                    type="number"
-                    min={0}
-                    max={8}
-                    step={0.2}
-                    value={selectedEl.strokeWidth ?? 0}
-                    onChange={(e) => {
-                      const v = parseFloat(e.target.value);
-                      if (!Number.isNaN(v)) {
-                        updateElement(selectedEl.id, {
-                          strokeWidth: Math.max(0, v),
-                          strokeColor: selectedEl.strokeColor ?? '#252019',
-                        });
-                      }
-                    }}
-                    className="mt-1 w-full h-8 px-2 text-xs font-mono tabular-nums bg-[#efe9dc] border border-[#c4b8a1]/38 rounded"
-                  />
-                </label>
-                <label className="block">
-                  <span className="text-[11px] font-medium text-[#574e41]">Border Color</span>
-                  <input
-                    type="color"
-                    value={selectedEl.strokeColor ?? '#252019'}
-                    onChange={(e) => updateElement(selectedEl.id, { strokeColor: e.target.value })}
-                    className="mt-1 w-full h-8 rounded border border-[#c4b8a1]/38 bg-[#efe9dc] cursor-pointer"
-                  />
-                </label>
+              <div className="pt-1">
+                {(selectedEl.strokeWidth ?? 0) <= 0 ? (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateElement(selectedEl.id, {
+                        strokeWidth: 0.8,
+                        strokeColor: selectedEl.strokeColor ?? '#252019',
+                        strokeOpacity: selectedEl.strokeOpacity ?? 1,
+                      })
+                    }
+                    className="w-full h-8 px-3 rounded-lg border border-dashed border-[#c4b8a1] bg-[#f4efe4]/75 hover:bg-[#ebe4d5] text-xs font-semibold text-[#3d352a] inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Stroke</span>
+                  </button>
+                ) : (
+                  <div className="space-y-2 p-2.5 rounded-lg bg-[#f4efe4]/70 border border-[#c4b8a1]/45">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] font-semibold text-[#3d352a]">Stroke</span>
+                      <button
+                        type="button"
+                        onClick={() => updateElement(selectedEl.id, { strokeWidth: 0 })}
+                        aria-label="Remove stroke"
+                        className="inline-flex items-center gap-1 text-[10px] font-medium text-[#9b2c2c] hover:text-[#7f1d1d] cursor-pointer"
+                      >
+                        <Trash2 className="w-3 h-3" aria-hidden="true" />
+                        <span>Remove</span>
+                      </button>
+                    </div>
+                    <label className="block">
+                      <span className="text-[11px] font-medium text-[#574e41]">Stroke Width (mm)</span>
+                      <input
+                        type="number"
+                        min={0.1}
+                        max={12}
+                        step={0.1}
+                        value={selectedEl.strokeWidth ?? 0.8}
+                        onChange={(e) => {
+                          const v = parseFloat(e.target.value);
+                          if (!Number.isNaN(v)) {
+                            updateElement(selectedEl.id, {
+                              strokeWidth: Math.max(0.1, v),
+                              strokeColor: selectedEl.strokeColor ?? '#252019',
+                            });
+                          }
+                        }}
+                        className="mt-1 w-full h-8 px-2 text-xs font-mono tabular-nums bg-white border border-[#c4b8a1]/45 rounded"
+                      />
+                    </label>
+                    <WrapColorPicker
+                      label="Stroke Color"
+                      compact
+                      color={selectedEl.strokeColor ?? '#252019'}
+                      quickSwatches={INK_SWATCHES}
+                      onChangeColor={(hex) => updateElement(selectedEl.id, { strokeColor: hex })}
+                    />
+                    <label className="block pt-0.5">
+                      <div className="flex items-center justify-between text-[11px] text-[#574e41] mb-1">
+                        <span>Stroke Opacity</span>
+                        <span className="font-mono tabular-nums">
+                          {Math.round((selectedEl.strokeOpacity ?? 1) * 100)}%
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0}
+                        max={1}
+                        step={0.05}
+                        value={selectedEl.strokeOpacity ?? 1}
+                        onChange={(e) =>
+                          updateElement(selectedEl.id, { strokeOpacity: parseFloat(e.target.value) })
+                        }
+                        className="w-full accent-[#5d4d38] cursor-pointer"
+                      />
+                    </label>
+                  </div>
+                )}
               </div>
             )}
 
             {selectedEl.kind !== 'text' && (
-              <div className="grid grid-cols-2 gap-2">
-                <label className="block">
+              <div
+                className={
+                  selectedEl.kind === 'rect' || selectedEl.kind === 'ellipse'
+                    ? 'grid grid-cols-[1fr_auto_1fr] items-end gap-1.5'
+                    : 'grid grid-cols-2 gap-2'
+                }
+              >
+                <label className="block min-w-0">
                   <span className="text-[11px] font-medium text-[#574e41]">Width (mm)</span>
                   <input
                     type="number"
@@ -1629,6 +2080,11 @@ export function WrapDesignView({
                           width: w,
                           height: Number((w / selectedEl.imageAspect).toFixed(1)),
                         });
+                      } else if (
+                        selectedEl.linkDimensions &&
+                        (selectedEl.kind === 'rect' || selectedEl.kind === 'ellipse')
+                      ) {
+                        updateElement(selectedEl.id, { width: w, height: w });
                       } else {
                         updateElement(selectedEl.id, { width: w });
                       }
@@ -1636,7 +2092,43 @@ export function WrapDesignView({
                     className="mt-1 w-full h-8 px-2 text-xs font-mono tabular-nums bg-[#efe9dc] border border-[#c4b8a1]/38 rounded"
                   />
                 </label>
-                <label className="block">
+
+                {(selectedEl.kind === 'rect' || selectedEl.kind === 'ellipse') && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const nextLinked = !selectedEl.linkDimensions;
+                      updateElement(selectedEl.id, {
+                        linkDimensions: nextLinked,
+                        ...(nextLinked ? { height: selectedEl.width } : {}),
+                      });
+                    }}
+                    aria-pressed={Boolean(selectedEl.linkDimensions)}
+                    title={
+                      selectedEl.linkDimensions
+                        ? 'Unlink width and height'
+                        : 'Equate width and height (1:1)'
+                    }
+                    aria-label={
+                      selectedEl.linkDimensions
+                        ? 'Unlink width and height'
+                        : 'Equate width and height (1:1)'
+                    }
+                    className={`h-8 w-8 inline-flex items-center justify-center rounded-md border transition-colors cursor-pointer shrink-0 ${
+                      selectedEl.linkDimensions
+                        ? 'bg-[#5d4d38] border-[#493c2b] text-white shadow-2xs'
+                        : 'bg-[#f4efe4] border-[#c4b8a1]/55 text-[#544c40] hover:bg-[#e7dfd0]'
+                    }`}
+                  >
+                    {selectedEl.linkDimensions ? (
+                      <Link2 className="w-3.5 h-3.5" aria-hidden="true" />
+                    ) : (
+                      <Unlink2 className="w-3.5 h-3.5" aria-hidden="true" />
+                    )}
+                  </button>
+                )}
+
+                <label className="block min-w-0">
                   <span className="text-[11px] font-medium text-[#574e41]">Height (mm)</span>
                   <input
                     type="number"
@@ -1653,6 +2145,11 @@ export function WrapDesignView({
                           height: h,
                           width: Number((h * selectedEl.imageAspect).toFixed(1)),
                         });
+                      } else if (
+                        selectedEl.linkDimensions &&
+                        (selectedEl.kind === 'rect' || selectedEl.kind === 'ellipse')
+                      ) {
+                        updateElement(selectedEl.id, { width: h, height: h });
                       } else {
                         updateElement(selectedEl.id, { height: h });
                       }
@@ -1664,31 +2161,290 @@ export function WrapDesignView({
             )}
 
             {selectedEl.kind !== 'image' && (
-              <div>
-                <span className="text-[11px] font-medium text-[#574e41] block mb-1">Color</span>
-                <div className="flex items-center gap-1.5 flex-wrap">
-                  {INK_SWATCHES.map((hex) => (
-                    <button
-                      key={hex}
-                      type="button"
-                      onClick={() => updateElement(selectedEl.id, { color: hex })}
-                      className={`w-5 h-5 rounded border cursor-pointer ${
-                        selectedEl.color.toLowerCase() === hex.toLowerCase()
-                          ? 'border-blue-600 ring-2 ring-blue-600/30'
-                          : 'border-[#c4b8a1]/40'
-                      }`}
-                      style={{ backgroundColor: hex }}
-                    />
-                  ))}
-                  <input
-                    type="color"
-                    value={selectedEl.color}
-                    onChange={(e) => updateElement(selectedEl.id, { color: e.target.value })}
-                    className="w-6 h-5 p-0 border border-[#c4b8a1]/40 rounded cursor-pointer"
-                  />
-                </div>
-              </div>
+              <WrapColorPicker
+                label={selectedEl.kind === 'rect' || selectedEl.kind === 'ellipse' ? 'Fill' : 'Color'}
+                color={selectedEl.color}
+                fill={selectedEl.fill}
+                allowGradients={selectedEl.kind === 'rect' || selectedEl.kind === 'ellipse'}
+                quickSwatches={INK_SWATCHES}
+                onChangeColor={(nextHex) =>
+                  updateDesign((prev) => ({
+                    ...prev,
+                    elements: prev.elements.map((el) =>
+                      el.id === selectedEl.id
+                        ? {
+                            ...el,
+                            color: nextHex,
+                            fill: el.fill ? { ...el.fill, solidColor: nextHex } : undefined,
+                          }
+                        : el
+                    ),
+                  }))
+                }
+                onChangeFill={(nextFill) =>
+                  updateDesign((prev) => ({
+                    ...prev,
+                    elements: prev.elements.map((el) =>
+                      el.id === selectedEl.id
+                        ? {
+                            ...el,
+                            color: nextFill.solidColor || el.color,
+                            fill: nextFill,
+                          }
+                        : el
+                    ),
+                  }))
+                }
+              />
             )}
+
+            {selectedEl.contentBlock && (() => {
+              const cb = selectedEl.contentBlock;
+              const updateBlock = (patch: Partial<typeof cb>) => {
+                updateElement(selectedEl.id, {
+                  contentBlock: { ...cb, ...patch },
+                });
+              };
+              const rows = cb.rows ?? [];
+              return (
+                <div className="pt-2.5 border-t border-[#c4b8a1]/25 space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-semibold text-[#4d453a]">
+                      {cb.kind === 'ingredients'
+                        ? 'Ingredients Table'
+                        : cb.kind === 'directions'
+                          ? 'Directions Container'
+                          : 'About Container'}
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-[1fr_74px] gap-1.5">
+                    <label className="block">
+                      <span className="text-[11px] font-medium text-[#574e41]">Heading</span>
+                      <input
+                        type="text"
+                        value={cb.heading}
+                        onChange={(e) => updateBlock({ heading: e.target.value })}
+                        className="mt-1 w-full h-8 px-2 text-xs text-[#252019] bg-white border border-[#c4b8a1]/45 rounded"
+                      />
+                    </label>
+                    <label className="block">
+                      <span className="text-[11px] font-medium text-[#574e41]">Size</span>
+                      <input
+                        type="number"
+                        min={1.8}
+                        max={12}
+                        step={0.2}
+                        value={cb.fontSize ?? 3.1}
+                        onChange={(e) => {
+                          const v = parseFloat(e.target.value);
+                          if (!Number.isNaN(v)) updateBlock({ fontSize: Math.max(1.8, v) });
+                        }}
+                        className="mt-1 w-full h-8 px-2 text-xs font-mono tabular-nums bg-white border border-[#c4b8a1]/45 rounded"
+                      />
+                    </label>
+                  </div>
+
+                  <WrapColorPicker
+                    label="Copy Color"
+                    compact
+                    color={cb.textColor}
+                    quickSwatches={INK_SWATCHES}
+                    onChangeColor={(hex) => updateBlock({ textColor: hex })}
+                  />
+
+                  {cb.kind === 'ingredients' ? (
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[11px] font-medium text-[#574e41]">Rows</span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            updateBlock({
+                              rows: [
+                                ...rows,
+                                { id: `ing-${Date.now()}`, name: 'New Item', amount: '—' },
+                              ],
+                            })
+                          }
+                          className="inline-flex items-center gap-1 text-[10px] font-semibold text-[#5d4d38] hover:text-[#252019] cursor-pointer"
+                        >
+                          <Plus className="w-3 h-3" />
+                          <span>Add Row</span>
+                        </button>
+                      </div>
+                      <div className="space-y-1 max-h-40 overflow-y-auto pr-0.5">
+                        {rows.map((row, ri) => (
+                          <div key={row.id} className="grid grid-cols-[1fr_56px_auto] items-center gap-1">
+                            <input
+                              type="text"
+                              value={row.name}
+                              onChange={(e) => {
+                                const nextRows = rows.map((r, idx) =>
+                                  idx === ri ? { ...r, name: e.target.value } : r
+                                );
+                                updateBlock({ rows: nextRows });
+                              }}
+                              placeholder="Ingredient"
+                              className="h-7 px-1.5 text-[11px] bg-white border border-[#c4b8a1]/45 rounded min-w-0"
+                            />
+                            <input
+                              type="text"
+                              value={row.amount}
+                              onChange={(e) => {
+                                const nextRows = rows.map((r, idx) =>
+                                  idx === ri ? { ...r, amount: e.target.value } : r
+                                );
+                                updateBlock({ rows: nextRows });
+                              }}
+                              placeholder="Amt"
+                              className="h-7 px-1.5 text-[11px] font-mono bg-white border border-[#c4b8a1]/45 rounded min-w-0 text-right"
+                            />
+                            <button
+                              type="button"
+                              onClick={() =>
+                                updateBlock({ rows: rows.filter((_, idx) => idx !== ri) })
+                              }
+                              aria-label="Delete row"
+                              className="p-1 text-[#7a6f5f] hover:text-[#9b2c2c] cursor-pointer"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  ) : (
+                    <label className="block">
+                      <span className="text-[11px] font-medium text-[#574e41]">Body Copy</span>
+                      <textarea
+                        rows={3}
+                        value={cb.bodyText ?? ''}
+                        onChange={(e) => updateBlock({ bodyText: e.target.value })}
+                        className="mt-1 w-full px-2 py-1.5 text-xs bg-white border border-[#c4b8a1]/45 rounded focus:outline-none focus:border-[#5d4d38]"
+                      />
+                    </label>
+                  )}
+                </div>
+              );
+            })()}
+
+            {selectedEl.codeMeta && (() => {
+              const meta = selectedEl.codeMeta;
+              const regenerateCode = (patch: Partial<WrapCodeMeta>) => {
+                const nextMeta: WrapCodeMeta = { ...meta, ...patch };
+                const gen = generateWrapCodeSvg(nextMeta);
+                const nextHeight = Number((selectedEl.width / gen.aspect).toFixed(1));
+                updateElement(selectedEl.id, {
+                  codeMeta: nextMeta,
+                  imageDataUrl: gen.dataUrl,
+                  svgOriginalUrl: gen.dataUrl,
+                  imageAspect: gen.aspect,
+                  height: Math.max(6, nextHeight),
+                  color: nextMeta.fgColor,
+                  label:
+                    nextMeta.kind === 'qr'
+                      ? `QR · ${nextMeta.payload.slice(0, 14) || 'Link'}`
+                      : `Barcode · ${gen.effectivePayload.slice(0, 14)}`,
+                });
+              };
+              const livePreview = generateWrapCodeSvg(meta);
+              return (
+                <div className="pt-2.5 border-t border-[#c4b8a1]/25 space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-semibold text-[#4d453a]">
+                      {meta.kind === 'qr' ? 'QR Code Generator' : 'Barcode Generator'}
+                    </span>
+                    <div className="grid grid-cols-2 gap-0.5 p-0.5 bg-[#ebe4d5] rounded-md text-[10px] font-medium">
+                      {(['qr', 'barcode'] as const).map((k) => (
+                        <button
+                          key={k}
+                          type="button"
+                          onClick={() =>
+                            regenerateCode({
+                              kind: k,
+                              format: k === 'barcode' ? meta.format ?? 'CODE128' : undefined,
+                            })
+                          }
+                          className={`px-2 py-0.5 rounded uppercase cursor-pointer ${
+                            meta.kind === k ? 'bg-white text-[#252019] shadow-2xs' : 'text-[#544c40]'
+                          }`}
+                        >
+                          {k}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <label className="block">
+                    <span className="text-[11px] font-medium text-[#574e41]">Link / Text</span>
+                    <input
+                      type="text"
+                      value={meta.payload}
+                      placeholder={meta.kind === 'qr' ? 'https://example.com' : 'SKU-001234'}
+                      onChange={(e) => regenerateCode({ payload: e.target.value })}
+                      className="mt-1 w-full h-8 px-2 text-xs text-[#252019] bg-white border border-[#c4b8a1]/55 rounded focus:outline-none focus:border-[#5d4d38]"
+                    />
+                  </label>
+
+                  {meta.kind === 'barcode' && (
+                    <label className="block">
+                      <span className="text-[11px] font-medium text-[#574e41]">Symbology</span>
+                      <select
+                        value={meta.format ?? 'CODE128'}
+                        onChange={(e) =>
+                          regenerateCode({ format: e.target.value as WrapBarcodeFormat })
+                        }
+                        className="mt-1 w-full h-8 px-2 text-xs text-[#252019] bg-[#efe9dc] border border-[#c4b8a1]/38 rounded"
+                      >
+                        <option value="CODE128">Code 128 (Any text / SKU)</option>
+                        <option value="EAN13">EAN-13 (12–13 digits)</option>
+                        <option value="UPC">UPC-A (11–12 digits)</option>
+                        <option value="CODE39">Code 39 (Alphanumeric)</option>
+                      </select>
+                    </label>
+                  )}
+
+                  {livePreview.warning && (
+                    <p className="text-[10px] text-[#b45309]">{livePreview.warning}</p>
+                  )}
+
+                  <div className="space-y-2">
+                    <WrapColorPicker
+                      label="Code Ink Color"
+                      compact
+                      color={meta.fgColor}
+                      quickSwatches={['#0F172A', '#252019', '#1E293B', '#14532D', '#7F1D1D', '#F8FAFC']}
+                      onChangeColor={(fg) => regenerateCode({ fgColor: fg })}
+                    />
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[11px] font-medium text-[#574e41]">Backdrop</span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            regenerateCode({
+                              bgColor: meta.bgColor === 'transparent' ? '#FFFFFF' : 'transparent',
+                            })
+                          }
+                          className="text-[10px] font-medium text-[#5d4d38] hover:underline cursor-pointer"
+                        >
+                          {meta.bgColor === 'transparent' ? 'Use Solid White' : 'Make Transparent'}
+                        </button>
+                      </div>
+                      {meta.bgColor !== 'transparent' && (
+                        <WrapColorPicker
+                          compact
+                          color={meta.bgColor}
+                          quickSwatches={['#FFFFFF', '#F8FAFC', '#F3EFE6', '#0F172A']}
+                          onChangeColor={(bg) => regenerateCode({ bgColor: bg })}
+                        />
+                      )}
+                    </div>
+                  </div>
+                </div>
+              );
+            })()}
 
             <div className="grid grid-cols-3 gap-2">
               <label className="block">
@@ -1734,14 +2490,18 @@ export function WrapDesignView({
 
             <label className="block">
               <div className="flex items-center justify-between text-[11px] text-[#574e41] mb-1">
-                <span>Opacity</span>
+                <span>
+                  {selectedEl.kind === 'rect' || selectedEl.kind === 'ellipse'
+                    ? 'Fill Opacity'
+                    : 'Opacity'}
+                </span>
                 <span className="font-mono tabular-nums">
                   {Math.round((selectedEl.opacity ?? 1) * 100)}%
                 </span>
               </div>
               <input
                 type="range"
-                min={0.1}
+                min={0}
                 max={1}
                 step={0.05}
                 value={selectedEl.opacity ?? 1}
@@ -1794,7 +2554,7 @@ export function WrapDesignView({
               ];
               return (
                 <div className="pt-2.5 border-t border-[#c4b8a1]/25 space-y-2.5">
-                  {selectedEl.isSvg && (
+                  {selectedEl.isSvg && !selectedEl.codeMeta && (
                     <div>
                       <div className="flex items-center justify-between mb-1">
                         <span className="text-[11px] font-semibold text-[#4d453a]">
@@ -1810,27 +2570,12 @@ export function WrapDesignView({
                           </button>
                         )}
                       </div>
-                      <div className="flex items-center gap-1.5 flex-wrap">
-                        {INK_SWATCHES.map((hex) => (
-                          <button
-                            key={hex}
-                            type="button"
-                            onClick={() => applySvgInk(hex)}
-                            className={`w-5 h-5 rounded border cursor-pointer ${
-                              selectedEl.svgTint?.toLowerCase() === hex.toLowerCase()
-                                ? 'border-blue-600 ring-2 ring-blue-600/30'
-                                : 'border-[#c4b8a1]/40'
-                            }`}
-                            style={{ backgroundColor: hex }}
-                          />
-                        ))}
-                        <input
-                          type="color"
-                          value={selectedEl.svgTint ?? '#0F172A'}
-                          onChange={(e) => applySvgInk(e.target.value)}
-                          className="w-6 h-5 p-0 border border-[#c4b8a1]/40 rounded cursor-pointer"
-                        />
-                      </div>
+                      <WrapColorPicker
+                        compact
+                        color={selectedEl.svgTint ?? '#0F172A'}
+                        quickSwatches={INK_SWATCHES}
+                        onChangeColor={(hex) => applySvgInk(hex)}
+                      />
                     </div>
                   )}
 
@@ -1916,44 +2661,61 @@ export function WrapDesignView({
               No artwork placed on {layout.partCode} yet. Add text, upload a logo, or load a sample brand layout.
             </p>
           ) : (
-            <div className="space-y-1">
-              {[...design.elements].reverse().map((el) => (
-                <div
-                  key={el.id}
-                  onClick={() => setSelectedId(el.id)}
-                  className={`w-full px-2 py-1.5 rounded-lg border text-left text-xs flex items-center justify-between gap-1.5 cursor-pointer ${
-                    selectedId === el.id
-                      ? 'bg-[#efe9dc] border-[#4d453a]/55 text-[#252019]'
-                      : 'bg-[#f4efe4]/90 border-[#c4b8a1]/38 text-[#4d453a] hover:bg-[#dcd2be]'
-                  } ${el.hidden ? 'opacity-50' : ''}`}
-                >
-                  <span className="truncate font-medium flex-1">
-                    {el.kind === 'text' ? el.text?.split('\n')[0] : el.label || el.kind}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      updateElement(el.id, { locked: !el.locked });
-                    }}
-                    title={el.locked ? 'Unlock layer' : 'Lock layer'}
-                    className="p-0.5 text-[#736858] hover:text-[#252019] cursor-pointer"
+            <div ref={layerListRef} className="space-y-1">
+              {[...design.elements].reverse().map((el, displayIdx) => (
+                <React.Fragment key={el.id}>
+                  {dragLayerIdx !== null && dropLayerSlot === displayIdx && dragLayerIdx !== displayIdx && (
+                    <div className="h-0.5 rounded-full bg-[#5d4d38] mx-1" />
+                  )}
+                  <div
+                    data-layer-row={displayIdx}
+                    onClick={() => setSelectedId(el.id)}
+                    className={`w-full px-1.5 py-1.5 rounded-lg border text-left text-xs flex items-center justify-between gap-1 cursor-pointer select-none transition-opacity ${
+                      selectedId === el.id
+                        ? 'bg-[#efe9dc] border-[#4d453a]/55 text-[#252019]'
+                        : 'bg-[#f4efe4]/90 border-[#c4b8a1]/38 text-[#4d453a] hover:bg-[#dcd2be]'
+                    } ${el.hidden ? 'opacity-50' : ''} ${dragLayerIdx === displayIdx ? 'opacity-45 ring-1 ring-[#5d4d38]' : ''}`}
                   >
-                    {el.locked ? <Lock className="w-3 h-3" /> : <Unlock className="w-3 h-3 opacity-50" />}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      updateElement(el.id, { hidden: !el.hidden });
-                    }}
-                    title={el.hidden ? 'Show layer' : 'Hide layer'}
-                    className="p-0.5 text-[#736858] hover:text-[#252019] cursor-pointer"
-                  >
-                    {el.hidden ? <EyeOff className="w-3 h-3" /> : <Eye className="w-3 h-3 opacity-60" />}
-                  </button>
-                </div>
+                    <button
+                      type="button"
+                      onPointerDown={(e) => startLayerDrag(displayIdx, e)}
+                      aria-label="Drag to reorder layer"
+                      title="Drag to reorder"
+                      className="p-0.5 text-[#8a7d6a] hover:text-[#252019] cursor-grab active:cursor-grabbing touch-none shrink-0"
+                    >
+                      <GripVertical className="w-3.5 h-3.5" />
+                    </button>
+                    <span className="truncate font-medium flex-1">
+                      {el.kind === 'text' ? el.text?.split('\n')[0] : el.label || el.kind}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        updateElement(el.id, { locked: !el.locked });
+                      }}
+                      title={el.locked ? 'Unlock layer' : 'Lock layer'}
+                      className="p-0.5 text-[#736858] hover:text-[#252019] cursor-pointer"
+                    >
+                      {el.locked ? <Lock className="w-3 h-3" /> : <Unlock className="w-3 h-3 opacity-50" />}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        updateElement(el.id, { hidden: !el.hidden });
+                      }}
+                      title={el.hidden ? 'Show layer' : 'Hide layer'}
+                      className="p-0.5 text-[#736858] hover:text-[#252019] cursor-pointer"
+                    >
+                      {el.hidden ? <EyeOff className="w-3 h-3" /> : <Eye className="w-3 h-3 opacity-60" />}
+                    </button>
+                  </div>
+                </React.Fragment>
               ))}
+              {dragLayerIdx !== null && dropLayerSlot === design.elements.length && (
+                <div className="h-0.5 rounded-full bg-[#5d4d38] mx-1" />
+              )}
             </div>
           )}
         </CollapsiblePanel>
@@ -2012,6 +2774,21 @@ export function WrapDesignView({
               {showGuides ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
               <span className="hidden sm:inline">UV Fold Guides</span>
               <span className="sm:hidden">Guides</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setShowShadowZones((v) => !v)}
+              title="Highlight areas hidden after box assembly (turn-in flaps, dust flaps, glue tabs)"
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-lg border cursor-pointer whitespace-nowrap ${
+                showShadowZones
+                  ? 'bg-[#fef3c7]/90 border-[#b45309]/45 text-[#78350f]'
+                  : 'bg-[#f4efe4]/88 border-[#c4b8a1]/38 text-[#4d453a] hover:bg-[#dcd2be]'
+              }`}
+            >
+              <ShieldAlert className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Shadow Zones</span>
+              <span className="sm:hidden">Shadow</span>
             </button>
 
             <div className="inline-flex items-center border border-[#c4b8a1]/42 rounded-lg bg-[#f4efe4]/90">
@@ -2097,11 +2874,41 @@ export function WrapDesignView({
           ref={containerRef}
           className="flex-1 min-h-0 relative overflow-hidden bg-[#2f2a22] rounded-xl lg:rounded-none select-none touch-none"
         >
+          {isSamplingColor && (
+            <div className="absolute top-3 left-1/2 -translate-x-1/2 z-30 flex items-center gap-2.5 px-3 py-1.5 rounded-full bg-[#faf7f0]/95 backdrop-blur-sm border border-[#5d4d38] shadow-lg text-xs text-[#252019]">
+              <Pipette className="w-3.5 h-3.5 text-[#5d4d38]" aria-hidden="true" />
+              <span className="font-semibold">Click wrap artwork to sample color</span>
+              {hoveredSampleHex && (
+                <span className="inline-flex items-center gap-1.5 font-mono text-[11px] px-1.5 py-0.5 rounded bg-[#ebe4d5]">
+                  <span
+                    className="w-3 h-3 rounded-sm border border-black/20"
+                    style={{ backgroundColor: hoveredSampleHex }}
+                  />
+                  {hoveredSampleHex}
+                </span>
+              )}
+              <button
+                type="button"
+                onClick={cancelColorSample}
+                className="ml-1 px-2 py-0.5 rounded-md bg-[#ebe4d5] hover:bg-[#dcd2be] text-[11px] font-medium cursor-pointer"
+              >
+                Cancel
+              </button>
+            </div>
+          )}
           <svg
             ref={svgRef}
-            className="w-full h-full block fc-cursor-crosshair touch-none"
+            className={`w-full h-full block touch-none ${isSamplingColor ? 'cursor-crosshair' : 'fc-cursor-crosshair'}`}
             viewBox={`${viewBox.x} ${viewBox.y} ${viewBox.w} ${viewBox.h}`}
+            onPointerDownCapture={(e) => {
+              if (!isSamplingColor) return;
+              e.stopPropagation();
+              e.preventDefault();
+              const pt = clientToWorld(e.clientX, e.clientY);
+              commitColorSample(sampleColorAtWorld(pt.x, pt.y));
+            }}
             onPointerDown={(e) => {
+              if (isSamplingColor) return;
               activePointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
               try {
                 e.currentTarget.setPointerCapture(e.pointerId);
@@ -2136,128 +2943,292 @@ export function WrapDesignView({
             onPointerCancel={handlePointerUp}
             onPointerLeave={handlePointerUp}
           >
-            <defs>
-              <clipPath id={clipId}>
-                <polygon
-                  points={layout.wrapOutline.map(([x, y]) => `${x},${y}`).join(' ')}
-                />
-              </clipPath>
-              <pattern id="uv-linen" width="3" height="3" patternUnits="userSpaceOnUse">
-                <path
-                  d="M 3 0 L 0 0 0 3"
-                  fill="none"
-                  stroke="rgba(148,163,184,0.16)"
-                  strokeWidth={0.2}
-                />
-              </pattern>
-            </defs>
-
-            {/* Bleed sheet shadow backdrop */}
-            <rect
-              data-bg="1"
-              x={-layout.sheetWidth / 2 - layout.bleed}
-              y={-layout.sheetHeight / 2 - layout.bleed}
-              width={layout.sheetWidth + layout.bleed * 2}
-              height={layout.sheetHeight + layout.bleed * 2}
-              fill="rgba(255,255,255,0.45)"
-              stroke="#DB2777"
-              strokeWidth={strokePx * 0.7}
-              strokeDasharray={`${strokePx * 2} ${strokePx * 2}`}
-            />
-
-            {/* Wrap paper base fill clipped to die-cut wrap outline */}
-            <g clipPath={`url(#${clipId})`}>
-              <rect
-                data-bg="1"
-                x={-layout.sheetWidth / 2}
-                y={-layout.sheetHeight / 2}
-                width={layout.sheetWidth}
-                height={layout.sheetHeight}
-                fill={design.paperColor}
-              />
-              {design.paperFinish === 'linen' && (
-                <rect
-                  data-bg="1"
-                  x={-layout.sheetWidth / 2}
-                  y={-layout.sheetHeight / 2}
-                  width={layout.sheetWidth}
-                  height={layout.sheetHeight}
-                  fill="url(#uv-linen)"
-                  pointerEvents="none"
-                />
-              )}
-
-              {/* User Design Elements */}
-              {design.elements.map((el) => {
-                if (el.hidden) return null;
-                const transform = `translate(${el.x} ${el.y}) rotate(${el.rotation || 0})`;
-                const startDrag = (e: React.PointerEvent) => {
-                  if (activePointersRef.current.size >= 1) {
-                    activePointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
-                    if (activePointersRef.current.size >= 2) {
-                      return;
-                    }
-                  } else {
-                    activePointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+            {(() => {
+              const renderSvgFillDef = (
+                defId: string,
+                fillSpec: WrapFillSpec | undefined,
+                fallbackColor: string
+              ): { defNode: React.ReactNode; fillAttr: string } => {
+                if (!fillSpec && fallbackColor === 'transparent') {
+                  return { defNode: null, fillAttr: 'none' };
+                }
+                const resolved = resolveFillSpec(fillSpec, fallbackColor);
+                if (resolved.mode === 'solid') {
+                  return { defNode: null, fillAttr: resolved.solidColor };
+                }
+                if (resolved.mode === 'gradient') {
+                  const sortedStops = [...(resolved.gradientStops ?? [])].sort(
+                    (a, b) => a.offset - b.offset
+                  );
+                  if (resolved.gradientKind === 'radial') {
+                    return {
+                      fillAttr: `url(#${defId})`,
+                      defNode: (
+                        <radialGradient
+                          key={defId}
+                          id={defId}
+                          gradientUnits="objectBoundingBox"
+                          cx="50%"
+                          cy="50%"
+                          r="70%"
+                        >
+                          {sortedStops.map((s) => (
+                            <stop
+                              key={s.id}
+                              offset={`${Math.round(s.offset * 100)}%`}
+                              stopColor={s.color}
+                            />
+                          ))}
+                        </radialGradient>
+                      ),
+                    };
                   }
-                  e.stopPropagation();
-                  setSelectedId(el.id);
-                  if (el.locked) return;
-                  const pt = clientToWorld(e.clientX, e.clientY);
-                  dragRef.current = {
-                    type: 'move',
-                    id: el.id,
-                    startWorldX: pt.x,
-                    startWorldY: pt.y,
-                    origX: el.x,
-                    origY: el.y,
+                  const rad = (((resolved.gradientAngle ?? 135) - 90) * Math.PI) / 180;
+                  const x1 = 50 - Math.cos(rad) * 50;
+                  const y1 = 50 - Math.sin(rad) * 50;
+                  const x2 = 50 + Math.cos(rad) * 50;
+                  const y2 = 50 + Math.sin(rad) * 50;
+                  return {
+                    fillAttr: `url(#${defId})`,
+                    defNode: (
+                      <linearGradient
+                        key={defId}
+                        id={defId}
+                        gradientUnits="objectBoundingBox"
+                        x1={`${x1}%`}
+                        y1={`${y1}%`}
+                        x2={`${x2}%`}
+                        y2={`${y2}%`}
+                      >
+                        {sortedStops.map((s) => (
+                          <stop
+                            key={s.id}
+                            offset={`${Math.round(s.offset * 100)}%`}
+                            stopColor={s.color}
+                          />
+                        ))}
+                      </linearGradient>
+                    ),
                   };
-                };
+                }
+                const progUrl = getProgressiveFillDataUrl(resolved, 160, 120);
+                if (progUrl) {
+                  return {
+                    fillAttr: `url(#${defId})`,
+                    defNode: (
+                      <pattern
+                        key={defId}
+                        id={defId}
+                        patternUnits="objectBoundingBox"
+                        patternContentUnits="objectBoundingBox"
+                        width="1"
+                        height="1"
+                      >
+                        <image href={progUrl} width="1" height="1" preserveAspectRatio="none" />
+                      </pattern>
+                    ),
+                  };
+                }
+                return { defNode: null, fillAttr: resolved.solidColor };
+              };
 
-                if (el.kind === 'rect') {
-                  return (
-                    <g
-                      key={el.id}
-                      transform={transform}
-                      opacity={el.opacity ?? 1}
-                      onPointerDown={startDrag}
-                      className={el.locked ? 'cursor-default' : 'cursor-move'}
+              const stockSvgFill = renderSvgFillDef(
+                `${clipId}-stock-fill`,
+                design.paperFill,
+                design.paperColor || '#F8FAFC'
+              );
+              const elSvgFills = new Map<string, { defNode: React.ReactNode; fillAttr: string }>();
+              for (const el of design.elements) {
+                if (el.kind === 'rect' || el.kind === 'ellipse') {
+                  elSvgFills.set(
+                    el.id,
+                    renderSvgFillDef(`${clipId}-el-${el.id}`, el.fill, el.color)
+                  );
+                }
+              }
+
+              return (
+                <>
+                  <defs>
+                    <clipPath id={clipId}>
+                      <polygon
+                        points={layout.wrapOutline.map(([x, y]) => `${x},${y}`).join(' ')}
+                      />
+                    </clipPath>
+                    <pattern id="uv-linen" width="3" height="3" patternUnits="userSpaceOnUse">
+                      <path
+                        d="M 3 0 L 0 0 0 3"
+                        fill="none"
+                        stroke="rgba(148,163,184,0.16)"
+                        strokeWidth={0.2}
+                      />
+                    </pattern>
+                    <pattern
+                      id="uv-shadow-zone"
+                      width="4"
+                      height="4"
+                      patternUnits="userSpaceOnUse"
+                      patternTransform="rotate(45)"
                     >
+                      <rect width="4" height="4" fill="rgba(180,83,9,0.08)" />
+                      <line
+                        x1="0"
+                        y1="0"
+                        x2="0"
+                        y2="4"
+                        stroke="#B45309"
+                        strokeOpacity="0.34"
+                        strokeWidth="1.35"
+                      />
+                    </pattern>
+                    {stockSvgFill.defNode}
+                    {Array.from(elSvgFills.values()).map((entry) => entry.defNode)}
+                  </defs>
+
+                  {/* Bleed sheet shadow backdrop */}
+                  <rect
+                    data-bg="1"
+                    x={-layout.sheetWidth / 2 - layout.bleed}
+                    y={-layout.sheetHeight / 2 - layout.bleed}
+                    width={layout.sheetWidth + layout.bleed * 2}
+                    height={layout.sheetHeight + layout.bleed * 2}
+                    fill="rgba(255,255,255,0.45)"
+                    stroke="#DB2777"
+                    strokeWidth={strokePx * 0.7}
+                    strokeDasharray={`${strokePx * 2} ${strokePx * 2}`}
+                  />
+
+                  {/* Wrap paper base fill clipped to die-cut wrap outline */}
+                  <g clipPath={`url(#${clipId})`}>
+                    <rect
+                      data-bg="1"
+                      x={-layout.sheetWidth / 2}
+                      y={-layout.sheetHeight / 2}
+                      width={layout.sheetWidth}
+                      height={layout.sheetHeight}
+                      fill={stockSvgFill.fillAttr}
+                    />
+                    {design.paperFinish === 'linen' && (
                       <rect
-                        x={-el.width / 2}
-                        y={-el.height / 2}
-                        width={el.width}
-                        height={el.height}
-                        rx={el.borderRadius ?? 0}
-                        fill={el.color === 'transparent' ? 'none' : el.color}
-                        stroke={el.strokeWidth && el.strokeWidth > 0 ? el.strokeColor : undefined}
-                        strokeWidth={el.strokeWidth && el.strokeWidth > 0 ? el.strokeWidth : undefined}
+                        data-bg="1"
+                        x={-layout.sheetWidth / 2}
+                        y={-layout.sheetHeight / 2}
+                        width={layout.sheetWidth}
+                        height={layout.sheetHeight}
+                        fill="url(#uv-linen)"
+                        pointerEvents="none"
                       />
-                    </g>
-                  );
-                }
+                    )}
 
-                if (el.kind === 'ellipse') {
-                  return (
-                    <g
-                      key={el.id}
-                      transform={transform}
-                      opacity={el.opacity ?? 1}
-                      onPointerDown={startDrag}
-                      className={el.locked ? 'cursor-default' : 'cursor-move'}
-                    >
-                      <ellipse
-                        cx={0}
-                        cy={0}
-                        rx={Math.max(0.5, el.width / 2)}
-                        ry={Math.max(0.5, el.height / 2)}
-                        fill={el.color === 'transparent' ? 'none' : el.color}
-                        stroke={el.strokeWidth && el.strokeWidth > 0 ? el.strokeColor : undefined}
-                        strokeWidth={el.strokeWidth && el.strokeWidth > 0 ? el.strokeWidth : undefined}
-                      />
-                    </g>
-                  );
-                }
+                    {/* User Design Elements */}
+                    {design.elements.map((el) => {
+                      if (el.hidden) return null;
+                      const transform = `translate(${el.x} ${el.y}) rotate(${el.rotation || 0})`;
+                      const startDrag = (e: React.PointerEvent) => {
+                        if (activePointersRef.current.size >= 1) {
+                          activePointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+                          if (activePointersRef.current.size >= 2) {
+                            return;
+                          }
+                        } else {
+                          activePointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+                        }
+                        e.stopPropagation();
+                        setSelectedId(el.id);
+                        if (el.locked) return;
+                        const pt = clientToWorld(e.clientX, e.clientY);
+                        dragRef.current = {
+                          type: 'move',
+                          id: el.id,
+                          startWorldX: pt.x,
+                          startWorldY: pt.y,
+                          origX: el.x,
+                          origY: el.y,
+                        };
+                      };
+
+                      if (el.kind === 'rect') {
+                        const rectFillAttr = elSvgFills.get(el.id)?.fillAttr ?? (el.color === 'transparent' ? 'none' : el.color);
+                        const blockGeo = el.contentBlock ? computeContentBlockGeometry(el) : null;
+                        return (
+                          <g
+                            key={el.id}
+                            transform={transform}
+                            onPointerDown={startDrag}
+                            className={el.locked ? 'cursor-default' : 'cursor-move'}
+                          >
+                            <rect
+                              x={-el.width / 2}
+                              y={-el.height / 2}
+                              width={el.width}
+                              height={el.height}
+                              rx={el.borderRadius ?? 0}
+                              fill={rectFillAttr}
+                              fillOpacity={el.opacity ?? 1}
+                              stroke={el.strokeWidth && el.strokeWidth > 0 ? el.strokeColor : undefined}
+                              strokeWidth={el.strokeWidth && el.strokeWidth > 0 ? el.strokeWidth : undefined}
+                              strokeOpacity={el.strokeWidth && el.strokeWidth > 0 ? (el.strokeOpacity ?? 1) : undefined}
+                            />
+                            {blockGeo && (
+                              <g pointerEvents="none">
+                                {blockGeo.lines.map((ln, li) => (
+                                  <line
+                                    key={`blk-ln-${li}`}
+                                    x1={ln.x1}
+                                    y1={ln.y1}
+                                    x2={ln.x2}
+                                    y2={ln.y2}
+                                    stroke={blockGeo.textColor}
+                                    strokeOpacity={ln.opacity}
+                                    strokeWidth={ln.strokeWidth}
+                                  />
+                                ))}
+                                {blockGeo.texts.map((t, ti) => (
+                                  <text
+                                    key={`blk-tx-${ti}`}
+                                    x={t.x}
+                                    y={t.y}
+                                    fill={blockGeo.textColor}
+                                    fillOpacity={t.opacity ?? 1}
+                                    fontSize={t.fontSize}
+                                    fontWeight={t.fontWeight}
+                                    fontFamily={t.fontFamily}
+                                    letterSpacing={t.letterSpacing ?? 0}
+                                    textAnchor={t.align === 'right' ? 'end' : 'start'}
+                                    dominantBaseline="central"
+                                  >
+                                    {t.text}
+                                  </text>
+                                ))}
+                              </g>
+                            )}
+                          </g>
+                        );
+                      }
+
+                      if (el.kind === 'ellipse') {
+                        const ellFillAttr = elSvgFills.get(el.id)?.fillAttr ?? (el.color === 'transparent' ? 'none' : el.color);
+                        return (
+                          <g
+                            key={el.id}
+                            transform={transform}
+                            onPointerDown={startDrag}
+                            className={el.locked ? 'cursor-default' : 'cursor-move'}
+                          >
+                            <ellipse
+                              cx={0}
+                              cy={0}
+                              rx={Math.max(0.5, el.width / 2)}
+                              ry={Math.max(0.5, el.height / 2)}
+                              fill={ellFillAttr}
+                              fillOpacity={el.opacity ?? 1}
+                              stroke={el.strokeWidth && el.strokeWidth > 0 ? el.strokeColor : undefined}
+                              strokeWidth={el.strokeWidth && el.strokeWidth > 0 ? el.strokeWidth : undefined}
+                              strokeOpacity={el.strokeWidth && el.strokeWidth > 0 ? (el.strokeOpacity ?? 1) : undefined}
+                            />
+                          </g>
+                        );
+                      }
 
                 if (el.kind === 'line') {
                   return (
@@ -2355,9 +3326,75 @@ export function WrapDesignView({
                   );
                 }
 
-                return null;
-              })}
-            </g>
+                  return null;
+                })}
+              </g>
+              {showShadowZones && layout.shadowZones && layout.shadowZones.length > 0 && (
+                <g clipPath={`url(#${clipId})`} pointerEvents="none">
+                  {layout.shadowZones.map((zone) => {
+                    const poly = zone.polygon;
+                    const rect = zone.rect;
+                    const cx = poly && poly.length > 0
+                      ? poly.reduce((s, pt) => s + pt[0], 0) / poly.length
+                      : (rect?.x ?? 0) + (rect?.w ?? 0) / 2;
+                    const cy = poly && poly.length > 0
+                      ? poly.reduce((s, pt) => s + pt[1], 0) / poly.length
+                      : (rect?.y ?? 0) + (rect?.h ?? 0) / 2;
+                    const zw = poly && poly.length > 0
+                      ? Math.max(...poly.map((p) => p[0])) - Math.min(...poly.map((p) => p[0]))
+                      : (rect?.w ?? 0);
+                    const zh = poly && poly.length > 0
+                      ? Math.max(...poly.map((p) => p[1])) - Math.min(...poly.map((p) => p[1]))
+                      : (rect?.h ?? 0);
+                    const showBadge = zw >= 16 && zh >= 7;
+                    return (
+                      <g key={zone.id}>
+                        {poly && poly.length > 0 ? (
+                          <polygon
+                            points={poly.map(([px, py]) => `${px},${py}`).join(' ')}
+                            fill="url(#uv-shadow-zone)"
+                            stroke="#B45309"
+                            strokeOpacity={0.38}
+                            strokeWidth={strokePx * 0.65}
+                            strokeDasharray={`${strokePx * 2} ${strokePx * 1.5}`}
+                          />
+                        ) : rect ? (
+                          <rect
+                            x={rect.x}
+                            y={rect.y}
+                            width={rect.w}
+                            height={rect.h}
+                            fill="url(#uv-shadow-zone)"
+                            stroke="#B45309"
+                            strokeOpacity={0.38}
+                            strokeWidth={strokePx * 0.65}
+                            strokeDasharray={`${strokePx * 2} ${strokePx * 1.5}`}
+                          />
+                        ) : null}
+                        {showBadge && (
+                          <text
+                            x={cx}
+                            y={cy}
+                            fill="#92400E"
+                            fillOpacity={0.78}
+                            fontSize={Math.max(2.2, Math.min(3.8, Math.min(zw, zh) * 0.28))}
+                            fontWeight="700"
+                            fontFamily="'Plus Jakarta Sans', sans-serif"
+                            textAnchor="middle"
+                            dominantBaseline="central"
+                            letterSpacing={0.4}
+                          >
+                            {zone.label ? `HIDDEN · ${zone.label.toUpperCase()}` : 'HIDDEN ON ASSEMBLY'}
+                          </text>
+                        )}
+                      </g>
+                    );
+                  })}
+                </g>
+              )}
+            </>
+              );
+            })()}
 
             {/* UV Cut & Minimal Fold Guides Overlay */}
             {showGuides && (
@@ -2600,7 +3637,7 @@ export function WrapDesignView({
                         origW: selectedEl.width,
                         origH: selectedEl.height,
                         origFontSize: selectedEl.fontSize ?? 10,
-                        aspectLock: selectedEl.kind === 'image',
+                        aspectLock: selectedEl.kind === 'image' || Boolean(selectedEl.linkDimensions),
                       };
                     }}
                   />
@@ -2620,13 +3657,19 @@ export function WrapDesignView({
             })()}
           </svg>
 
-          {/* Bottom-left Legend Strip (hidden on narrow phones so canvas stays clear) */}
-          <div className="hidden sm:flex absolute bottom-3 left-3 pdf-bottom-bar rounded-[5px] px-3 py-1.5 text-[11px] text-[#4d453a] items-center gap-3 pointer-events-none">
+          {/* Bottom-left Legend Strip shifted clear of bottom hamburger menu */}
+          <div className="hidden sm:flex absolute bottom-16 left-3 pdf-bottom-bar rounded-[5px] px-3 py-1.5 text-[11px] text-[#4d453a] items-center gap-3 pointer-events-none">
             <span>Amber: Wrap Cut</span>
             <span className="text-[#c4b8a1]/60">·</span>
-            <span>Blue: Fold Crease (Minimal)</span>
+            <span>Blue: Fold Crease</span>
             <span className="text-[#c4b8a1]/60">·</span>
             <span>Magenta: Print Bleed</span>
+            {showShadowZones && (
+              <>
+                <span className="text-[#c4b8a1]/60">·</span>
+                <span className="text-[#92400e] font-medium">Hatched: Hidden After Assembly</span>
+              </>
+            )}
           </div>
 
           {/* Mobile Quick Floating Actions Pill when an element is selected */}
@@ -2687,10 +3730,10 @@ export function WrapDesignView({
           )}
         </div>
 
-        {/* Thumb-Reachable Mobile Studio Bar */}
+        {/* Thumb-Reachable Mobile Studio Bar (cleared above bottom hamburger menu) */}
         <nav
           aria-label="Wrap Studio tools"
-          className="lg:hidden shrink-0 grid grid-cols-5 gap-1 p-1 rounded-xl bg-[#ebe4d5]/95 border border-[#c4b8a1] shadow-[0_2px_10px_rgba(37,32,25,0.08)] pb-[max(0.25rem,env(safe-area-inset-bottom))]"
+          className="lg:hidden shrink-0 mb-14 grid grid-cols-5 gap-1 p-1 rounded-xl bg-[#ebe4d5]/95 border border-[#c4b8a1] shadow-[0_2px_10px_rgba(37,32,25,0.08)]"
         >
           {mobileTabs.map((t) => {
             const active = mobileSheetOpen && mobileTab === t.id;
@@ -2734,5 +3777,6 @@ export function WrapDesignView({
         </nav>
       </div>
     </div>
+    </WrapSampleColorContext.Provider>
   );
 }

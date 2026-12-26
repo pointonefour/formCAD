@@ -28,6 +28,7 @@ import {
   Model3DScale,
 } from '../engine/model3dExporter';
 import { getAvailableWrapTargets } from '../engine/wrapUvEngine';
+import { sanitizeFileBaseName } from '../engine/projectFile';
 import { loadInitialStudioSettings, WrapTextureRes } from './StudioSceneControls';
 import { CollapsiblePanel } from './ui/CollapsiblePanel';
 
@@ -460,27 +461,34 @@ export function ExportModal({
     });
   };
 
-  const fileSlug =
-    params.partNumber
-      .toLowerCase()
-      .replace(/[^a-z0-9-_]+/g, '-')
-      .replace(/^-|-$/g, '') || 'rigid-box-dieline';
-  const compartmentSlug = selectedSingleCompartmentSheet
-    ? selectedSingleCompartmentSheet.name
-        .toLowerCase()
-        .replace(/[^a-z0-9-_]+/g, '-')
-        .replace(/^-|-$/g, '') || 'compartment-body'
-    : compartmentSheets && compartmentSheets.length > 1
-      ? 'all-compartments-separated'
-      : 'compartment-insert';
-  const targetSuffix = exportTarget === 'compartment' ? compartmentSlug : params.style;
-  const animSuffix =
-    format === 'glb' && glbAnimMode !== 'none'
-      ? `-${glbAnimMode}`
-      : is3D
-        ? `-fold${Math.round(targetFold)}`
-        : `-${drawingMode}`;
-  const fileName = `${fileSlug}-${targetSuffix}${animSuffix}.${format}`;
+  const defaultFileBase = useMemo(() => {
+    const base = sanitizeFileBaseName(params.partName, 'Untitled Box');
+    if (exportTarget === 'compartment') {
+      if (selectedSingleCompartmentSheet) {
+        return `${base} - ${sanitizeFileBaseName(selectedSingleCompartmentSheet.name, 'Insert')}`;
+      }
+      return `${base} - Insert`;
+    }
+    return base;
+  }, [params.partName, exportTarget, selectedSingleCompartmentSheet]);
+
+  const [customFileBase, setCustomFileBase] = useState(defaultFileBase);
+  const [hasCustomFileBase, setHasCustomFileBase] = useState(false);
+
+  useEffect(() => {
+    if (!hasCustomFileBase) {
+      setCustomFileBase(defaultFileBase);
+    }
+  }, [defaultFileBase, hasCustomFileBase]);
+
+  useEffect(() => {
+    if (isOpen) {
+      setHasCustomFileBase(false);
+      setCustomFileBase(defaultFileBase);
+    }
+  }, [isOpen, defaultFileBase]);
+
+  const fileName = `${sanitizeFileBaseName(customFileBase, defaultFileBase)}.${format}`;
 
   const previewText =
     format === 'pdf'
@@ -1152,12 +1160,39 @@ export function ExportModal({
               {previewText.slice(0, 3500)}
               {previewText.length > 3500 ? '\n... (truncated preview)' : ''}
             </pre>
-            <div className="mt-2 flex items-center justify-between text-[11px] text-[#6b6152] font-mono">
-              <span className="truncate">{fileName}</span>
+            <div className="mt-2.5 flex items-center justify-between gap-2 text-[11px] text-[#6b6152]">
+              <div className="flex-1 min-w-0 flex items-center bg-[#f4efe4] border border-[#c4b8a1]/50 focus-within:border-[#5d4d38] rounded-md overflow-hidden">
+                <input
+                  type="text"
+                  value={customFileBase}
+                  onChange={(e) => {
+                    setHasCustomFileBase(true);
+                    setCustomFileBase(e.target.value);
+                  }}
+                  placeholder={defaultFileBase}
+                  aria-label="Export file name"
+                  className="flex-1 min-w-0 h-7 px-2 text-[11px] font-mono text-[#252019] bg-transparent focus:outline-none"
+                />
+                <span className="px-2 h-7 inline-flex items-center text-[10px] font-mono font-semibold uppercase text-[#544c40] bg-[#e5dccb] border-l border-[#c4b8a1]/45 shrink-0">
+                  .{format}
+                </span>
+              </div>
+              {hasCustomFileBase && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setHasCustomFileBase(false);
+                    setCustomFileBase(defaultFileBase);
+                  }}
+                  className="text-[11px] font-medium text-[#5d4d38] hover:underline cursor-pointer shrink-0"
+                >
+                  Reset
+                </button>
+              )}
               <button
                 type="button"
                 onClick={handleCopy}
-                className="inline-flex items-center gap-1 text-[#383127] hover:text-[#252019] font-sans font-medium cursor-pointer shrink-0 ml-2"
+                className="inline-flex items-center gap-1 text-[#383127] hover:text-[#252019] font-sans font-medium cursor-pointer shrink-0 ml-1"
               >
                 {copied ? <Check className="w-3.5 h-3.5 text-[#4e402e]" /> : <Copy className="w-3.5 h-3.5" />}
                 <span>

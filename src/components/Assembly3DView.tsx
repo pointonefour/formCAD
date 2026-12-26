@@ -97,6 +97,7 @@ import {
   createAaPipeline,
 } from '../utils/threeAaComposer';
 import { CollapsiblePanel, PinnableDropdown } from './ui/CollapsiblePanel';
+import { Freestyle3DPreview } from './Freestyle3DPreview';
 
 interface Assembly3DViewProps {
   params: BoxParams;
@@ -290,7 +291,14 @@ function disposeObjectChildren(group: THREE.Group, preserveMaterials = true) {
   }
 }
 
-export function Assembly3DView({
+export function Assembly3DView(props: Assembly3DViewProps) {
+  if (props.compact) {
+    return <Freestyle3DPreview {...props} />;
+  }
+  return <FullAssembly3DView {...props} />;
+}
+
+function FullAssembly3DView({
   params,
   simProgress,
   onChangeSimProgress,
