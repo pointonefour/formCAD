@@ -12,9 +12,11 @@ import { BottomWorkspaceMenu } from './components/BottomWorkspaceMenu';
 import { Header, WorkspaceView } from './components/Header';
 import { PresetsView } from './components/PresetsView';
 import { SaveAsModal } from './components/SaveAsModal';
+import { SettingsModal } from './components/SettingsModal';
 import { SpecSheetView } from './components/SpecSheetView';
 import { StageDrawer, WorkStage } from './components/StageDrawer';
 import { WrapDesignView } from './components/WrapDesignView';
+import { useAppSettings } from './utils/appSettings';
 import {
   AgentClarification,
   AgentCommandAction,
@@ -180,13 +182,20 @@ export default function App() {
   // Always launch on the Home page while preserving the paused project for instant resume
   const [activeView, setActiveView] = useState<WorkspaceView>('home');
 
+  // Global application settings (theme, graphics, undo steps, cache, file location, standard web prefs)
+  const { settings } = useAppSettings();
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [pendingDeleteProjectId, setPendingDeleteProjectId] = useState<string | null>(null);
+
   // Calm stage drawer & canvas tool state (closed by default so canvas is the hero)
   const [activeStage, setActiveStage] = useState<WorkStage | null>(null);
   const [commandOpen, setCommandOpen] = useState(false);
   const [showCreaseAnnotations, setShowCreaseAnnotations] = useState(true);
   const [showPanelLabels, setShowPanelLabels] = useState(true);
   const [measureActive, setMeasureActive] = useState(false);
-  const [showGrid, setShowGrid] = useState(true);
+  const [showGrid, setShowGrid] = useState(() => settings.showGridByDefault);
   const [focusedIssueId, setFocusedIssueId] = useState<string | null>(null);
   const [thicknessJustChanged, setThicknessJustChanged] = useState(false);
   const [fitSignal, setFitSignal] = useState(0);
@@ -318,6 +327,7 @@ export default function App() {
   const skipSyncRef = useRef(true);
 
   const showToast = useCallback((msg: string) => {
+    if (!settingsRef.current.toastNotifications) return;
     setToastMessage(msg);
     if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
     toastTimerRef.current = window.setTimeout(() => {
@@ -432,11 +442,13 @@ export default function App() {
   const latestWorkspaceRef = useRef({ projects, activeProjectId });
   latestWorkspaceRef.current = { projects, activeProjectId };
   useEffect(() => {
+    if (settings.autoSaveIntervalSec === 0) return;
+    const delayMs = settings.autoSaveIntervalSec === 15 ? 450 : settings.autoSaveIntervalSec * 1000;
     const timer = window.setTimeout(() => {
       saveStoredWorkspace({ projects, activeProjectId });
-    }, 300);
+    }, delayMs);
     return () => window.clearTimeout(timer);
-  }, [projects, activeProjectId]);
+  }, [projects, activeProjectId, settings.autoSaveIntervalSec]);
 
   useEffect(() => {
     const flushWorkspace = () => {
@@ -645,7 +657,7 @@ export default function App() {
     (starterParams?: BoxParams) => {
       const baseParams = starterParams
         ? { ...DEFAULT_BOX_PARAMS, ...starterParams }
-        : { ...DEFAULT_BOX_PARAMS };
+        : { ...DEFAULT_BOX_PARAMS, unit: settingsRef.current.defaultUnit };
       const newDoc = createProjectDocument(baseParams, { isDirty: false });
       setProjects((prev) => [...prev, newDoc]);
       hydrateProject(newDoc, 'dieline');
@@ -653,7 +665,7 @@ export default function App() {
     [hydrateProject]
   );
 
-  const handleDeleteProject = useCallback(
+  const performDeleteProject = useCallback(
     (id: string) => {
       const remaining = projects.filter((p) => p.id !== id);
       setProjects(remaining);
@@ -674,6 +686,17 @@ export default function App() {
     [projects, activeProjectId, hydrateProject, disposeImportedObjects, showToast]
   );
 
+  const handleDeleteProject = useCallback(
+    (id: string) => {
+      if (settingsRef.current.confirmBeforeDelete) {
+        setPendingDeleteProjectId(id);
+        return;
+      }
+      performDeleteProject(id);
+    },
+    [performDeleteProject]
+  );
+
   const handleSaveProject = useCallback(
     (targetId?: string, fileNameOverride?: string) => {
       const id = targetId ?? activeProjectId;
@@ -683,12 +706,16 @@ export default function App() {
           ? getLiveActiveDoc()
           : projects.find((p) => p.id === id) ?? null;
       if (!src) return;
-      const { fileName, savedAt } = downloadProjectJson(src, fileNameOverride);
-      setProjects((prev) =>
-        prev.map((p) =>
-          p.id === id ? { ...src, fileName, savedAt, updatedAt: savedAt, isDirty: false } : p
-        )
+      const { fileName, savedAt } = downloadProjectJson(
+        src,
+        fileNameOverride,
+        settingsRef.current.fileNamePrefix
       );
+      const nextProjects = projects.map((p) =>
+        p.id === id ? { ...src, fileName, savedAt, updatedAt: savedAt, isDirty: false } : p
+      );
+      setProjects(nextProjects);
+      saveStoredWorkspace({ projects: nextProjects, activeProjectId });
       showToast(`Saved ${fileName}`);
     },
     [activeProjectId, getLiveActiveDoc, projects, showToast]
@@ -728,8 +755,9 @@ export default function App() {
   const handleChangeParams = useCallback(
     (nextParams: BoxParams, recordUndo = true) => {
       const prevParams = latestDocSnapshotRef.current.params;
+      const maxKeep = Math.max(1, settingsRef.current.maxUndoSteps - 1);
       if (recordUndo && activeProjectId) {
-        setParamUndoStack((prev) => [...prev.slice(-39), prevParams]);
+        setParamUndoStack((prev) => [...prev.slice(-maxKeep), prevParams]);
         setParamRedoStack([]);
       }
       if (Math.abs(prevParams.boardThickness - nextParams.boardThickness) > 0.005 || prevParams.creaseMethod !== nextParams.creaseMethod) {
@@ -796,7 +824,8 @@ export default function App() {
     setParamUndoStack((prev) => {
       if (prev.length === 0) return prev;
       const last = prev[prev.length - 1];
-      setParamRedoStack((r) => [...r.slice(-39), latestDocSnapshotRef.current.params]);
+      const maxKeep = Math.max(1, settingsRef.current.maxUndoSteps - 1);
+      setParamRedoStack((r) => [...r.slice(-maxKeep), latestDocSnapshotRef.current.params]);
       setParams(last);
       setUndoBanner(null);
       showToast('Reverted change');
@@ -808,7 +837,8 @@ export default function App() {
     setParamRedoStack((prev) => {
       if (prev.length === 0) return prev;
       const last = prev[prev.length - 1];
-      setParamUndoStack((u) => [...u.slice(-39), latestDocSnapshotRef.current.params]);
+      const maxKeep = Math.max(1, settingsRef.current.maxUndoSteps - 1);
+      setParamUndoStack((u) => [...u.slice(-maxKeep), latestDocSnapshotRef.current.params]);
       setParams(last);
       showToast('Re-applied change');
       return prev.slice(0, -1);
@@ -1078,7 +1108,8 @@ export default function App() {
         }
       }
 
-      if (inInput || isPhone || activeView === 'home' || commandOpen || exportOpen) return;
+      if (inInput || isPhone || activeView === 'home' || commandOpen || exportOpen || settingsOpen) return;
+      if (!settingsRef.current.keyboardShortcuts) return;
 
       if (e.key === '/') {
         e.preventDefault();
@@ -1158,10 +1189,11 @@ export default function App() {
         ),
       };
       const idx = clampedDrawerIndex;
+      const maxKeep = Math.max(1, settingsRef.current.maxUndoSteps - 1);
       const entry = drawerHistoriesRef.current[idx] ?? { past: [], future: [] };
       const nextMap = {
         ...drawerHistoriesRef.current,
-        [idx]: { past: [...entry.past.slice(-79), snap], future: [] },
+        [idx]: { past: [...entry.past.slice(-maxKeep), snap], future: [] },
       };
       drawerHistoriesRef.current = nextMap;
       setDrawerHistories(nextMap);
@@ -1217,9 +1249,10 @@ export default function App() {
     };
     compartmentSelectionRef.current = restoredSel;
 
+    const maxKeep = Math.max(1, settingsRef.current.maxUndoSteps - 1);
     const nextMap = {
       ...drawerHistoriesRef.current,
-      [idx]: { past: entry.past.slice(0, -1), future: [...entry.future.slice(-79), redoSnap] },
+      [idx]: { past: entry.past.slice(0, -1), future: [...entry.future.slice(-maxKeep), redoSnap] },
     };
     drawerHistoriesRef.current = nextMap;
     updateActiveSlot((slot) => ({
@@ -1260,9 +1293,10 @@ export default function App() {
     };
     compartmentSelectionRef.current = restoredSel;
 
+    const maxKeep = Math.max(1, settingsRef.current.maxUndoSteps - 1);
     const nextMap = {
       ...drawerHistoriesRef.current,
-      [idx]: { past: [...entry.past.slice(-79), undoSnap], future: entry.future.slice(0, -1) },
+      [idx]: { past: [...entry.past.slice(-maxKeep), undoSnap], future: entry.future.slice(0, -1) },
     };
     drawerHistoriesRef.current = nextMap;
     updateActiveSlot((slot) => ({
@@ -1563,7 +1597,7 @@ export default function App() {
   };
 
   return (
-    <div className="h-dvh overflow-hidden flex flex-col bg-[#f3eee3] text-[#252019]">
+    <div className="h-dvh overflow-hidden flex flex-col bg-[#f3eee3] dark:bg-[#111214] text-[#252019] dark:text-white">
       <input
         ref={fileInputRef}
         type="file"
@@ -1614,6 +1648,7 @@ export default function App() {
           setExportPreset(activeView === 'assembly3d' ? '3d' : 'print');
           setExportOpen(true);
         }}
+        onOpenSettings={() => setSettingsOpen(true)}
       />
 
       <main className="relative flex-1 min-h-0 flex flex-col overflow-hidden">
@@ -1764,16 +1799,16 @@ export default function App() {
                     setPreview3DWidth((w) => Math.max(minBase, w - step));
                   }
                 }}
-                className={`group shrink-0 w-2 h-full cursor-col-resize select-none flex items-center justify-center bg-[#ede7da] hover:bg-[#dfd5c1] border-x border-[#d6ccb8] transition-colors z-10 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#5d4d38] ${
-                  isDraggingSplit ? 'bg-[#d4c7ae]' : ''
+                className={`group shrink-0 w-2 h-full cursor-col-resize select-none flex items-center justify-center bg-[#ede7da] dark:bg-[#181a1d] hover:bg-[#dfd5c1] dark:hover:bg-[#25292f] border-x border-[#d6ccb8] dark:border-[#2d3138] transition-colors z-10 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#5d4d38] dark:focus-visible:ring-[#cfa268] ${
+                  isDraggingSplit ? 'bg-[#d4c7ae] dark:bg-[#2d323a]' : ''
                 }`}
               >
                 <span
                   aria-hidden="true"
                   className={`w-[2px] h-10 rounded-full transition-colors ${
                     isDraggingSplit
-                      ? 'bg-[#5d4d38]'
-                      : 'bg-[#b3a58d] group-hover:bg-[#5d4d38]'
+                      ? 'bg-[#5d4d38] dark:bg-[#cfa268]'
+                      : 'bg-[#b3a58d] dark:bg-[#49505d] group-hover:bg-[#5d4d38] dark:group-hover:bg-[#cfa268]'
                   }`}
                 />
               </div>
@@ -1837,22 +1872,22 @@ export default function App() {
           <div className="flex-1 min-h-0 p-3 pb-24 md:pb-20 flex flex-col overflow-hidden">
             {/* Formal notice for phones & small viewports (< 768px) */}
             <div className="flex md:hidden flex-1 min-h-0 items-center justify-center px-3 py-4 overflow-y-auto">
-              <div className="w-full max-w-md rounded-2xl border border-[#c4b8a1] bg-[#faf7f0] p-6 shadow-[0_18px_42px_-16px_rgba(37,32,25,0.22)] space-y-5">
+              <div className="w-full max-w-md rounded-2xl border border-[#c4b8a1] dark:border-[#2d3138] bg-[#faf7f0] dark:bg-[#181a1d] p-6 shadow-[0_18px_42px_-16px_rgba(37,32,25,0.22)] dark:shadow-[0_18px_42px_-16px_rgba(0,0,0,0.65)] space-y-5">
                 <div className="flex items-start gap-3.5">
-                  <div className="w-11 h-11 rounded-xl bg-[#ebe4d5] border border-[#c4b8a1]/60 flex items-center justify-center shrink-0 text-[#5d4d38]">
+                  <div className="w-11 h-11 rounded-xl bg-[#ebe4d5] dark:bg-[#25292f] border border-[#c4b8a1]/60 dark:border-[#3c414b] flex items-center justify-center shrink-0 text-[#5d4d38] dark:text-[#cfa268]">
                     <Monitor className="w-5 h-5" aria-hidden="true" />
                   </div>
                   <div className="min-w-0 space-y-1">
-                    <p className="text-[11px] font-mono uppercase tracking-[0.14em] text-[#736858]">
+                    <p className="text-[11px] font-mono uppercase tracking-[0.14em] text-[#736858] dark:text-[#d8d4cc]">
                       Workspace Notice
                     </p>
-                    <h2 className="text-lg font-semibold leading-snug text-[#252019]">
+                    <h2 className="text-lg font-semibold leading-snug text-[#252019] dark:text-white">
                       Insert Studio Requires a Larger Screen
                     </h2>
                   </div>
                 </div>
 
-                <div className="space-y-3 text-sm leading-relaxed text-[#4d453a]">
+                <div className="space-y-3 text-sm leading-relaxed text-[#4d453a] dark:text-[#ece9e2]">
                   <p>
                     Insert Studio includes a comprehensive suite of precision 3D modeling controls—including loop cuts, face extrusions, slot clearances, and multi-cavity cutout tools—that cannot be comfortably or accurately operated on a phone or compact display.
                   </p>
@@ -1865,14 +1900,14 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => setActiveView('dieline')}
-                    className="flex-1 min-h-[44px] px-4 py-2.5 rounded-xl bg-[#5d4d38] hover:bg-[#493c2b] text-[#faf6ed] text-sm font-semibold transition-colors cursor-pointer"
+                    className="flex-1 min-h-[44px] px-4 py-2.5 rounded-xl bg-[#5d4d38] dark:bg-[#b5894f] hover:bg-[#493c2b] dark:hover:bg-[#c89b5e] text-[#faf6ed] dark:text-[#111214] text-sm font-semibold transition-colors cursor-pointer"
                   >
                     Return to 2D Dieline
                   </button>
                   <button
                     type="button"
                     onClick={() => setActiveView('assembly3d')}
-                    className="flex-1 min-h-[44px] px-4 py-2.5 rounded-xl bg-[#ebe4d5] hover:bg-[#dfd5c2] border border-[#c4b8a1] text-[#252019] text-sm font-semibold transition-colors cursor-pointer"
+                    className="flex-1 min-h-[44px] px-4 py-2.5 rounded-xl bg-[#ebe4d5] dark:bg-[#25292f] hover:bg-[#dfd5c2] dark:hover:bg-[#2f343b] border border-[#c4b8a1] dark:border-[#3c414b] text-[#252019] dark:text-white text-sm font-semibold transition-colors cursor-pointer"
                   >
                     Open 3D View
                   </button>
@@ -2056,18 +2091,69 @@ export default function App() {
         drawerCompartments={visibleDrawerCompartments}
       />
 
+      {/* Confirm Delete Project Dialog */}
+      {pendingDeleteProjectId && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#252019]/40 dark:bg-black/65 backdrop-blur-[2px]"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Confirm project deletion"
+          onClick={() => setPendingDeleteProjectId(null)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-sm rounded-xl border border-[#d6ccb8] dark:border-[#2d3138] bg-[#faf7f0] dark:bg-[#181a1d] p-5 shadow-2xl space-y-4"
+          >
+            <div className="space-y-1">
+              <h3 className="text-sm font-semibold text-[#252019] dark:text-white">
+                Delete project?
+              </h3>
+              <p className="text-xs text-[#544c40] dark:text-[#ece9e2] leading-relaxed">
+                This removes the project and its local workspace history. Exported files on disk are unaffected.
+              </p>
+            </div>
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setPendingDeleteProjectId(null)}
+                className="px-3 py-1.5 rounded-lg border border-[#d6ccb8] dark:border-[#2d3138] bg-[#f3eee3] dark:bg-[#1f2226] text-xs font-medium text-[#252019] dark:text-white cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const id = pendingDeleteProjectId;
+                  setPendingDeleteProjectId(null);
+                  performDeleteProject(id);
+                }}
+                className="px-3 py-1.5 rounded-lg bg-[#b91c1c] hover:bg-[#991b1b] text-white text-xs font-semibold cursor-pointer"
+              >
+                Delete project
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <SettingsModal
+        isOpen={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+        onNotify={showToast}
+      />
+
       {/* Quiet One-Tap Undo Toast */}
       {undoBanner && paramUndoStack.length > 0 && (
         <div
           role="status"
           aria-live="polite"
-          className="fixed bottom-20 left-1/2 -translate-x-1/2 z-50 inline-flex items-center gap-3 px-4 py-2 rounded-xl bg-[#252019] text-white text-xs shadow-xl animate-fade-up"
+          className="fixed bottom-20 left-1/2 -translate-x-1/2 z-50 inline-flex items-center gap-3 px-4 py-2 rounded-xl bg-[#252019] dark:bg-[#22262c] border border-transparent dark:border-[#3c414b] text-white text-xs shadow-xl animate-fade-up"
         >
           <span>{undoBanner}</span>
           <button
             type="button"
             onClick={handleUndoParams}
-            className="inline-flex items-center gap-1 font-semibold text-[#dfd2bc] hover:text-white transition-colors cursor-pointer"
+            className="inline-flex items-center gap-1 font-semibold text-[#dfd2bc] dark:text-[#cfa268] hover:text-white transition-colors cursor-pointer"
           >
             <Undo2 className="w-3.5 h-3.5" aria-hidden="true" />
             Undo
@@ -2079,14 +2165,14 @@ export default function App() {
         <div
           role="status"
           aria-live="polite"
-          className="fixed bottom-20 right-4 z-50 inline-flex items-center gap-2 px-3.5 py-2 rounded-lg bg-[#252019] text-white text-xs font-medium shadow-lg"
+          className="fixed bottom-20 right-4 z-50 inline-flex items-center gap-2 px-3.5 py-2 rounded-lg bg-[#252019] dark:bg-[#22262c] border border-transparent dark:border-[#3c414b] text-white text-xs font-medium shadow-lg"
         >
           <Check className="w-3.5 h-3.5 text-[#86efac]" aria-hidden="true" />
           <span>{toastMessage}</span>
         </div>
       )}
 
-      <AdaptiveCursor />
+      <AdaptiveCursor enabled={settings.adaptiveCursor} />
     </div>
   );
 }

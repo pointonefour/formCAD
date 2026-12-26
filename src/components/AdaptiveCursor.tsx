@@ -74,8 +74,8 @@ function sampleEffectiveBg(x: number, y: number, skipEl: HTMLElement | null): [n
       return [bg[0], bg[1], bg[2]];
     }
   }
-  // Fallback to light beige studio sheet tone
-  return [243, 238, 227];
+  // Fallback to active canvas tone
+  return document.documentElement.classList.contains('dark') ? [17, 18, 20] : [243, 238, 227];
 }
 
 function pickCursorColors(r: number, g: number, b: number): { fg: string; halo: string } {
@@ -180,11 +180,15 @@ function renderCursorMarkup(kind: CursorKind, fg: string, halo: string): string 
   }
 }
 
-export function AdaptiveCursor() {
+export function AdaptiveCursor({ enabled = true }: { enabled?: boolean }) {
   const rootRef = useRef<HTMLDivElement>(null);
   const svgRef = useRef<SVGSVGElement>(null);
 
   useEffect(() => {
+    if (!enabled) {
+      document.documentElement.classList.remove('fc-adaptive-cursor-active');
+      return;
+    }
     if (typeof window === 'undefined') return;
     if (!window.matchMedia('(pointer: fine)').matches) return;
 
@@ -268,7 +272,9 @@ export function AdaptiveCursor() {
       document.removeEventListener('pointerleave', onLeave);
       window.removeEventListener('blur', onLeave);
     };
-  }, []);
+  }, [enabled]);
+
+  if (!enabled) return null;
 
   return (
     <div

@@ -1086,7 +1086,7 @@ export function DielineViewport({
     <div
       ref={containerRef}
       className={`relative flex-1 min-w-0 min-h-0 h-full overflow-hidden select-none touch-none ${
-        darkCanvas ? 'bg-[#1c1915]' : 'bg-[#f3eee3]'
+        darkCanvas ? 'bg-[#1c1915]' : 'bg-[#f3eee3] dark:bg-[#141619]'
       } ${isPreviewing ? 'ring-2 ring-inset ring-[#5d4d38]/60' : ''}`}
     >
       {/* Hero Full-Viewport SVG Canvas */}
@@ -1865,8 +1865,8 @@ export function DielineViewport({
                   aria-pressed={showGizmos}
                   className={`h-9 px-2.5 inline-flex items-center gap-1.5 text-xs font-medium rounded-lg whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                     showGizmos
-                      ? 'bg-[#efe8db] text-[#252019] font-semibold'
-                      : 'text-[#544c40] hover:bg-[#ebe4d5] hover:text-[#252019]'
+                      ? 'bg-[#efe8db] dark:bg-[#262b33] text-[#252019] dark:text-white font-semibold'
+                      : 'text-[#544c40] dark:text-[#f0ede6] hover:bg-[#ebe4d5] dark:hover:bg-[#2e343d] hover:text-[#252019] dark:hover:text-white'
                   }`}
                 >
                   <Move className="w-3.5 h-3.5" aria-hidden="true" />
@@ -1880,8 +1880,8 @@ export function DielineViewport({
                   aria-pressed={showPanelLabels}
                   className={`h-9 px-2.5 inline-flex items-center gap-1.5 text-xs font-medium rounded-lg whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                     showPanelLabels
-                      ? 'bg-[#efe8db] text-[#252019] font-semibold'
-                      : 'text-[#544c40] hover:bg-[#ebe4d5] hover:text-[#252019]'
+                      ? 'bg-[#efe8db] dark:bg-[#262b33] text-[#252019] dark:text-white font-semibold'
+                      : 'text-[#544c40] dark:text-[#f0ede6] hover:bg-[#ebe4d5] dark:hover:bg-[#2e343d] hover:text-[#252019] dark:hover:text-white'
                   }`}
                 >
                   <Tag className="w-3.5 h-3.5" aria-hidden="true" />
@@ -1895,8 +1895,8 @@ export function DielineViewport({
                   aria-pressed={showCreaseAnnotations}
                   className={`h-9 px-2.5 inline-flex items-center gap-1.5 text-xs font-medium rounded-lg whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                     showCreaseAnnotations
-                      ? 'bg-[#efe8db] text-[#252019] font-semibold'
-                      : 'text-[#544c40] hover:bg-[#ebe4d5] hover:text-[#252019]'
+                      ? 'bg-[#efe8db] dark:bg-[#262b33] text-[#252019] dark:text-white font-semibold'
+                      : 'text-[#544c40] dark:text-[#f0ede6] hover:bg-[#ebe4d5] dark:hover:bg-[#2e343d] hover:text-[#252019] dark:hover:text-white'
                   }`}
                 >
                   <span className="font-mono text-[11px] font-semibold">Δ</span>
@@ -1910,8 +1910,8 @@ export function DielineViewport({
                   aria-pressed={measureActive}
                   className={`h-9 px-2.5 inline-flex items-center gap-1.5 text-xs font-medium rounded-lg whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                     measureActive
-                      ? 'bg-[#5d4d38] text-[#fdfbf7]'
-                      : 'text-[#544c40] hover:bg-[#ebe4d5] hover:text-[#252019]'
+                      ? 'bg-[#5d4d38] dark:bg-[#8a6534] text-[#fdfbf7]'
+                      : 'text-[#544c40] dark:text-[#f0ede6] hover:bg-[#ebe4d5] dark:hover:bg-[#2e343d] hover:text-[#252019] dark:hover:text-white'
                   }`}
                 >
                   <Ruler className="w-3.5 h-3.5" aria-hidden="true" />
@@ -1925,15 +1925,15 @@ export function DielineViewport({
                   title="Toggle CAD layers"
                   className={`h-9 px-2.5 inline-flex items-center gap-1.5 text-xs font-medium rounded-lg whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                     layersMenuOpen
-                      ? 'bg-[#ebe4d5] text-[#252019]'
-                      : 'text-[#544c40] hover:bg-[#ebe4d5] hover:text-[#252019]'
+                      ? 'bg-[#ebe4d5] dark:bg-[#262b33] text-[#252019] dark:text-white'
+                      : 'text-[#544c40] dark:text-[#f0ede6] hover:bg-[#ebe4d5] dark:hover:bg-[#2e343d] hover:text-[#252019] dark:hover:text-white'
                   }`}
                 >
                   <Layers className="w-3.5 h-3.5" aria-hidden="true" />
                   <span className="hidden sm:inline">Layers</span>
                 </button>
 
-                <span className="w-px h-5 bg-[#d6ccb8] mx-0.5 shrink-0" aria-hidden="true" />
+                <span className="w-px h-5 bg-[#d6ccb8] dark:bg-[#343a44] mx-0.5 shrink-0" aria-hidden="true" />
               </>
             )}
 
@@ -1944,7 +1944,7 @@ export function DielineViewport({
               aria-label="Toggle grid"
               aria-pressed={showGrid}
               className={`w-9 h-9 inline-flex items-center justify-center rounded-lg shrink-0 transition-colors cursor-pointer ${
-                showGrid ? 'bg-[#ebe4d5] text-[#252019]' : 'text-[#736858] hover:bg-[#ebe4d5]'
+                showGrid ? 'bg-[#ebe4d5] dark:bg-[#262b33] text-[#252019] dark:text-white' : 'text-[#736858] dark:text-[#d4d0c8] hover:bg-[#ebe4d5] dark:hover:bg-[#2e343d]'
               }`}
             >
               <Grid className="w-3.5 h-3.5" aria-hidden="true" />
@@ -1955,29 +1955,29 @@ export function DielineViewport({
               onClick={() => setDarkCanvas((d) => !d)}
               title={darkCanvas ? 'Light drafting sheet' : 'Dark CAD sheet'}
               aria-label="Toggle canvas appearance"
-              className="w-9 h-9 inline-flex items-center justify-center rounded-lg text-[#544c40] hover:bg-[#ebe4d5] hover:text-[#252019] shrink-0 transition-colors cursor-pointer"
+              className="w-9 h-9 inline-flex items-center justify-center rounded-lg text-[#544c40] dark:text-[#f0ede6] hover:bg-[#ebe4d5] dark:hover:bg-[#2e343d] hover:text-[#252019] dark:hover:text-white shrink-0 transition-colors cursor-pointer"
             >
               {darkCanvas ? <Sun className="w-3.5 h-3.5" aria-hidden="true" /> : <Moon className="w-3.5 h-3.5" aria-hidden="true" />}
             </button>
 
-            <span className="w-px h-5 bg-[#d6ccb8] mx-0.5 shrink-0" aria-hidden="true" />
+            <span className="w-px h-5 bg-[#d6ccb8] dark:bg-[#343a44] mx-0.5 shrink-0" aria-hidden="true" />
 
             <button
               type="button"
               onClick={() => zoomBy(1.25)}
               aria-label="Zoom out"
-              className="w-9 h-9 inline-flex items-center justify-center rounded-lg text-[#544c40] hover:bg-[#ebe4d5] hover:text-[#252019] shrink-0 cursor-pointer"
+              className="w-9 h-9 inline-flex items-center justify-center rounded-lg text-[#544c40] dark:text-[#f0ede6] hover:bg-[#ebe4d5] dark:hover:bg-[#2e343d] hover:text-[#252019] dark:hover:text-white shrink-0 cursor-pointer"
             >
               <Minus className="w-3.5 h-3.5" aria-hidden="true" />
             </button>
-            <span className="px-1.5 text-xs font-mono font-medium tabular-nums text-[#252019] shrink-0">
+            <span className="px-1.5 text-xs font-mono font-medium tabular-nums text-[#252019] dark:text-white shrink-0">
               {zoomPercent}%
             </span>
             <button
               type="button"
               onClick={() => zoomBy(0.8)}
               aria-label="Zoom in"
-              className="w-9 h-9 inline-flex items-center justify-center rounded-lg text-[#544c40] hover:bg-[#ebe4d5] hover:text-[#252019] shrink-0 cursor-pointer"
+              className="w-9 h-9 inline-flex items-center justify-center rounded-lg text-[#544c40] dark:text-[#f0ede6] hover:bg-[#ebe4d5] dark:hover:bg-[#2e343d] hover:text-[#252019] dark:hover:text-white shrink-0 cursor-pointer"
             >
               <Plus className="w-3.5 h-3.5" aria-hidden="true" />
             </button>
@@ -1986,7 +1986,7 @@ export function DielineViewport({
               onClick={fitToViewport}
               title="Fit to screen (F)"
               aria-label="Fit dieline to screen"
-              className="w-9 h-9 inline-flex items-center justify-center rounded-lg text-[#544c40] hover:bg-[#ebe4d5] hover:text-[#252019] shrink-0 cursor-pointer"
+              className="w-9 h-9 inline-flex items-center justify-center rounded-lg text-[#544c40] dark:text-[#f0ede6] hover:bg-[#ebe4d5] dark:hover:bg-[#2e343d] hover:text-[#252019] dark:hover:text-white shrink-0 cursor-pointer"
             >
               <Maximize2 className="w-3.5 h-3.5" aria-hidden="true" />
             </button>
@@ -2002,15 +2002,15 @@ export function DielineViewport({
                     key={layer.id}
                     type="button"
                     onClick={() => onToggleLayer(layer.id)}
-                    className="w-full px-2.5 py-2 rounded-md flex items-center justify-between text-xs hover:bg-[#f3eee3] transition-colors cursor-pointer"
+                    className="w-full px-2.5 py-2 rounded-md flex items-center justify-between text-xs hover:bg-[#f3eee3] dark:hover:bg-[#262b33] transition-colors cursor-pointer"
                   >
                     <span className="flex items-center gap-2">
-                      <span className={`w-2 h-2 rounded-full ${active ? layer.dot : 'bg-[#cbc0ab]'}`} />
-                      <span className={active ? 'text-[#252019] font-medium' : 'text-[#736858]'}>
+                      <span className={`w-2 h-2 rounded-full ${active ? layer.dot : 'bg-[#cbc0ab] dark:bg-[#3a414e]'}`} />
+                      <span className={active ? 'text-[#252019] dark:text-white font-medium' : 'text-[#736858] dark:text-[#d4d0c8]'}>
                         {layer.label}
                       </span>
                     </span>
-                    <span className="font-mono text-[10px] text-[#736858]">
+                    <span className="font-mono text-[10px] text-[#736858] dark:text-[#d4d0c8]">
                       {active ? 'On' : 'Off'}
                     </span>
                   </button>
@@ -2054,23 +2054,23 @@ export function DielineViewport({
             onClick={onOpenEngineer}
             disabled={readOnlyPhone}
             className={`pointer-events-auto studio-dock rounded-lg px-3 py-1.5 text-left transition-all ${
-              readOnlyPhone ? 'cursor-default' : 'cursor-pointer hover:border-[#5d4d38]'
-            } ${thicknessJustChanged ? 'ring-2 ring-[#5d4d38]/35 border-[#5d4d38]' : ''}`}
+              readOnlyPhone ? 'cursor-default' : 'cursor-pointer hover:border-[#5d4d38] dark:hover:border-[#c99a5b]'
+            } ${thicknessJustChanged ? 'ring-2 ring-[#5d4d38]/35 border-[#5d4d38] dark:border-[#c99a5b]' : ''}`}
           >
             <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs tabular-nums">
-              <span className="font-mono font-semibold text-[#252019]">
+              <span className="font-mono font-semibold text-[#252019] dark:text-white">
                 {formatDim(params.boardThickness, u, 2)} {u}
               </span>
-              <span className="text-[#bdb097]" aria-hidden="true">·</span>
-              <span className="text-[#544c40]">
+              <span className="text-[#bdb097] dark:text-[#8c929e]" aria-hidden="true">·</span>
+              <span className="text-[#544c40] dark:text-[#f0ede6]">
                 {comp.method === 'v-groove'
                   ? `V-groove kerf ${formatDim(comp.vGrooveKerf, u, 2)} ${u}`
                   : `Double-crease Δ ${formatDim(comp.doubleCreaseGap, u, 2)} ${u}`}
               </span>
               {validation.issues.length > 0 && (
                 <>
-                  <span className="text-[#bdb097]" aria-hidden="true">·</span>
-                  <span className="inline-flex items-center gap-1 text-[#b45309] font-medium">
+                  <span className="text-[#bdb097] dark:text-[#8c929e]" aria-hidden="true">·</span>
+                  <span className="inline-flex items-center gap-1 text-[#b45309] dark:text-[#fcd34d] font-medium">
                     <AlertTriangle className="w-3 h-3" aria-hidden="true" />
                     {validation.issues.length} {validation.issues.length === 1 ? 'check' : 'checks'}
                   </span>
@@ -2080,14 +2080,14 @@ export function DielineViewport({
           </button>
 
           {isPreviewing && (
-            <div className="px-3 py-1 rounded-md bg-[#5d4d38] text-[#fdfbf7] text-xs font-medium shadow-sm">
+            <div className="px-3 py-1 rounded-md bg-[#5d4d38] dark:bg-[#8a6534] text-[#fdfbf7] text-xs font-medium shadow-sm">
               Previewing proposed change
             </div>
           )}
         </div>
 
         {measureActive && !readOnlyPhone && (
-          <div className="pointer-events-auto flex items-center gap-2 px-3 py-1 rounded-md bg-[#efe8db] border border-[#d6c8b0] text-[#493c2b] text-xs font-medium shadow-xs">
+          <div className="pointer-events-auto flex items-center gap-2 px-3 py-1 rounded-md bg-[#efe8db] dark:bg-[#262b33] border border-[#d6c8b0] dark:border-[#383e48] text-[#493c2b] dark:text-[#f5f2ec] text-xs font-medium shadow-xs">
             <span>
               {measurePts.length === 0
                 ? 'Click first point to measure'
@@ -2095,7 +2095,7 @@ export function DielineViewport({
                   ? 'Click second point'
                   : 'Click again to restart · Esc to exit'}
             </span>
-            <span className="w-px h-3.5 bg-[#cbc0ab]" aria-hidden="true" />
+            <span className="w-px h-3.5 bg-[#cbc0ab] dark:bg-[#3a414e]" aria-hidden="true" />
             <button
               type="button"
               onClick={() => setSnapEnabled((v) => !v)}
@@ -2103,8 +2103,8 @@ export function DielineViewport({
               title="Toggle vertex, edge, midpoint, and face center snapping"
               className={`px-1.5 py-0.5 rounded text-[11px] font-semibold transition-colors cursor-pointer ${
                 snapEnabled
-                  ? 'bg-[#5d4d38] text-[#fdfbf7]'
-                  : 'bg-[#e5dccb] text-[#544c40] hover:bg-[#d6c8b0]'
+                  ? 'bg-[#5d4d38] dark:bg-[#8a6534] text-[#fdfbf7]'
+                  : 'bg-[#e5dccb] dark:bg-[#2d333d] text-[#544c40] dark:text-[#f0ede6] hover:bg-[#d6c8b0] dark:hover:bg-[#3b424f]'
               }`}
             >
               Snap {snapEnabled ? 'On' : 'Off'}
@@ -2115,20 +2115,20 @@ export function DielineViewport({
 
       {/* Designed Invalid Geometry Overlay */}
       {validation.isInvalidGeometry && (
-        <div className="absolute inset-0 z-20 flex items-center justify-center p-6 bg-[#f3eee3]/85 backdrop-blur-xs">
+        <div className="absolute inset-0 z-20 flex items-center justify-center p-6 bg-[#f3eee3]/85 dark:bg-[#141619]/88 backdrop-blur-xs">
           <div className="max-w-sm w-full studio-panel rounded-xl p-6 text-center space-y-4">
-            <div className="w-10 h-10 rounded-full bg-[#fef2f2] text-[#b91c1c] flex items-center justify-center mx-auto">
+            <div className="w-10 h-10 rounded-full bg-[#fef2f2] dark:bg-[#3f1616] text-[#b91c1c] dark:text-[#ff9c9c] flex items-center justify-center mx-auto">
               <AlertTriangle className="w-5 h-5" aria-hidden="true" />
             </div>
             <div className="space-y-1.5">
-              <h2 className="text-sm font-semibold text-[#252019]">Invalid dieline geometry</h2>
-              <p className="text-xs text-[#544c40] leading-relaxed">{validation.invalidReason}</p>
+              <h2 className="text-sm font-semibold text-[#252019] dark:text-white">Invalid dieline geometry</h2>
+              <p className="text-xs text-[#544c40] dark:text-[#f0ede6] leading-relaxed">{validation.invalidReason}</p>
             </div>
             {validation.invalidFixPatch && validation.invalidFixLabel && (
               <button
                 type="button"
                 onClick={() => onApplyInvalidFix(validation.invalidFixPatch!)}
-                className="px-4 py-2 text-xs font-semibold text-[#fdfbf7] bg-[#5d4d38] hover:bg-[#493c2b] rounded-lg transition-colors cursor-pointer"
+                className="px-4 py-2 text-xs font-semibold text-[#fdfbf7] bg-[#5d4d38] dark:bg-[#8a6534] hover:bg-[#493c2b] dark:hover:bg-[#9f753e] rounded-lg transition-colors cursor-pointer"
               >
                 {validation.invalidFixLabel}
               </button>
@@ -2139,7 +2139,7 @@ export function DielineViewport({
 
       {/* Quiet Coordinate Readout (Desktop) */}
       {!readOnlyPhone && (
-        <div className="hidden lg:flex absolute bottom-4 left-4 items-center gap-2 text-[11px] font-mono tabular-nums text-[#736858] pointer-events-none">
+        <div className="hidden lg:flex absolute bottom-4 left-4 items-center gap-2 text-[11px] font-mono tabular-nums text-[#736858] dark:text-[#d4d0c8] pointer-events-none">
           <span ref={cursorRef}>0.0, 0.0 {u}</span>
           <span aria-hidden="true">·</span>
           <span>

@@ -1339,15 +1339,15 @@ export function WrapDesignView({
 
       {/* Design Bench Inspector — Left sidebar on lg+, focused slide-up bottom sheet on phones */}
       <aside
-        className={`order-2 lg:order-1 fixed inset-x-0 bottom-0 z-50 w-full max-h-[68dvh] rounded-t-2xl border-t border-x border-[#c4b8a1] shadow-[0_-12px_36px_rgba(37,32,25,0.22)] pb-[env(safe-area-inset-bottom)] flex flex-col pdf-panel transition-transform duration-200 ease-out lg:static lg:inset-auto lg:z-auto lg:w-[344px] lg:max-h-none lg:shrink-0 lg:rounded-[6px] lg:border lg:shadow-none lg:pb-0 lg:translate-y-0 lg:pointer-events-auto lg:visible ${
+        className={`order-2 lg:order-1 fixed inset-x-0 bottom-0 z-50 w-full max-h-[68dvh] rounded-t-2xl border-t border-x border-[#c4b8a1] dark:border-[#3d4450] shadow-[0_-12px_36px_rgba(37,32,25,0.22)] pb-[env(safe-area-inset-bottom)] flex flex-col pdf-panel transition-transform duration-200 ease-out lg:static lg:inset-auto lg:z-auto lg:w-[344px] lg:max-h-none lg:shrink-0 lg:rounded-[6px] lg:border lg:shadow-none lg:pb-0 lg:translate-y-0 lg:pointer-events-auto lg:visible ${
           mobileSheetOpen
             ? 'translate-y-0 pointer-events-auto visible'
             : 'translate-y-full pointer-events-none invisible lg:pointer-events-auto lg:visible'
         }`}
       >
         {/* Mobile Sheet Grab Handle & Quick Tab Header */}
-        <div className="lg:hidden shrink-0 px-3 pt-2 pb-2 border-b border-[#c4b8a1]/30 bg-[#ebe4d5]/95 rounded-t-2xl">
-          <div className="mx-auto w-10 h-1 rounded-full bg-[#c4b8a1] mb-2" />
+        <div className="lg:hidden shrink-0 px-3 pt-2 pb-2 border-b border-[#c4b8a1]/30 dark:border-[#323842] bg-[#ebe4d5]/95 dark:bg-[#262b33]/95 rounded-t-2xl">
+          <div className="mx-auto w-10 h-1 rounded-full bg-[#c4b8a1] dark:bg-[#4a515e] mb-2" />
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-1 overflow-x-auto no-scrollbar">
               {mobileTabs.map((t) => {
@@ -1359,8 +1359,8 @@ export function WrapDesignView({
                     onClick={() => setMobileTab(t.id)}
                     className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                       active
-                        ? 'bg-[#5d4d38] text-[#faf6ed]'
-                        : 'text-[#6b6152] hover:bg-[#dcd2be] hover:text-[#252019]'
+                        ? 'bg-[#5d4d38] dark:bg-[#8a6534] text-[#faf6ed]'
+                        : 'text-[#6b6152] dark:text-[#d8d4cc] hover:bg-[#dcd2be] dark:hover:bg-[#343a44] hover:text-[#252019] dark:hover:text-white'
                     }`}
                   >
                     <span>{t.label}</span>
@@ -1376,7 +1376,7 @@ export function WrapDesignView({
                     {t.badge === true && (
                       <span
                         className={`w-1.5 h-1.5 rounded-full ${
-                          active ? 'bg-[#f4d58d]' : 'bg-[#b7791f]'
+                          active ? 'bg-[#f4d58d] dark:bg-[#5c400e]' : 'bg-[#b7791f]'
                         }`}
                       />
                     )}
@@ -1388,7 +1388,7 @@ export function WrapDesignView({
               type="button"
               onClick={() => setMobileSheetOpen(false)}
               aria-label={`Close ${activeMobileTabMeta.label} panel`}
-              className="p-1.5 rounded-lg text-[#4d453a] hover:bg-[#dcd2be] shrink-0 cursor-pointer"
+              className="p-1.5 rounded-lg text-[#4d453a] dark:text-[#f2f0ec] hover:bg-[#dcd2be] dark:hover:bg-[#343a44] shrink-0 cursor-pointer"
             >
               <X className="w-4 h-4" />
             </button>
@@ -1407,7 +1407,7 @@ export function WrapDesignView({
           summary={`${formatDim(layout.sheetWidth, params.unit, 0)}×${formatDim(layout.sheetHeight, params.unit, 0)} ${params.unit}`}
         >
           <div className="space-y-3">
-            <div className="flex flex-wrap gap-1 p-1 bg-[#dfd5c2] rounded-lg border border-[#c4b8a1]/38">
+            <div className="flex flex-wrap gap-1 p-1 bg-[#dfd5c2] dark:bg-[#313742] rounded-lg border border-[#c4b8a1]/38 dark:border-[#343a44]">
               {availableTargets.map((t) => (
                 <button
                   key={t.id}
@@ -1415,8 +1415,8 @@ export function WrapDesignView({
                   onClick={() => onChangeTarget(t.id)}
                   className={`flex-1 px-2.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
                     activeTarget === t.id
-                      ? 'bg-[#efe9dc] text-[#252019] shadow-xs'
-                      : 'text-[#6b6152] hover:text-[#252019]'
+                      ? 'bg-[#efe9dc] dark:bg-[#23272e] text-[#252019] dark:text-white shadow-xs'
+                      : 'text-[#6b6152] dark:text-[#d8d4cc] hover:text-[#252019] dark:hover:text-white'
                   }`}
                 >
                   {t.partCode}
@@ -1449,7 +1449,7 @@ export function WrapDesignView({
                 }
               />
 
-              <div className="grid grid-cols-4 gap-1 p-1 bg-[#dfd5c2] rounded-lg border border-[#c4b8a1]/38">
+              <div className="grid grid-cols-4 gap-1 p-1 bg-[#dfd5c2] dark:bg-[#313742] rounded-lg border border-[#c4b8a1]/38 dark:border-[#343a44]">
                 {(['matte', 'satin', 'kraft', 'linen'] as const).map((fin) => (
                   <button
                     key={fin}
@@ -1457,8 +1457,8 @@ export function WrapDesignView({
                     onClick={() => updateDesign((prev) => ({ ...prev, paperFinish: fin }))}
                     className={`py-1 text-[11px] font-medium capitalize rounded-md cursor-pointer ${
                       design.paperFinish === fin
-                        ? 'bg-[#efe9dc] text-[#252019] shadow-xs'
-                        : 'text-[#6b6152] hover:text-[#252019]'
+                        ? 'bg-[#efe9dc] dark:bg-[#23272e] text-[#252019] dark:text-white shadow-xs'
+                        : 'text-[#6b6152] dark:text-[#d8d4cc] hover:text-[#252019] dark:hover:text-white'
                     }`}
                   >
                     {fin}
@@ -1481,7 +1481,7 @@ export function WrapDesignView({
             <button
               type="button"
               onClick={handleApplySample}
-              className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#4e402e] hover:text-[#252019] cursor-pointer"
+              className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#4e402e] dark:text-[#f5f2ec] hover:text-[#252019] dark:hover:text-white cursor-pointer"
             >
               <Sparkles className="w-3 h-3" />
               <span>Sample Brand</span>
@@ -1492,97 +1492,97 @@ export function WrapDesignView({
             <button
               type="button"
               onClick={() => handleAddText()}
-              className="flex flex-col items-center justify-center gap-1 py-2 px-1 text-[11px] font-medium text-[#332d24] bg-[#f4efe4]/90 hover:bg-[#dcd2be] border border-[#c4b8a1]/38 rounded-lg cursor-pointer transition-colors"
+              className="flex flex-col items-center justify-center gap-1 py-2 px-1 text-[11px] font-medium text-[#332d24] dark:text-white bg-[#f4efe4]/90 dark:bg-[#1f2329]/92 hover:bg-[#dcd2be] dark:hover:bg-[#343a44] border border-[#c4b8a1]/38 dark:border-[#343a44] rounded-lg cursor-pointer transition-colors"
             >
-              <Type className="w-4 h-4 text-[#4e402e]" />
+              <Type className="w-4 h-4 text-[#4e402e] dark:text-[#f5f2ec]" />
               <span>Text</span>
             </button>
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
-              className="flex flex-col items-center justify-center gap-1 py-2 px-1 text-[11px] font-medium text-[#332d24] bg-[#f4efe4]/90 hover:bg-[#dcd2be] border border-[#c4b8a1]/38 rounded-lg cursor-pointer transition-colors"
+              className="flex flex-col items-center justify-center gap-1 py-2 px-1 text-[11px] font-medium text-[#332d24] dark:text-white bg-[#f4efe4]/90 dark:bg-[#1f2329]/92 hover:bg-[#dcd2be] dark:hover:bg-[#343a44] border border-[#c4b8a1]/38 dark:border-[#343a44] rounded-lg cursor-pointer transition-colors"
             >
-              <ImageIcon className="w-4 h-4 text-[#4e402e]" />
+              <ImageIcon className="w-4 h-4 text-[#4e402e] dark:text-[#f5f2ec]" />
               <span>Image</span>
             </button>
             <button
               type="button"
               onClick={() => svgInputRef.current?.click()}
-              className="flex flex-col items-center justify-center gap-1 py-2 px-1 text-[11px] font-medium text-[#332d24] bg-[#f4efe4]/90 hover:bg-[#dcd2be] border border-[#c4b8a1]/38 rounded-lg cursor-pointer transition-colors"
+              className="flex flex-col items-center justify-center gap-1 py-2 px-1 text-[11px] font-medium text-[#332d24] dark:text-white bg-[#f4efe4]/90 dark:bg-[#1f2329]/92 hover:bg-[#dcd2be] dark:hover:bg-[#343a44] border border-[#c4b8a1]/38 dark:border-[#343a44] rounded-lg cursor-pointer transition-colors"
             >
-              <FileCode2 className="w-4 h-4 text-[#4e402e]" />
+              <FileCode2 className="w-4 h-4 text-[#4e402e] dark:text-[#f5f2ec]" />
               <span>SVG</span>
             </button>
             <button
               type="button"
               onClick={handleAddRect}
-              className="flex flex-col items-center justify-center gap-1 py-2 px-1 text-[11px] font-medium text-[#332d24] bg-[#f4efe4]/90 hover:bg-[#dcd2be] border border-[#c4b8a1]/38 rounded-lg cursor-pointer transition-colors"
+              className="flex flex-col items-center justify-center gap-1 py-2 px-1 text-[11px] font-medium text-[#332d24] dark:text-white bg-[#f4efe4]/90 dark:bg-[#1f2329]/92 hover:bg-[#dcd2be] dark:hover:bg-[#343a44] border border-[#c4b8a1]/38 dark:border-[#343a44] rounded-lg cursor-pointer transition-colors"
             >
-              <Square className="w-4 h-4 text-amber-600" />
+              <Square className="w-4 h-4 text-amber-600 dark:text-amber-300" />
               <span>Rect</span>
             </button>
             <button
               type="button"
               onClick={handleAddEllipse}
-              className="flex flex-col items-center justify-center gap-1 py-2 px-1 text-[11px] font-medium text-[#332d24] bg-[#f4efe4]/90 hover:bg-[#dcd2be] border border-[#c4b8a1]/38 rounded-lg cursor-pointer transition-colors"
+              className="flex flex-col items-center justify-center gap-1 py-2 px-1 text-[11px] font-medium text-[#332d24] dark:text-white bg-[#f4efe4]/90 dark:bg-[#1f2329]/92 hover:bg-[#dcd2be] dark:hover:bg-[#343a44] border border-[#c4b8a1]/38 dark:border-[#343a44] rounded-lg cursor-pointer transition-colors"
             >
-              <Circle className="w-4 h-4 text-[#5d4d38]" />
+              <Circle className="w-4 h-4 text-[#5d4d38] dark:text-[#f0c78c]" />
               <span>Circle</span>
             </button>
             <button
               type="button"
               onClick={handleAddLine}
-              className="flex flex-col items-center justify-center gap-1 py-2 px-1 text-[11px] font-medium text-[#332d24] bg-[#f4efe4]/90 hover:bg-[#dcd2be] border border-[#c4b8a1]/38 rounded-lg cursor-pointer transition-colors"
+              className="flex flex-col items-center justify-center gap-1 py-2 px-1 text-[11px] font-medium text-[#332d24] dark:text-white bg-[#f4efe4]/90 dark:bg-[#1f2329]/92 hover:bg-[#dcd2be] dark:hover:bg-[#343a44] border border-[#c4b8a1]/38 dark:border-[#343a44] rounded-lg cursor-pointer transition-colors"
             >
-              <Minus className="w-4 h-4 text-[#5d4d38]" />
+              <Minus className="w-4 h-4 text-[#5d4d38] dark:text-[#f0c78c]" />
               <span>Line</span>
             </button>
             <button
               type="button"
               onClick={() => handleAddCodeElement('qr')}
               title="Generate scannable QR code for any URL or text"
-              className="flex flex-col items-center justify-center gap-1 py-2 px-1 text-[11px] font-medium text-[#332d24] bg-[#f4efe4]/90 hover:bg-[#dcd2be] border border-[#c4b8a1]/38 rounded-lg cursor-pointer transition-colors"
+              className="flex flex-col items-center justify-center gap-1 py-2 px-1 text-[11px] font-medium text-[#332d24] dark:text-white bg-[#f4efe4]/90 dark:bg-[#1f2329]/92 hover:bg-[#dcd2be] dark:hover:bg-[#343a44] border border-[#c4b8a1]/38 dark:border-[#343a44] rounded-lg cursor-pointer transition-colors"
             >
-              <QrCode className="w-4 h-4 text-[#252019]" />
+              <QrCode className="w-4 h-4 text-[#252019] dark:text-white" />
               <span>QR</span>
             </button>
             <button
               type="button"
               onClick={() => handleAddCodeElement('barcode')}
               title="Generate scannable Barcode (Code128 / EAN-13 / UPC)"
-              className="flex flex-col items-center justify-center gap-1 py-2 px-1 text-[11px] font-medium text-[#332d24] bg-[#f4efe4]/90 hover:bg-[#dcd2be] border border-[#c4b8a1]/38 rounded-lg cursor-pointer transition-colors"
+              className="flex flex-col items-center justify-center gap-1 py-2 px-1 text-[11px] font-medium text-[#332d24] dark:text-white bg-[#f4efe4]/90 dark:bg-[#1f2329]/92 hover:bg-[#dcd2be] dark:hover:bg-[#343a44] border border-[#c4b8a1]/38 dark:border-[#343a44] rounded-lg cursor-pointer transition-colors"
             >
-              <ScanBarcode className="w-4 h-4 text-[#252019]" />
+              <ScanBarcode className="w-4 h-4 text-[#252019] dark:text-white" />
               <span>Barcode</span>
             </button>
           </div>
           <div className="mt-2 pt-2 border-t border-[#c4b8a1]/28">
-            <span className="block text-[10px] font-semibold uppercase tracking-[0.06em] text-[#7a6f5f] mb-1.5">
+            <span className="block text-[10px] font-semibold uppercase tracking-[0.06em] text-[#7a6f5f] dark:text-[#d0ccc4] mb-1.5">
               Packaging Containers
             </span>
             <div className="grid grid-cols-3 gap-1.5">
               <button
                 type="button"
                 onClick={() => handleAddContentBlock('ingredients')}
-                className="flex flex-col items-center justify-center gap-1 py-1.5 px-1 text-[10px] font-medium text-[#332d24] bg-[#f4efe4]/90 hover:bg-[#dcd2be] border border-[#c4b8a1]/38 rounded-lg cursor-pointer transition-colors"
+                className="flex flex-col items-center justify-center gap-1 py-1.5 px-1 text-[10px] font-medium text-[#332d24] dark:text-white bg-[#f4efe4]/90 dark:bg-[#1f2329]/92 hover:bg-[#dcd2be] dark:hover:bg-[#343a44] border border-[#c4b8a1]/38 dark:border-[#343a44] rounded-lg cursor-pointer transition-colors"
               >
-                <Table2 className="w-3.5 h-3.5 text-[#5d4d38]" />
+                <Table2 className="w-3.5 h-3.5 text-[#5d4d38] dark:text-[#f0c78c]" />
                 <span>Ingredients</span>
               </button>
               <button
                 type="button"
                 onClick={() => handleAddContentBlock('directions')}
-                className="flex flex-col items-center justify-center gap-1 py-1.5 px-1 text-[10px] font-medium text-[#332d24] bg-[#f4efe4]/90 hover:bg-[#dcd2be] border border-[#c4b8a1]/38 rounded-lg cursor-pointer transition-colors"
+                className="flex flex-col items-center justify-center gap-1 py-1.5 px-1 text-[10px] font-medium text-[#332d24] dark:text-white bg-[#f4efe4]/90 dark:bg-[#1f2329]/92 hover:bg-[#dcd2be] dark:hover:bg-[#343a44] border border-[#c4b8a1]/38 dark:border-[#343a44] rounded-lg cursor-pointer transition-colors"
               >
-                <ClipboardList className="w-3.5 h-3.5 text-[#5d4d38]" />
+                <ClipboardList className="w-3.5 h-3.5 text-[#5d4d38] dark:text-[#f0c78c]" />
                 <span>Directions</span>
               </button>
               <button
                 type="button"
                 onClick={() => handleAddContentBlock('about')}
-                className="flex flex-col items-center justify-center gap-1 py-1.5 px-1 text-[10px] font-medium text-[#332d24] bg-[#f4efe4]/90 hover:bg-[#dcd2be] border border-[#c4b8a1]/38 rounded-lg cursor-pointer transition-colors"
+                className="flex flex-col items-center justify-center gap-1 py-1.5 px-1 text-[10px] font-medium text-[#332d24] dark:text-white bg-[#f4efe4]/90 dark:bg-[#1f2329]/92 hover:bg-[#dcd2be] dark:hover:bg-[#343a44] border border-[#c4b8a1]/38 dark:border-[#343a44] rounded-lg cursor-pointer transition-colors"
               >
-                <Info className="w-3.5 h-3.5 text-[#5d4d38]" />
+                <Info className="w-3.5 h-3.5 text-[#5d4d38] dark:text-[#f0c78c]" />
                 <span>About</span>
               </button>
             </div>
@@ -1591,7 +1591,7 @@ export function WrapDesignView({
             <button
               type="button"
               onClick={() => fontInputRef.current?.click()}
-              className="inline-flex items-center justify-center gap-1.5 py-1.5 px-2 text-[11px] font-medium text-[#332d24] bg-[#efe8db] hover:bg-[#e1d6c1] border border-[#c4b8a1]/45 rounded-lg cursor-pointer"
+              className="inline-flex items-center justify-center gap-1.5 py-1.5 px-2 text-[11px] font-medium text-[#332d24] dark:text-white bg-[#efe8db] dark:bg-[#262b33] hover:bg-[#e1d6c1] dark:hover:bg-[#343a44] border border-[#c4b8a1]/45 dark:border-[#3a404a] rounded-lg cursor-pointer"
             >
               <Upload className="w-3.5 h-3.5" />
               <span>Local Font</span>
@@ -1599,14 +1599,14 @@ export function WrapDesignView({
             <button
               type="button"
               onClick={() => txtInputRef.current?.click()}
-              className="inline-flex items-center justify-center gap-1.5 py-1.5 px-2 text-[11px] font-medium text-[#332d24] bg-[#efe8db] hover:bg-[#e1d6c1] border border-[#c4b8a1]/45 rounded-lg cursor-pointer"
+              className="inline-flex items-center justify-center gap-1.5 py-1.5 px-2 text-[11px] font-medium text-[#332d24] dark:text-white bg-[#efe8db] dark:bg-[#262b33] hover:bg-[#e1d6c1] dark:hover:bg-[#343a44] border border-[#c4b8a1]/45 dark:border-[#3a404a] rounded-lg cursor-pointer"
             >
               <FileText className="w-3.5 h-3.5" />
               <span>Import .TXT</span>
             </button>
           </div>
           {fontStatus && (
-            <p className="mt-1.5 text-[11px] text-[#5d4d38] font-medium">{fontStatus}</p>
+            <p className="mt-1.5 text-[11px] text-[#5d4d38] dark:text-[#f0c78c] font-medium">{fontStatus}</p>
           )}
           <input
             ref={fileInputRef}
@@ -1660,7 +1660,7 @@ export function WrapDesignView({
                   setSelectedId(null);
                   closeSheetOnMobile();
                 }}
-                className="group text-left rounded-lg border border-[#d6ccb8] hover:border-[#5d4d38] overflow-hidden bg-[#faf7f0] cursor-pointer transition-all"
+                className="group text-left rounded-lg border border-[#d6ccb8] dark:border-[#323842] hover:border-[#5d4d38] dark:hover:border-[#c99a5b] overflow-hidden bg-[#faf7f0] dark:bg-[#181a1d] cursor-pointer transition-all"
               >
                 <div
                   className="h-11 px-2 flex flex-col justify-center relative"
@@ -1677,7 +1677,7 @@ export function WrapDesignView({
                     {tpl.name}
                   </span>
                 </div>
-                <div className="px-2 py-1 flex items-center justify-between text-[10px] text-[#736858]">
+                <div className="px-2 py-1 flex items-center justify-between text-[10px] text-[#736858] dark:text-[#d4d0c8]">
                   <span className="truncate">{tpl.tag}</span>
                   <span className="uppercase font-mono">{tpl.paperFinish}</span>
                 </div>
@@ -1701,7 +1701,7 @@ export function WrapDesignView({
                   type="button"
                   onClick={() => moveElementOrder(selectedEl.id, 1)}
                   title="Bring forward"
-                  className="p-1 text-[#6b6152] hover:text-[#252019] rounded hover:bg-slate-200/70 cursor-pointer"
+                  className="p-1 text-[#6b6152] dark:text-[#d8d4cc] hover:text-[#252019] dark:hover:text-white rounded hover:bg-slate-200/70 dark:hover:bg-[#343a44]/85 cursor-pointer"
                 >
                   <ArrowUp className="w-3.5 h-3.5" />
                 </button>
@@ -1709,7 +1709,7 @@ export function WrapDesignView({
                   type="button"
                   onClick={() => moveElementOrder(selectedEl.id, -1)}
                   title="Send backward"
-                  className="p-1 text-[#6b6152] hover:text-[#252019] rounded hover:bg-slate-200/70 cursor-pointer"
+                  className="p-1 text-[#6b6152] dark:text-[#d8d4cc] hover:text-[#252019] dark:hover:text-white rounded hover:bg-slate-200/70 dark:hover:bg-[#343a44]/85 cursor-pointer"
                 >
                   <ArrowDown className="w-3.5 h-3.5" />
                 </button>
@@ -1729,7 +1729,7 @@ export function WrapDesignView({
                     setSelectedId(dup.id);
                   }}
                   title="Duplicate"
-                  className="p-1 text-[#6b6152] hover:text-[#252019] rounded hover:bg-slate-200/70 cursor-pointer"
+                  className="p-1 text-[#6b6152] dark:text-[#d8d4cc] hover:text-[#252019] dark:hover:text-white rounded hover:bg-slate-200/70 dark:hover:bg-[#343a44]/85 cursor-pointer"
                 >
                   <Copy className="w-3.5 h-3.5" />
                 </button>
@@ -1743,7 +1743,7 @@ export function WrapDesignView({
                     setSelectedId(null);
                   }}
                   title="Delete element"
-                  className="p-1 text-red-500 hover:text-red-700 rounded hover:bg-[#f6dfdf] cursor-pointer"
+                  className="p-1 text-red-500 hover:text-red-700 rounded hover:bg-[#f6dfdf] dark:hover:bg-[#4a1e1e] cursor-pointer"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
                 </button>
@@ -1754,7 +1754,7 @@ export function WrapDesignView({
 
             {/* Snap to Box Face */}
             <div>
-              <span className="text-[11px] font-medium text-[#574e41] block mb-1">
+              <span className="text-[11px] font-medium text-[#574e41] dark:text-[#ece8e0] block mb-1">
                 Snap Center &amp; Orient to Panel
               </span>
               <div className="flex flex-wrap gap-1">
@@ -1769,7 +1769,7 @@ export function WrapDesignView({
                         rotation: p.uprightRotation,
                       })
                     }
-                    className="px-2 py-1 text-[11px] font-medium bg-[#efe9dc] border border-[#c4b8a1]/38 hover:border-blue-500 hover:text-blue-700 rounded cursor-pointer"
+                    className="px-2 py-1 text-[11px] font-medium bg-[#efe9dc] dark:bg-[#23272e] border border-[#c4b8a1]/38 dark:border-[#343a44] hover:border-blue-500 hover:text-blue-700 rounded cursor-pointer"
                   >
                     {p.label}
                   </button>
@@ -1779,7 +1779,7 @@ export function WrapDesignView({
 
             {/* Figma Alignment Controls */}
             <div>
-              <span className="text-[11px] font-medium text-[#574e41] block mb-1">
+              <span className="text-[11px] font-medium text-[#574e41] dark:text-[#ece8e0] block mb-1">
                 Align to Hero Panel
               </span>
               <div className="grid grid-cols-6 gap-1">
@@ -1798,7 +1798,7 @@ export function WrapDesignView({
                     type="button"
                     onClick={() => alignSelectedToPanel(a.id)}
                     title={`Align ${a.label}`}
-                    className="py-1 text-[10px] font-mono font-semibold bg-[#efe9dc] border border-[#c4b8a1]/38 hover:border-[#5d4d38] rounded cursor-pointer"
+                    className="py-1 text-[10px] font-mono font-semibold bg-[#efe9dc] dark:bg-[#23272e] border border-[#c4b8a1]/38 dark:border-[#343a44] hover:border-[#5d4d38] dark:hover:border-[#c99a5b] rounded cursor-pointer"
                   >
                     {a.label}
                   </button>
@@ -1809,7 +1809,7 @@ export function WrapDesignView({
             {selectedEl.kind === 'text' && (
               <>
                 <label className="block">
-                  <span className="text-[11px] font-medium text-[#574e41]">Text Copy (multi-line)</span>
+                  <span className="text-[11px] font-medium text-[#574e41] dark:text-[#ece8e0]">Text Copy (multi-line)</span>
                   <textarea
                     rows={2}
                     value={selectedEl.text ?? ''}
@@ -1819,20 +1819,20 @@ export function WrapDesignView({
                         label: e.target.value.split('\n')[0].slice(0, 20) || 'Text',
                       })
                     }
-                    className="mt-1 w-full p-2 text-xs text-[#252019] bg-[#efe9dc] border border-[#c4b8a1]/38 rounded focus:outline-none focus:border-[#5d4d38] resize-y"
+                    className="mt-1 w-full p-2 text-xs text-[#252019] dark:text-white bg-[#efe9dc] dark:bg-[#23272e] border border-[#c4b8a1]/38 dark:border-[#343a44] rounded focus:outline-none focus:border-[#5d4d38] dark:focus:border-[#c99a5b] resize-y"
                   />
                 </label>
 
                 <div className="grid grid-cols-2 gap-2">
                   <label className="block">
-                    <span className="text-[11px] font-medium text-[#574e41]">Font ({allFonts.length})</span>
+                    <span className="text-[11px] font-medium text-[#574e41] dark:text-[#ece8e0]">Font ({allFonts.length})</span>
                     <select
                       value={selectedEl.fontFamily ?? CURATED_WRAP_FONTS[0].value}
                       onChange={(e) =>
                         updateElement(selectedEl.id, { fontFamily: e.target.value })
                       }
                       style={{ fontFamily: selectedEl.fontFamily ?? CURATED_WRAP_FONTS[0].value }}
-                      className="mt-1 w-full h-8 px-2 text-xs text-[#252019] bg-[#efe9dc] border border-[#c4b8a1]/38 rounded"
+                      className="mt-1 w-full h-8 px-2 text-xs text-[#252019] dark:text-white bg-[#efe9dc] dark:bg-[#23272e] border border-[#c4b8a1]/38 dark:border-[#343a44] rounded"
                     >
                       {FONT_CATEGORIES.map((cat) => {
                         const group = allFonts.filter((f) => f.category === cat);
@@ -1850,7 +1850,7 @@ export function WrapDesignView({
                     </select>
                   </label>
                   <label className="block">
-                    <span className="text-[11px] font-medium text-[#574e41]">Size (mm)</span>
+                    <span className="text-[11px] font-medium text-[#574e41] dark:text-[#ece8e0]">Size (mm)</span>
                     <input
                       type="number"
                       min={2}
@@ -1862,15 +1862,15 @@ export function WrapDesignView({
                         if (!Number.isNaN(v))
                           updateElement(selectedEl.id, { fontSize: Math.max(2, v) });
                       }}
-                      className="mt-1 w-full h-8 px-2 text-xs font-mono tabular-nums bg-[#efe9dc] border border-[#c4b8a1]/38 rounded"
+                      className="mt-1 w-full h-8 px-2 text-xs font-mono tabular-nums bg-[#efe9dc] dark:bg-[#23272e] border border-[#c4b8a1]/38 dark:border-[#343a44] rounded"
                     />
                   </label>
                 </div>
 
                 <div className="grid grid-cols-2 gap-2">
                   <div className="block">
-                    <span className="text-[11px] font-medium text-[#574e41]">Align</span>
-                    <div className="mt-1 grid grid-cols-3 p-0.5 bg-[#ebe4d5] rounded">
+                    <span className="text-[11px] font-medium text-[#574e41] dark:text-[#ece8e0]">Align</span>
+                    <div className="mt-1 grid grid-cols-3 p-0.5 bg-[#ebe4d5] dark:bg-[#262b33] rounded">
                       {(['left', 'center', 'right'] as const).map((al) => (
                         <button
                           key={al}
@@ -1878,8 +1878,8 @@ export function WrapDesignView({
                           onClick={() => updateElement(selectedEl.id, { textAlign: al })}
                           className={`py-1 flex items-center justify-center rounded cursor-pointer ${
                             (selectedEl.textAlign ?? 'center') === al
-                              ? 'bg-white text-[#252019] shadow-xs'
-                              : 'text-[#544c40]'
+                              ? 'bg-white dark:bg-[#1f2226] text-[#252019] dark:text-white shadow-xs'
+                              : 'text-[#544c40] dark:text-[#f0ede6]'
                           }`}
                         >
                           {al === 'left' ? (
@@ -1894,8 +1894,8 @@ export function WrapDesignView({
                     </div>
                   </div>
                   <div className="block">
-                    <span className="text-[11px] font-medium text-[#574e41]">Case</span>
-                    <div className="mt-1 grid grid-cols-4 p-0.5 bg-[#ebe4d5] rounded text-[10px] font-mono">
+                    <span className="text-[11px] font-medium text-[#574e41] dark:text-[#ece8e0]">Case</span>
+                    <div className="mt-1 grid grid-cols-4 p-0.5 bg-[#ebe4d5] dark:bg-[#262b33] rounded text-[10px] font-mono">
                       {(
                         [
                           { id: 'none' as const, label: '–' },
@@ -1910,8 +1910,8 @@ export function WrapDesignView({
                           onClick={() => updateElement(selectedEl.id, { textTransform: c.id })}
                           className={`py-1 rounded cursor-pointer ${
                             (selectedEl.textTransform ?? 'none') === c.id
-                              ? 'bg-white text-[#252019] shadow-xs font-semibold'
-                              : 'text-[#544c40]'
+                              ? 'bg-white dark:bg-[#1f2226] text-[#252019] dark:text-white shadow-xs font-semibold'
+                              : 'text-[#544c40] dark:text-[#f0ede6]'
                           }`}
                         >
                           {c.label}
@@ -1923,7 +1923,7 @@ export function WrapDesignView({
 
                 <div className="grid grid-cols-3 gap-1.5">
                   <label className="block">
-                    <span className="text-[11px] font-medium text-[#574e41]">Weight</span>
+                    <span className="text-[11px] font-medium text-[#574e41] dark:text-[#ece8e0]">Weight</span>
                     <select
                       value={selectedEl.fontWeight ?? '700'}
                       onChange={(e) =>
@@ -1931,7 +1931,7 @@ export function WrapDesignView({
                           fontWeight: e.target.value as '400' | '500' | '600' | '700',
                         })
                       }
-                      className="mt-1 w-full h-8 px-1.5 text-[11px] text-[#252019] bg-[#efe9dc] border border-[#c4b8a1]/38 rounded"
+                      className="mt-1 w-full h-8 px-1.5 text-[11px] text-[#252019] dark:text-white bg-[#efe9dc] dark:bg-[#23272e] border border-[#c4b8a1]/38 dark:border-[#343a44] rounded"
                     >
                       <option value="400">Regular</option>
                       <option value="500">Medium</option>
@@ -1940,7 +1940,7 @@ export function WrapDesignView({
                     </select>
                   </label>
                   <label className="block">
-                    <span className="text-[11px] font-medium text-[#574e41]">Track</span>
+                    <span className="text-[11px] font-medium text-[#574e41] dark:text-[#ece8e0]">Track</span>
                     <input
                       type="number"
                       min={-1}
@@ -1951,11 +1951,11 @@ export function WrapDesignView({
                         const v = parseFloat(e.target.value);
                         if (!Number.isNaN(v)) updateElement(selectedEl.id, { letterSpacing: v });
                       }}
-                      className="mt-1 w-full h-8 px-1.5 text-[11px] font-mono tabular-nums bg-[#efe9dc] border border-[#c4b8a1]/38 rounded"
+                      className="mt-1 w-full h-8 px-1.5 text-[11px] font-mono tabular-nums bg-[#efe9dc] dark:bg-[#23272e] border border-[#c4b8a1]/38 dark:border-[#343a44] rounded"
                     />
                   </label>
                   <label className="block">
-                    <span className="text-[11px] font-medium text-[#574e41]">Line H</span>
+                    <span className="text-[11px] font-medium text-[#574e41] dark:text-[#ece8e0]">Line H</span>
                     <input
                       type="number"
                       min={0.7}
@@ -1966,7 +1966,7 @@ export function WrapDesignView({
                         const v = parseFloat(e.target.value);
                         if (!Number.isNaN(v)) updateElement(selectedEl.id, { lineHeight: Math.max(0.7, v) });
                       }}
-                      className="mt-1 w-full h-8 px-1.5 text-[11px] font-mono tabular-nums bg-[#efe9dc] border border-[#c4b8a1]/38 rounded"
+                      className="mt-1 w-full h-8 px-1.5 text-[11px] font-mono tabular-nums bg-[#efe9dc] dark:bg-[#23272e] border border-[#c4b8a1]/38 dark:border-[#343a44] rounded"
                     />
                   </label>
                 </div>
@@ -1985,27 +1985,27 @@ export function WrapDesignView({
                         strokeOpacity: selectedEl.strokeOpacity ?? 1,
                       })
                     }
-                    className="w-full h-8 px-3 rounded-lg border border-dashed border-[#c4b8a1] bg-[#f4efe4]/75 hover:bg-[#ebe4d5] text-xs font-semibold text-[#3d352a] inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                    className="w-full h-8 px-3 rounded-lg border border-dashed border-[#c4b8a1] dark:border-[#3d4450] bg-[#f4efe4]/75 dark:bg-[#1f2329]/85 hover:bg-[#ebe4d5] dark:hover:bg-[#2e343d] text-xs font-semibold text-[#3d352a] dark:text-white inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
                   >
                     <Plus className="w-3.5 h-3.5" aria-hidden="true" />
                     <span>Stroke</span>
                   </button>
                 ) : (
-                  <div className="space-y-2 p-2.5 rounded-lg bg-[#f4efe4]/70 border border-[#c4b8a1]/45">
+                  <div className="space-y-2 p-2.5 rounded-lg bg-[#f4efe4]/70 dark:bg-[#1f2329]/85 border border-[#c4b8a1]/45 dark:border-[#3a404a]">
                     <div className="flex items-center justify-between">
-                      <span className="text-[11px] font-semibold text-[#3d352a]">Stroke</span>
+                      <span className="text-[11px] font-semibold text-[#3d352a] dark:text-white">Stroke</span>
                       <button
                         type="button"
                         onClick={() => updateElement(selectedEl.id, { strokeWidth: 0 })}
                         aria-label="Remove stroke"
-                        className="inline-flex items-center gap-1 text-[10px] font-medium text-[#9b2c2c] hover:text-[#7f1d1d] cursor-pointer"
+                        className="inline-flex items-center gap-1 text-[10px] font-medium text-[#9b2c2c] dark:text-[#ff9c9c] hover:text-[#7f1d1d] dark:hover:text-red-200 cursor-pointer"
                       >
                         <Trash2 className="w-3 h-3" aria-hidden="true" />
                         <span>Remove</span>
                       </button>
                     </div>
                     <label className="block">
-                      <span className="text-[11px] font-medium text-[#574e41]">Stroke Width (mm)</span>
+                      <span className="text-[11px] font-medium text-[#574e41] dark:text-[#ece8e0]">Stroke Width (mm)</span>
                       <input
                         type="number"
                         min={0.1}
@@ -2021,7 +2021,7 @@ export function WrapDesignView({
                             });
                           }
                         }}
-                        className="mt-1 w-full h-8 px-2 text-xs font-mono tabular-nums bg-white border border-[#c4b8a1]/45 rounded"
+                        className="mt-1 w-full h-8 px-2 text-xs font-mono tabular-nums bg-white dark:bg-[#1f2226] border border-[#c4b8a1]/45 dark:border-[#3a404a] rounded"
                       />
                     </label>
                     <WrapColorPicker
@@ -2032,7 +2032,7 @@ export function WrapDesignView({
                       onChangeColor={(hex) => updateElement(selectedEl.id, { strokeColor: hex })}
                     />
                     <label className="block pt-0.5">
-                      <div className="flex items-center justify-between text-[11px] text-[#574e41] mb-1">
+                      <div className="flex items-center justify-between text-[11px] text-[#574e41] dark:text-[#ece8e0] mb-1">
                         <span>Stroke Opacity</span>
                         <span className="font-mono tabular-nums">
                           {Math.round((selectedEl.strokeOpacity ?? 1) * 100)}%
@@ -2047,7 +2047,7 @@ export function WrapDesignView({
                         onChange={(e) =>
                           updateElement(selectedEl.id, { strokeOpacity: parseFloat(e.target.value) })
                         }
-                        className="w-full accent-[#5d4d38] cursor-pointer"
+                        className="w-full accent-[#5d4d38] dark:accent-[#c99a5b] cursor-pointer"
                       />
                     </label>
                   </div>
@@ -2064,7 +2064,7 @@ export function WrapDesignView({
                 }
               >
                 <label className="block min-w-0">
-                  <span className="text-[11px] font-medium text-[#574e41]">Width (mm)</span>
+                  <span className="text-[11px] font-medium text-[#574e41] dark:text-[#ece8e0]">Width (mm)</span>
                   <input
                     type="number"
                     min={2}
@@ -2089,7 +2089,7 @@ export function WrapDesignView({
                         updateElement(selectedEl.id, { width: w });
                       }
                     }}
-                    className="mt-1 w-full h-8 px-2 text-xs font-mono tabular-nums bg-[#efe9dc] border border-[#c4b8a1]/38 rounded"
+                    className="mt-1 w-full h-8 px-2 text-xs font-mono tabular-nums bg-[#efe9dc] dark:bg-[#23272e] border border-[#c4b8a1]/38 dark:border-[#343a44] rounded"
                   />
                 </label>
 
@@ -2116,8 +2116,8 @@ export function WrapDesignView({
                     }
                     className={`h-8 w-8 inline-flex items-center justify-center rounded-md border transition-colors cursor-pointer shrink-0 ${
                       selectedEl.linkDimensions
-                        ? 'bg-[#5d4d38] border-[#493c2b] text-white shadow-2xs'
-                        : 'bg-[#f4efe4] border-[#c4b8a1]/55 text-[#544c40] hover:bg-[#e7dfd0]'
+                        ? 'bg-[#5d4d38] dark:bg-[#8a6534] border-[#493c2b] text-white shadow-2xs'
+                        : 'bg-[#f4efe4] dark:bg-[#1f2329] border-[#c4b8a1]/55 dark:border-[#3f4550] text-[#544c40] dark:text-[#f0ede6] hover:bg-[#e7dfd0] dark:hover:bg-[#2e343d]'
                     }`}
                   >
                     {selectedEl.linkDimensions ? (
@@ -2129,7 +2129,7 @@ export function WrapDesignView({
                 )}
 
                 <label className="block min-w-0">
-                  <span className="text-[11px] font-medium text-[#574e41]">Height (mm)</span>
+                  <span className="text-[11px] font-medium text-[#574e41] dark:text-[#ece8e0]">Height (mm)</span>
                   <input
                     type="number"
                     min={2}
@@ -2154,7 +2154,7 @@ export function WrapDesignView({
                         updateElement(selectedEl.id, { height: h });
                       }
                     }}
-                    className="mt-1 w-full h-8 px-2 text-xs font-mono tabular-nums bg-[#efe9dc] border border-[#c4b8a1]/38 rounded"
+                    className="mt-1 w-full h-8 px-2 text-xs font-mono tabular-nums bg-[#efe9dc] dark:bg-[#23272e] border border-[#c4b8a1]/38 dark:border-[#343a44] rounded"
                   />
                 </label>
               </div>
@@ -2207,9 +2207,9 @@ export function WrapDesignView({
               };
               const rows = cb.rows ?? [];
               return (
-                <div className="pt-2.5 border-t border-[#c4b8a1]/25 space-y-2.5">
+                <div className="pt-2.5 border-t border-[#c4b8a1]/25 dark:border-[#2d323b] space-y-2.5">
                   <div className="flex items-center justify-between">
-                    <span className="text-[11px] font-semibold text-[#4d453a]">
+                    <span className="text-[11px] font-semibold text-[#4d453a] dark:text-[#f2f0ec]">
                       {cb.kind === 'ingredients'
                         ? 'Ingredients Table'
                         : cb.kind === 'directions'
@@ -2220,16 +2220,16 @@ export function WrapDesignView({
 
                   <div className="grid grid-cols-[1fr_74px] gap-1.5">
                     <label className="block">
-                      <span className="text-[11px] font-medium text-[#574e41]">Heading</span>
+                      <span className="text-[11px] font-medium text-[#574e41] dark:text-[#ece8e0]">Heading</span>
                       <input
                         type="text"
                         value={cb.heading}
                         onChange={(e) => updateBlock({ heading: e.target.value })}
-                        className="mt-1 w-full h-8 px-2 text-xs text-[#252019] bg-white border border-[#c4b8a1]/45 rounded"
+                        className="mt-1 w-full h-8 px-2 text-xs text-[#252019] dark:text-white bg-white dark:bg-[#1f2226] border border-[#c4b8a1]/45 dark:border-[#3a404a] rounded"
                       />
                     </label>
                     <label className="block">
-                      <span className="text-[11px] font-medium text-[#574e41]">Size</span>
+                      <span className="text-[11px] font-medium text-[#574e41] dark:text-[#ece8e0]">Size</span>
                       <input
                         type="number"
                         min={1.8}
@@ -2240,7 +2240,7 @@ export function WrapDesignView({
                           const v = parseFloat(e.target.value);
                           if (!Number.isNaN(v)) updateBlock({ fontSize: Math.max(1.8, v) });
                         }}
-                        className="mt-1 w-full h-8 px-2 text-xs font-mono tabular-nums bg-white border border-[#c4b8a1]/45 rounded"
+                        className="mt-1 w-full h-8 px-2 text-xs font-mono tabular-nums bg-white dark:bg-[#1f2226] border border-[#c4b8a1]/45 dark:border-[#3a404a] rounded"
                       />
                     </label>
                   </div>
@@ -2256,7 +2256,7 @@ export function WrapDesignView({
                   {cb.kind === 'ingredients' ? (
                     <div className="space-y-1.5">
                       <div className="flex items-center justify-between">
-                        <span className="text-[11px] font-medium text-[#574e41]">Rows</span>
+                        <span className="text-[11px] font-medium text-[#574e41] dark:text-[#ece8e0]">Rows</span>
                         <button
                           type="button"
                           onClick={() =>
@@ -2267,7 +2267,7 @@ export function WrapDesignView({
                               ],
                             })
                           }
-                          className="inline-flex items-center gap-1 text-[10px] font-semibold text-[#5d4d38] hover:text-[#252019] cursor-pointer"
+                          className="inline-flex items-center gap-1 text-[10px] font-semibold text-[#5d4d38] dark:text-[#f0c78c] hover:text-[#252019] dark:hover:text-white cursor-pointer"
                         >
                           <Plus className="w-3 h-3" />
                           <span>Add Row</span>
@@ -2286,7 +2286,7 @@ export function WrapDesignView({
                                 updateBlock({ rows: nextRows });
                               }}
                               placeholder="Ingredient"
-                              className="h-7 px-1.5 text-[11px] bg-white border border-[#c4b8a1]/45 rounded min-w-0"
+                              className="h-7 px-1.5 text-[11px] bg-white dark:bg-[#1f2226] border border-[#c4b8a1]/45 dark:border-[#3a404a] rounded min-w-0"
                             />
                             <input
                               type="text"
@@ -2298,7 +2298,7 @@ export function WrapDesignView({
                                 updateBlock({ rows: nextRows });
                               }}
                               placeholder="Amt"
-                              className="h-7 px-1.5 text-[11px] font-mono bg-white border border-[#c4b8a1]/45 rounded min-w-0 text-right"
+                              className="h-7 px-1.5 text-[11px] font-mono bg-white dark:bg-[#1f2226] border border-[#c4b8a1]/45 dark:border-[#3a404a] rounded min-w-0 text-right"
                             />
                             <button
                               type="button"
@@ -2306,7 +2306,7 @@ export function WrapDesignView({
                                 updateBlock({ rows: rows.filter((_, idx) => idx !== ri) })
                               }
                               aria-label="Delete row"
-                              className="p-1 text-[#7a6f5f] hover:text-[#9b2c2c] cursor-pointer"
+                              className="p-1 text-[#7a6f5f] dark:text-[#d0ccc4] hover:text-[#9b2c2c] cursor-pointer"
                             >
                               <Trash2 className="w-3 h-3" />
                             </button>
@@ -2316,12 +2316,12 @@ export function WrapDesignView({
                     </div>
                   ) : (
                     <label className="block">
-                      <span className="text-[11px] font-medium text-[#574e41]">Body Copy</span>
+                      <span className="text-[11px] font-medium text-[#574e41] dark:text-[#ece8e0]">Body Copy</span>
                       <textarea
                         rows={3}
                         value={cb.bodyText ?? ''}
                         onChange={(e) => updateBlock({ bodyText: e.target.value })}
-                        className="mt-1 w-full px-2 py-1.5 text-xs bg-white border border-[#c4b8a1]/45 rounded focus:outline-none focus:border-[#5d4d38]"
+                        className="mt-1 w-full px-2 py-1.5 text-xs bg-white dark:bg-[#1f2226] border border-[#c4b8a1]/45 dark:border-[#3a404a] rounded focus:outline-none focus:border-[#5d4d38] dark:focus:border-[#c99a5b]"
                       />
                     </label>
                   )}
@@ -2350,12 +2350,12 @@ export function WrapDesignView({
               };
               const livePreview = generateWrapCodeSvg(meta);
               return (
-                <div className="pt-2.5 border-t border-[#c4b8a1]/25 space-y-2.5">
+                <div className="pt-2.5 border-t border-[#c4b8a1]/25 dark:border-[#2d323b] space-y-2.5">
                   <div className="flex items-center justify-between">
-                    <span className="text-[11px] font-semibold text-[#4d453a]">
+                    <span className="text-[11px] font-semibold text-[#4d453a] dark:text-[#f2f0ec]">
                       {meta.kind === 'qr' ? 'QR Code Generator' : 'Barcode Generator'}
                     </span>
-                    <div className="grid grid-cols-2 gap-0.5 p-0.5 bg-[#ebe4d5] rounded-md text-[10px] font-medium">
+                    <div className="grid grid-cols-2 gap-0.5 p-0.5 bg-[#ebe4d5] dark:bg-[#262b33] rounded-md text-[10px] font-medium">
                       {(['qr', 'barcode'] as const).map((k) => (
                         <button
                           key={k}
@@ -2367,7 +2367,7 @@ export function WrapDesignView({
                             })
                           }
                           className={`px-2 py-0.5 rounded uppercase cursor-pointer ${
-                            meta.kind === k ? 'bg-white text-[#252019] shadow-2xs' : 'text-[#544c40]'
+                            meta.kind === k ? 'bg-white dark:bg-[#1f2226] text-[#252019] dark:text-white shadow-2xs' : 'text-[#544c40] dark:text-[#f0ede6]'
                           }`}
                         >
                           {k}
@@ -2377,25 +2377,25 @@ export function WrapDesignView({
                   </div>
 
                   <label className="block">
-                    <span className="text-[11px] font-medium text-[#574e41]">Link / Text</span>
+                    <span className="text-[11px] font-medium text-[#574e41] dark:text-[#ece8e0]">Link / Text</span>
                     <input
                       type="text"
                       value={meta.payload}
                       placeholder={meta.kind === 'qr' ? 'https://example.com' : 'SKU-001234'}
                       onChange={(e) => regenerateCode({ payload: e.target.value })}
-                      className="mt-1 w-full h-8 px-2 text-xs text-[#252019] bg-white border border-[#c4b8a1]/55 rounded focus:outline-none focus:border-[#5d4d38]"
+                      className="mt-1 w-full h-8 px-2 text-xs text-[#252019] dark:text-white bg-white dark:bg-[#1f2226] border border-[#c4b8a1]/55 dark:border-[#3f4550] rounded focus:outline-none focus:border-[#5d4d38] dark:focus:border-[#c99a5b]"
                     />
                   </label>
 
                   {meta.kind === 'barcode' && (
                     <label className="block">
-                      <span className="text-[11px] font-medium text-[#574e41]">Symbology</span>
+                      <span className="text-[11px] font-medium text-[#574e41] dark:text-[#ece8e0]">Symbology</span>
                       <select
                         value={meta.format ?? 'CODE128'}
                         onChange={(e) =>
                           regenerateCode({ format: e.target.value as WrapBarcodeFormat })
                         }
-                        className="mt-1 w-full h-8 px-2 text-xs text-[#252019] bg-[#efe9dc] border border-[#c4b8a1]/38 rounded"
+                        className="mt-1 w-full h-8 px-2 text-xs text-[#252019] dark:text-white bg-[#efe9dc] dark:bg-[#23272e] border border-[#c4b8a1]/38 dark:border-[#343a44] rounded"
                       >
                         <option value="CODE128">Code 128 (Any text / SKU)</option>
                         <option value="EAN13">EAN-13 (12–13 digits)</option>
@@ -2406,7 +2406,7 @@ export function WrapDesignView({
                   )}
 
                   {livePreview.warning && (
-                    <p className="text-[10px] text-[#b45309]">{livePreview.warning}</p>
+                    <p className="text-[10px] text-[#b45309] dark:text-[#fcd34d]">{livePreview.warning}</p>
                   )}
 
                   <div className="space-y-2">
@@ -2419,7 +2419,7 @@ export function WrapDesignView({
                     />
                     <div className="space-y-1">
                       <div className="flex items-center justify-between">
-                        <span className="text-[11px] font-medium text-[#574e41]">Backdrop</span>
+                        <span className="text-[11px] font-medium text-[#574e41] dark:text-[#ece8e0]">Backdrop</span>
                         <button
                           type="button"
                           onClick={() =>
@@ -2427,7 +2427,7 @@ export function WrapDesignView({
                               bgColor: meta.bgColor === 'transparent' ? '#FFFFFF' : 'transparent',
                             })
                           }
-                          className="text-[10px] font-medium text-[#5d4d38] hover:underline cursor-pointer"
+                          className="text-[10px] font-medium text-[#5d4d38] dark:text-[#f0c78c] hover:underline cursor-pointer"
                         >
                           {meta.bgColor === 'transparent' ? 'Use Solid White' : 'Make Transparent'}
                         </button>
@@ -2448,7 +2448,7 @@ export function WrapDesignView({
 
             <div className="grid grid-cols-3 gap-2">
               <label className="block">
-                <span className="text-[11px] font-medium text-[#574e41]">X (mm)</span>
+                <span className="text-[11px] font-medium text-[#574e41] dark:text-[#ece8e0]">X (mm)</span>
                 <input
                   type="number"
                   step={1}
@@ -2457,11 +2457,11 @@ export function WrapDesignView({
                     const v = parseFloat(e.target.value);
                     if (!Number.isNaN(v)) updateElement(selectedEl.id, { x: v });
                   }}
-                  className="mt-1 w-full h-8 px-2 text-xs font-mono tabular-nums bg-[#efe9dc] border border-[#c4b8a1]/38 rounded"
+                  className="mt-1 w-full h-8 px-2 text-xs font-mono tabular-nums bg-[#efe9dc] dark:bg-[#23272e] border border-[#c4b8a1]/38 dark:border-[#343a44] rounded"
                 />
               </label>
               <label className="block">
-                <span className="text-[11px] font-medium text-[#574e41]">Y (mm)</span>
+                <span className="text-[11px] font-medium text-[#574e41] dark:text-[#ece8e0]">Y (mm)</span>
                 <input
                   type="number"
                   step={1}
@@ -2470,11 +2470,11 @@ export function WrapDesignView({
                     const v = parseFloat(e.target.value);
                     if (!Number.isNaN(v)) updateElement(selectedEl.id, { y: v });
                   }}
-                  className="mt-1 w-full h-8 px-2 text-xs font-mono tabular-nums bg-[#efe9dc] border border-[#c4b8a1]/38 rounded"
+                  className="mt-1 w-full h-8 px-2 text-xs font-mono tabular-nums bg-[#efe9dc] dark:bg-[#23272e] border border-[#c4b8a1]/38 dark:border-[#343a44] rounded"
                 />
               </label>
               <label className="block">
-                <span className="text-[11px] font-medium text-[#574e41]">Rot (°)</span>
+                <span className="text-[11px] font-medium text-[#574e41] dark:text-[#ece8e0]">Rot (°)</span>
                 <input
                   type="number"
                   step={15}
@@ -2483,13 +2483,13 @@ export function WrapDesignView({
                     const v = parseFloat(e.target.value);
                     if (!Number.isNaN(v)) updateElement(selectedEl.id, { rotation: v });
                   }}
-                  className="mt-1 w-full h-8 px-2 text-xs font-mono tabular-nums bg-[#efe9dc] border border-[#c4b8a1]/38 rounded"
+                  className="mt-1 w-full h-8 px-2 text-xs font-mono tabular-nums bg-[#efe9dc] dark:bg-[#23272e] border border-[#c4b8a1]/38 dark:border-[#343a44] rounded"
                 />
               </label>
             </div>
 
             <label className="block">
-              <div className="flex items-center justify-between text-[11px] text-[#574e41] mb-1">
+              <div className="flex items-center justify-between text-[11px] text-[#574e41] dark:text-[#ece8e0] mb-1">
                 <span>
                   {selectedEl.kind === 'rect' || selectedEl.kind === 'ellipse'
                     ? 'Fill Opacity'
@@ -2508,7 +2508,7 @@ export function WrapDesignView({
                 onChange={(e) =>
                   updateElement(selectedEl.id, { opacity: parseFloat(e.target.value) })
                 }
-                className="w-full accent-[#5d4d38] cursor-pointer"
+                className="w-full accent-[#5d4d38] dark:accent-[#c99a5b] cursor-pointer"
               />
             </label>
 
@@ -2553,18 +2553,18 @@ export function WrapDesignView({
                 { key: 'hueRotate', label: 'Hue', min: -180, max: 180, unit: '°' },
               ];
               return (
-                <div className="pt-2.5 border-t border-[#c4b8a1]/25 space-y-2.5">
+                <div className="pt-2.5 border-t border-[#c4b8a1]/25 dark:border-[#2d323b] space-y-2.5">
                   {selectedEl.isSvg && !selectedEl.codeMeta && (
                     <div>
                       <div className="flex items-center justify-between mb-1">
-                        <span className="text-[11px] font-semibold text-[#4d453a]">
+                        <span className="text-[11px] font-semibold text-[#4d453a] dark:text-[#f2f0ec]">
                           SVG Ink Color
                         </span>
                         {selectedEl.svgTint && (
                           <button
                             type="button"
                             onClick={() => applySvgInk(undefined)}
-                            className="text-[10px] text-[#4e402e] hover:underline cursor-pointer"
+                            className="text-[10px] text-[#4e402e] dark:text-[#f5f2ec] hover:underline cursor-pointer"
                           >
                             Original
                           </button>
@@ -2580,7 +2580,7 @@ export function WrapDesignView({
                   )}
 
                   <div className="flex items-center justify-between">
-                    <span className="text-[11px] font-semibold text-[#4d453a]">
+                    <span className="text-[11px] font-semibold text-[#4d453a] dark:text-[#f2f0ec]">
                       Image Adjustments
                     </span>
                     {hasActiveImageAdjustments(adj) && (
@@ -2591,7 +2591,7 @@ export function WrapDesignView({
                             imageAdjustments: { ...DEFAULT_IMAGE_ADJUSTMENTS },
                           })
                         }
-                        className="inline-flex items-center gap-1 text-[10px] font-medium text-[#4e402e] hover:text-[#252019] cursor-pointer"
+                        className="inline-flex items-center gap-1 text-[10px] font-medium text-[#4e402e] dark:text-[#f5f2ec] hover:text-[#252019] dark:hover:text-white cursor-pointer"
                       >
                         <RotateCcw className="w-3 h-3" />
                         <span>Reset</span>
@@ -2602,7 +2602,7 @@ export function WrapDesignView({
                   <div className="space-y-1.5">
                     {sliders.map((s) => (
                       <label key={s.key} className="block">
-                        <div className="flex items-center justify-between text-[11px] text-[#574e41]">
+                        <div className="flex items-center justify-between text-[11px] text-[#574e41] dark:text-[#ece8e0]">
                           <span>{s.label}</span>
                           <span className="font-mono tabular-nums text-[10px]">
                             {adj[s.key] > 0 ? `+${adj[s.key]}` : adj[s.key]}
@@ -2616,7 +2616,7 @@ export function WrapDesignView({
                           step={1}
                           value={adj[s.key]}
                           onChange={(e) => setAdj(s.key, parseInt(e.target.value, 10))}
-                          className="w-full accent-[#5d4d38] cursor-pointer h-1.5"
+                          className="w-full accent-[#5d4d38] dark:accent-[#c99a5b] cursor-pointer h-1.5"
                         />
                       </label>
                     ))}
@@ -2627,7 +2627,7 @@ export function WrapDesignView({
             </div>
           </CollapsiblePanel>
         ) : (
-          <div className="px-4 py-3 text-xs text-[#6b6152]">
+          <div className="px-4 py-3 text-xs text-[#6b6152] dark:text-[#d8d4cc]">
             Click any element on the UV artboard to adjust copy, transform, or snap to a face.
           </div>
         )}
@@ -2649,7 +2649,7 @@ export function WrapDesignView({
                   updateDesign((prev) => ({ ...prev, elements: [] }));
                   setSelectedId(null);
                 }}
-                className="text-[11px] text-[#6b6152] hover:text-red-600 cursor-pointer"
+                className="text-[11px] text-[#6b6152] dark:text-[#d8d4cc] hover:text-red-600 cursor-pointer"
               >
                 Clear All
               </button>
@@ -2657,7 +2657,7 @@ export function WrapDesignView({
           }
         >
           {design.elements.length === 0 ? (
-            <p className="text-[11px] text-[#6b6152]">
+            <p className="text-[11px] text-[#6b6152] dark:text-[#d8d4cc]">
               No artwork placed on {layout.partCode} yet. Add text, upload a logo, or load a sample brand layout.
             </p>
           ) : (
@@ -2665,15 +2665,15 @@ export function WrapDesignView({
               {[...design.elements].reverse().map((el, displayIdx) => (
                 <React.Fragment key={el.id}>
                   {dragLayerIdx !== null && dropLayerSlot === displayIdx && dragLayerIdx !== displayIdx && (
-                    <div className="h-0.5 rounded-full bg-[#5d4d38] mx-1" />
+                    <div className="h-0.5 rounded-full bg-[#5d4d38] dark:bg-[#8a6534] mx-1" />
                   )}
                   <div
                     data-layer-row={displayIdx}
                     onClick={() => setSelectedId(el.id)}
                     className={`w-full px-1.5 py-1.5 rounded-lg border text-left text-xs flex items-center justify-between gap-1 cursor-pointer select-none transition-opacity ${
                       selectedId === el.id
-                        ? 'bg-[#efe9dc] border-[#4d453a]/55 text-[#252019]'
-                        : 'bg-[#f4efe4]/90 border-[#c4b8a1]/38 text-[#4d453a] hover:bg-[#dcd2be]'
+                        ? 'bg-[#efe9dc] dark:bg-[#23272e] border-[#4d453a]/55 dark:border-[#c99a5b]/70 text-[#252019] dark:text-white'
+                        : 'bg-[#f4efe4]/90 dark:bg-[#1f2329]/92 border-[#c4b8a1]/38 dark:border-[#343a44] text-[#4d453a] dark:text-[#f2f0ec] hover:bg-[#dcd2be] dark:hover:bg-[#343a44]'
                     } ${el.hidden ? 'opacity-50' : ''} ${dragLayerIdx === displayIdx ? 'opacity-45 ring-1 ring-[#5d4d38]' : ''}`}
                   >
                     <button
@@ -2681,7 +2681,7 @@ export function WrapDesignView({
                       onPointerDown={(e) => startLayerDrag(displayIdx, e)}
                       aria-label="Drag to reorder layer"
                       title="Drag to reorder"
-                      className="p-0.5 text-[#8a7d6a] hover:text-[#252019] cursor-grab active:cursor-grabbing touch-none shrink-0"
+                      className="p-0.5 text-[#8a7d6a] dark:text-[#c8c4bc] hover:text-[#252019] dark:hover:text-white cursor-grab active:cursor-grabbing touch-none shrink-0"
                     >
                       <GripVertical className="w-3.5 h-3.5" />
                     </button>
@@ -2695,7 +2695,7 @@ export function WrapDesignView({
                         updateElement(el.id, { locked: !el.locked });
                       }}
                       title={el.locked ? 'Unlock layer' : 'Lock layer'}
-                      className="p-0.5 text-[#736858] hover:text-[#252019] cursor-pointer"
+                      className="p-0.5 text-[#736858] dark:text-[#d4d0c8] hover:text-[#252019] dark:hover:text-white cursor-pointer"
                     >
                       {el.locked ? <Lock className="w-3 h-3" /> : <Unlock className="w-3 h-3 opacity-50" />}
                     </button>
@@ -2706,7 +2706,7 @@ export function WrapDesignView({
                         updateElement(el.id, { hidden: !el.hidden });
                       }}
                       title={el.hidden ? 'Show layer' : 'Hide layer'}
-                      className="p-0.5 text-[#736858] hover:text-[#252019] cursor-pointer"
+                      className="p-0.5 text-[#736858] dark:text-[#d4d0c8] hover:text-[#252019] dark:hover:text-white cursor-pointer"
                     >
                       {el.hidden ? <EyeOff className="w-3 h-3" /> : <Eye className="w-3 h-3 opacity-60" />}
                     </button>
@@ -2714,7 +2714,7 @@ export function WrapDesignView({
                 </React.Fragment>
               ))}
               {dragLayerIdx !== null && dropLayerSlot === design.elements.length && (
-                <div className="h-0.5 rounded-full bg-[#5d4d38] mx-1" />
+                <div className="h-0.5 rounded-full bg-[#5d4d38] dark:bg-[#8a6534] mx-1" />
               )}
             </div>
           )}
@@ -2728,25 +2728,25 @@ export function WrapDesignView({
         {/* Toolbar */}
         <div className="pdf-mint-pill rounded-[14px] px-2 sm:px-3.5 py-1 sm:py-1.5 flex items-center justify-between gap-1.5 sm:gap-3 shrink-0 overflow-x-auto no-scrollbar mx-auto max-w-full w-full lg:w-auto">
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-            <span className="hidden sm:inline text-xs font-semibold text-[#252019]">
+            <span className="hidden sm:inline text-xs font-semibold text-[#252019] dark:text-white">
               {layout.title}
             </span>
-            <span className="hidden sm:inline text-[#c4b8a1]/60">·</span>
-            <span className="text-[11px] sm:text-xs font-mono font-semibold sm:font-normal text-[#252019] sm:text-[#6b6152] tabular-nums">
+            <span className="hidden sm:inline text-[#c4b8a1]/60 dark:text-[#8c929e]/75">·</span>
+            <span className="text-[11px] sm:text-xs font-mono font-semibold sm:font-normal text-[#252019] dark:text-white sm:text-[#6b6152] tabular-nums">
               <span className="sm:hidden">{layout.partCode}</span>
               <span className="hidden sm:inline">UV Map ({layout.partCode})</span>
             </span>
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            <div className="inline-flex items-center border border-[#c4b8a1]/42 rounded-lg bg-[#f4efe4]/90">
+            <div className="inline-flex items-center border border-[#c4b8a1]/42 dark:border-[#383e48] rounded-lg bg-[#f4efe4]/90 dark:bg-[#1f2329]/92">
               <button
                 type="button"
                 onClick={handleUndo}
                 disabled={undoStack.length === 0}
                 title="Undo (Ctrl+Z)"
                 aria-label="Undo"
-                className="p-1.5 text-[#4d453a] hover:text-[#252019] hover:bg-[#dcd2be] disabled:opacity-35 cursor-pointer"
+                className="p-1.5 text-[#4d453a] dark:text-[#f2f0ec] hover:text-[#252019] dark:hover:text-white hover:bg-[#dcd2be] dark:hover:bg-[#343a44] disabled:opacity-35 cursor-pointer"
               >
                 <Undo2 className="w-3.5 h-3.5" />
               </button>
@@ -2756,7 +2756,7 @@ export function WrapDesignView({
                 disabled={redoStack.length === 0}
                 title="Redo (Ctrl+Shift+Z)"
                 aria-label="Redo"
-                className="p-1.5 text-[#4d453a] hover:text-[#252019] hover:bg-[#dcd2be] disabled:opacity-35 cursor-pointer border-l border-[#c4b8a1]/30"
+                className="p-1.5 text-[#4d453a] dark:text-[#f2f0ec] hover:text-[#252019] dark:hover:text-white hover:bg-[#dcd2be] dark:hover:bg-[#343a44] disabled:opacity-35 cursor-pointer border-l border-[#c4b8a1]/30 dark:border-[#323842]"
               >
                 <Redo2 className="w-3.5 h-3.5" />
               </button>
@@ -2767,8 +2767,8 @@ export function WrapDesignView({
               onClick={() => setShowGuides((v) => !v)}
               className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-lg border cursor-pointer whitespace-nowrap ${
                 showGuides
-                  ? 'bg-[#efe9dc] border-[#4d453a]/45 text-[#252019]'
-                  : 'bg-[#f4efe4]/88 border-[#c4b8a1]/38 text-[#4d453a] hover:bg-[#dcd2be]'
+                  ? 'bg-[#efe9dc] dark:bg-[#23272e] border-[#4d453a]/45 dark:border-[#c99a5b]/60 text-[#252019] dark:text-white'
+                  : 'bg-[#f4efe4]/88 dark:bg-[#1f2329]/90 border-[#c4b8a1]/38 dark:border-[#343a44] text-[#4d453a] dark:text-[#f2f0ec] hover:bg-[#dcd2be] dark:hover:bg-[#343a44]'
               }`}
             >
               {showGuides ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
@@ -2782,8 +2782,8 @@ export function WrapDesignView({
               title="Highlight areas hidden after box assembly (turn-in flaps, dust flaps, glue tabs)"
               className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-lg border cursor-pointer whitespace-nowrap ${
                 showShadowZones
-                  ? 'bg-[#fef3c7]/90 border-[#b45309]/45 text-[#78350f]'
-                  : 'bg-[#f4efe4]/88 border-[#c4b8a1]/38 text-[#4d453a] hover:bg-[#dcd2be]'
+                  ? 'bg-[#fef3c7]/90 dark:bg-[#422a0a]/92 border-[#b45309]/45 dark:border-[#d97706]/60 text-[#78350f] dark:text-[#fde68a]'
+                  : 'bg-[#f4efe4]/88 dark:bg-[#1f2329]/90 border-[#c4b8a1]/38 dark:border-[#343a44] text-[#4d453a] dark:text-[#f2f0ec] hover:bg-[#dcd2be] dark:hover:bg-[#343a44]'
               }`}
             >
               <ShieldAlert className="w-3.5 h-3.5" />
@@ -2791,7 +2791,7 @@ export function WrapDesignView({
               <span className="sm:hidden">Shadow</span>
             </button>
 
-            <div className="inline-flex items-center border border-[#c4b8a1]/42 rounded-lg bg-[#f4efe4]/90">
+            <div className="inline-flex items-center border border-[#c4b8a1]/42 dark:border-[#383e48] rounded-lg bg-[#f4efe4]/90 dark:bg-[#1f2329]/92">
               <button
                 type="button"
                 onClick={() =>
@@ -2802,12 +2802,12 @@ export function WrapDesignView({
                     h: p.h * 1.25,
                   }))
                 }
-                className="p-1.5 text-[#4d453a] hover:text-[#252019] hover:bg-[#dcd2be] cursor-pointer"
+                className="p-1.5 text-[#4d453a] dark:text-[#f2f0ec] hover:text-[#252019] dark:hover:text-white hover:bg-[#dcd2be] dark:hover:bg-[#343a44] cursor-pointer"
                 aria-label="Zoom out"
               >
                 <Minus className="w-3.5 h-3.5" />
               </button>
-              <span className="px-2 text-xs font-mono tabular-nums text-[#383127] border-x border-[#c4b8a1]/30">
+              <span className="px-2 text-xs font-mono tabular-nums text-[#383127] dark:text-white border-x border-[#c4b8a1]/30 dark:border-[#323842]">
                 {zoomPercent}%
               </span>
               <button
@@ -2820,7 +2820,7 @@ export function WrapDesignView({
                     h: p.h * 0.8,
                   }))
                 }
-                className="p-1.5 text-[#4d453a] hover:text-[#252019] hover:bg-[#dcd2be] cursor-pointer"
+                className="p-1.5 text-[#4d453a] dark:text-[#f2f0ec] hover:text-[#252019] dark:hover:text-white hover:bg-[#dcd2be] dark:hover:bg-[#343a44] cursor-pointer"
                 aria-label="Zoom in"
               >
                 <Plus className="w-3.5 h-3.5" />
@@ -2828,7 +2828,7 @@ export function WrapDesignView({
               <button
                 type="button"
                 onClick={fitToCanvas}
-                className="p-1.5 text-[#4d453a] hover:text-[#252019] hover:bg-[#dcd2be] border-l border-[#c4b8a1]/30 cursor-pointer"
+                className="p-1.5 text-[#4d453a] dark:text-[#f2f0ec] hover:text-[#252019] dark:hover:text-white hover:bg-[#dcd2be] dark:hover:bg-[#343a44] border-l border-[#c4b8a1]/30 dark:border-[#323842] cursor-pointer"
                 aria-label="Fit UV map"
               >
                 <Maximize2 className="w-3.5 h-3.5" />
@@ -2838,7 +2838,7 @@ export function WrapDesignView({
             <button
               type="button"
               onClick={handleExportUvPng}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium text-[#383127] bg-[#f4efe4]/90 hover:bg-[#dcd2be] border border-[#c4b8a1]/42 rounded-lg cursor-pointer whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium text-[#383127] dark:text-white bg-[#f4efe4]/90 dark:bg-[#1f2329]/92 hover:bg-[#dcd2be] dark:hover:bg-[#343a44] border border-[#c4b8a1]/42 dark:border-[#383e48] rounded-lg cursor-pointer whitespace-nowrap"
             >
               <Download className="w-3.5 h-3.5" />
               <span className="hidden md:inline">Export UV PNG</span>
@@ -2849,9 +2849,9 @@ export function WrapDesignView({
               <button
                 type="button"
                 onClick={onExportWrapPdf}
-                className="inline-flex items-center gap-1.5 px-2 sm:px-2.5 py-1 text-xs font-medium text-[#332d24] bg-[#f4efe4]/90 hover:bg-[#dcd2be] border border-[#c4b8a1]/42 rounded-lg cursor-pointer whitespace-nowrap"
+                className="inline-flex items-center gap-1.5 px-2 sm:px-2.5 py-1 text-xs font-medium text-[#332d24] dark:text-white bg-[#f4efe4]/90 dark:bg-[#1f2329]/92 hover:bg-[#dcd2be] dark:hover:bg-[#343a44] border border-[#c4b8a1]/42 dark:border-[#383e48] rounded-lg cursor-pointer whitespace-nowrap"
               >
-                <FileDown className="w-3.5 h-3.5 text-[#4e402e]" />
+                <FileDown className="w-3.5 h-3.5 text-[#4e402e] dark:text-[#f5f2ec]" />
                 <span className="hidden md:inline">Export Print PDF</span>
                 <span className="md:hidden">PDF</span>
               </button>
@@ -2860,7 +2860,7 @@ export function WrapDesignView({
             <button
               type="button"
               onClick={onOpen3DPreview}
-              className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1 text-xs font-semibold text-white bg-[#5d4d38] hover:bg-[#493c2b] rounded-lg cursor-pointer whitespace-nowrap shadow-xs transition-colors"
+              className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1 text-xs font-semibold text-white bg-[#5d4d38] dark:bg-[#8a6534] hover:bg-[#493c2b] dark:hover:bg-[#9f753e] rounded-lg cursor-pointer whitespace-nowrap shadow-xs transition-colors"
             >
               <Box className="w-3.5 h-3.5" />
               <span className="hidden sm:inline">Preview on 3D Box</span>
@@ -2875,13 +2875,13 @@ export function WrapDesignView({
           className="flex-1 min-h-0 relative overflow-hidden bg-[#2f2a22] rounded-xl lg:rounded-none select-none touch-none"
         >
           {isSamplingColor && (
-            <div className="absolute top-3 left-1/2 -translate-x-1/2 z-30 flex items-center gap-2.5 px-3 py-1.5 rounded-full bg-[#faf7f0]/95 backdrop-blur-sm border border-[#5d4d38] shadow-lg text-xs text-[#252019]">
-              <Pipette className="w-3.5 h-3.5 text-[#5d4d38]" aria-hidden="true" />
+            <div className="absolute top-3 left-1/2 -translate-x-1/2 z-30 flex items-center gap-2.5 px-3 py-1.5 rounded-full bg-[#faf7f0]/95 dark:bg-[#181a1d]/95 backdrop-blur-sm border border-[#5d4d38] dark:border-[#c99a5b] shadow-lg text-xs text-[#252019] dark:text-white">
+              <Pipette className="w-3.5 h-3.5 text-[#5d4d38] dark:text-[#f0c78c]" aria-hidden="true" />
               <span className="font-semibold">Click wrap artwork to sample color</span>
               {hoveredSampleHex && (
-                <span className="inline-flex items-center gap-1.5 font-mono text-[11px] px-1.5 py-0.5 rounded bg-[#ebe4d5]">
+                <span className="inline-flex items-center gap-1.5 font-mono text-[11px] px-1.5 py-0.5 rounded bg-[#ebe4d5] dark:bg-[#262b33]">
                   <span
-                    className="w-3 h-3 rounded-sm border border-black/20"
+                    className="w-3 h-3 rounded-sm border border-black/20 dark:border-white/25"
                     style={{ backgroundColor: hoveredSampleHex }}
                   />
                   {hoveredSampleHex}
@@ -2890,7 +2890,7 @@ export function WrapDesignView({
               <button
                 type="button"
                 onClick={cancelColorSample}
-                className="ml-1 px-2 py-0.5 rounded-md bg-[#ebe4d5] hover:bg-[#dcd2be] text-[11px] font-medium cursor-pointer"
+                className="ml-1 px-2 py-0.5 rounded-md bg-[#ebe4d5] dark:bg-[#262b33] hover:bg-[#dcd2be] dark:hover:bg-[#343a44] text-[11px] font-medium cursor-pointer"
               >
                 Cancel
               </button>
@@ -3658,27 +3658,27 @@ export function WrapDesignView({
           </svg>
 
           {/* Bottom-left Legend Strip shifted clear of bottom hamburger menu */}
-          <div className="hidden sm:flex absolute bottom-16 left-3 pdf-bottom-bar rounded-[5px] px-3 py-1.5 text-[11px] text-[#4d453a] items-center gap-3 pointer-events-none">
+          <div className="hidden sm:flex absolute bottom-16 left-3 pdf-bottom-bar rounded-[5px] px-3 py-1.5 text-[11px] text-[#4d453a] dark:text-[#f2f0ec] items-center gap-3 pointer-events-none">
             <span>Amber: Wrap Cut</span>
-            <span className="text-[#c4b8a1]/60">·</span>
+            <span className="text-[#c4b8a1]/60 dark:text-[#8c929e]/75">·</span>
             <span>Blue: Fold Crease</span>
-            <span className="text-[#c4b8a1]/60">·</span>
+            <span className="text-[#c4b8a1]/60 dark:text-[#8c929e]/75">·</span>
             <span>Magenta: Print Bleed</span>
             {showShadowZones && (
               <>
-                <span className="text-[#c4b8a1]/60">·</span>
-                <span className="text-[#92400e] font-medium">Hatched: Hidden After Assembly</span>
+                <span className="text-[#c4b8a1]/60 dark:text-[#8c929e]/75">·</span>
+                <span className="text-[#92400e] dark:text-[#fde68a] font-medium">Hatched: Hidden After Assembly</span>
               </>
             )}
           </div>
 
           {/* Mobile Quick Floating Actions Pill when an element is selected */}
           {selectedEl && !mobileSheetOpen && (
-            <div className="lg:hidden absolute bottom-2.5 left-1/2 -translate-x-1/2 z-20 flex items-center gap-1 px-2 py-1 rounded-full bg-[#faf7f0]/95 backdrop-blur-sm border border-[#c4b8a1] shadow-[0_8px_24px_rgba(37,32,25,0.28)]">
+            <div className="lg:hidden absolute bottom-2.5 left-1/2 -translate-x-1/2 z-20 flex items-center gap-1 px-2 py-1 rounded-full bg-[#faf7f0]/95 dark:bg-[#181a1d]/95 backdrop-blur-sm border border-[#c4b8a1] dark:border-[#3d4450] shadow-[0_8px_24px_rgba(37,32,25,0.28)]">
               <button
                 type="button"
                 onClick={() => openMobileTab('edit')}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-[#5d4d38] text-[#faf6ed] cursor-pointer whitespace-nowrap"
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-[#5d4d38] dark:bg-[#8a6534] text-[#faf6ed] cursor-pointer whitespace-nowrap"
               >
                 <SlidersHorizontal className="w-3 h-3" />
                 <span>Edit</span>
@@ -3697,7 +3697,7 @@ export function WrapDesignView({
                   setSelectedId(dup.id);
                 }}
                 aria-label="Duplicate selected element"
-                className="p-1.5 rounded-full text-[#4d453a] hover:bg-[#dcd2be] cursor-pointer"
+                className="p-1.5 rounded-full text-[#4d453a] dark:text-[#f2f0ec] hover:bg-[#dcd2be] dark:hover:bg-[#343a44] cursor-pointer"
               >
                 <Copy className="w-3.5 h-3.5" />
               </button>
@@ -3705,7 +3705,7 @@ export function WrapDesignView({
                 type="button"
                 onClick={() => updateElement(selectedEl.id, { locked: !selectedEl.locked })}
                 aria-label={selectedEl.locked ? 'Unlock element' : 'Lock element'}
-                className="p-1.5 rounded-full text-[#4d453a] hover:bg-[#dcd2be] cursor-pointer"
+                className="p-1.5 rounded-full text-[#4d453a] dark:text-[#f2f0ec] hover:bg-[#dcd2be] dark:hover:bg-[#343a44] cursor-pointer"
               >
                 {selectedEl.locked ? <Lock className="w-3.5 h-3.5" /> : <Unlock className="w-3.5 h-3.5" />}
               </button>
@@ -3722,7 +3722,7 @@ export function WrapDesignView({
                   setSelectedId(null);
                 }}
                 aria-label="Delete selected element"
-                className="p-1.5 rounded-full text-[#9b2c2c] hover:bg-[#fee2e2] cursor-pointer"
+                className="p-1.5 rounded-full text-[#9b2c2c] dark:text-[#ff9c9c] hover:bg-[#fee2e2] dark:hover:bg-[#522020] cursor-pointer"
               >
                 <Trash2 className="w-3.5 h-3.5" />
               </button>
@@ -3733,7 +3733,7 @@ export function WrapDesignView({
         {/* Thumb-Reachable Mobile Studio Bar (cleared above bottom hamburger menu) */}
         <nav
           aria-label="Wrap Studio tools"
-          className="lg:hidden shrink-0 mb-14 grid grid-cols-5 gap-1 p-1 rounded-xl bg-[#ebe4d5]/95 border border-[#c4b8a1] shadow-[0_2px_10px_rgba(37,32,25,0.08)]"
+          className="lg:hidden shrink-0 mb-14 grid grid-cols-5 gap-1 p-1 rounded-xl bg-[#ebe4d5]/95 dark:bg-[#262b33]/95 border border-[#c4b8a1] dark:border-[#3d4450] shadow-[0_2px_10px_rgba(37,32,25,0.08)]"
         >
           {mobileTabs.map((t) => {
             const active = mobileSheetOpen && mobileTab === t.id;
@@ -3745,10 +3745,10 @@ export function WrapDesignView({
                 onClick={() => openMobileTab(t.id)}
                 className={`relative flex flex-col items-center justify-center gap-0.5 py-1.5 px-1 rounded-lg text-[10px] font-semibold transition-colors cursor-pointer ${
                   active
-                    ? 'bg-[#5d4d38] text-[#faf6ed] shadow-xs'
+                    ? 'bg-[#5d4d38] dark:bg-[#8a6534] text-[#faf6ed] shadow-xs'
                     : highlightEdit
-                      ? 'bg-[#dfd5c2] text-[#252019] ring-1 ring-[#b7791f]/45'
-                      : 'text-[#5b5246] hover:bg-[#dcd2be]/70 hover:text-[#252019]'
+                      ? 'bg-[#dfd5c2] dark:bg-[#313742] text-[#252019] dark:text-white ring-1 ring-[#b7791f]/45'
+                      : 'text-[#5b5246] dark:text-[#e8e5de] hover:bg-[#dcd2be]/70 dark:hover:bg-[#343a44]/80 hover:text-[#252019] dark:hover:text-white'
                 }`}
               >
                 <span className="relative flex items-center justify-center">
@@ -3756,7 +3756,7 @@ export function WrapDesignView({
                   {typeof t.badge === 'number' && (
                     <span
                       className={`absolute -top-1.5 -right-2.5 min-w-[14px] h-[14px] px-0.5 rounded-full text-[9px] font-mono leading-[14px] text-center tabular-nums ${
-                        active ? 'bg-[#faf6ed] text-[#5d4d38]' : 'bg-[#5d4d38] text-[#faf6ed]'
+                        active ? 'bg-[#faf6ed] dark:bg-[#181a1d] text-[#5d4d38] dark:text-[#f0c78c]' : 'bg-[#5d4d38] dark:bg-[#8a6534] text-[#faf6ed]'
                       }`}
                     >
                       {t.badge}
@@ -3765,7 +3765,7 @@ export function WrapDesignView({
                   {t.badge === true && (
                     <span
                       className={`absolute -top-0.5 -right-1.5 w-2 h-2 rounded-full ${
-                        active ? 'bg-[#f4d58d]' : 'bg-[#b7791f]'
+                        active ? 'bg-[#f4d58d] dark:bg-[#5c400e]' : 'bg-[#b7791f]'
                       }`}
                     />
                   )}

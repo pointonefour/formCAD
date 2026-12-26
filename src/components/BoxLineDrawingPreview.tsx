@@ -352,13 +352,13 @@ export function BoxLineDrawingPreview({ params }: BoxLineDrawingPreviewProps) {
   }, [params, simProgress]);
 
   return (
-    <div className="w-full md:w-[248px] shrink-0 bg-[#f4f8f1] border border-[#c4b8a1]/45 rounded-lg p-2.5 flex flex-col gap-2">
-      <div className="flex items-center justify-between text-[10px] font-mono uppercase tracking-wide text-[#6b6152]">
+    <div className="w-full md:w-[248px] shrink-0 bg-[#f4f8f1] dark:bg-[#1f2226] border border-[#c4b8a1]/45 dark:border-[#323842] rounded-lg p-2.5 flex flex-col gap-2">
+      <div className="flex items-center justify-between text-[10px] font-mono uppercase tracking-wide text-[#6b6152] dark:text-[#d0ccc4]">
         <span>Ortho Preview</span>
-        <span className="text-[#252019] font-semibold normal-case">{maxOpenLabel}</span>
+        <span className="text-[#252019] dark:text-white font-semibold normal-case">{maxOpenLabel}</span>
       </div>
 
-      <div className="w-full h-[126px] rounded bg-[#fdfbf7] border border-[#c4b8a1]/25 overflow-hidden flex items-center justify-center pointer-events-none select-none">
+      <div className="w-full h-[126px] rounded bg-[#fdfbf7] border border-[#c4b8a1]/25 dark:border-[#3f4550] overflow-hidden flex items-center justify-center pointer-events-none select-none">
         <svg
           viewBox={viewBox}
           preserveAspectRatio="xMidYMid meet"
@@ -394,7 +394,7 @@ export function BoxLineDrawingPreview({ params }: BoxLineDrawingPreviewProps) {
       </div>
 
       <div className="flex items-center gap-2">
-        <span className="text-[10px] font-medium text-[#6b6152] shrink-0">Open</span>
+        <span className="text-[10px] font-medium text-[#6b6152] dark:text-[#d4d0c8] shrink-0">Open</span>
         <input
           type="range"
           min={0}
@@ -403,9 +403,9 @@ export function BoxLineDrawingPreview({ params }: BoxLineDrawingPreviewProps) {
           value={simProgress}
           onChange={(e) => setSimProgress(Number(e.target.value))}
           aria-label="Preview open to close simulation"
-          className="flex-1 accent-[#5d4d38] cursor-pointer h-1.5"
+          className="flex-1 accent-[#5d4d38] dark:accent-[#c99a5b] cursor-pointer h-1.5"
         />
-        <span className="text-[10px] font-medium text-[#6b6152] shrink-0">Close</span>
+        <span className="text-[10px] font-medium text-[#6b6152] dark:text-[#d4d0c8] shrink-0">Close</span>
       </div>
     </div>
   );

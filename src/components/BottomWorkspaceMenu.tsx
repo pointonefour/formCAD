@@ -29,12 +29,12 @@ export function BottomWorkspaceMenu({
       className="fixed bottom-0 inset-x-0 z-30 h-44 pointer-events-none flex items-end justify-center pb-[max(0.85rem,env(safe-area-inset-bottom))]"
       style={{
         background:
-          'linear-gradient(to top, rgba(243, 238, 227, 0.90) 0%, rgba(243, 238, 227, 0.72) 16%, rgba(243, 238, 227, 0.46) 36%, rgba(243, 238, 227, 0.22) 58%, rgba(243, 238, 227, 0.07) 80%, rgba(243, 238, 227, 0) 100%)',
+          'linear-gradient(to top, rgba(var(--fc-canvas-rgb), 0.90) 0%, rgba(var(--fc-canvas-rgb), 0.72) 16%, rgba(var(--fc-canvas-rgb), 0.46) 36%, rgba(var(--fc-canvas-rgb), 0.22) 58%, rgba(var(--fc-canvas-rgb), 0.07) 80%, rgba(var(--fc-canvas-rgb), 0) 100%)',
       }}
     >
       <nav
         aria-label="Workbench navigation"
-        className="pointer-events-auto inline-flex items-center gap-1 p-1.5 rounded-full border border-[#6a5c47]/45 backdrop-blur-md shadow-[0_14px_34px_-12px_rgba(24,20,16,0.5)] max-w-[calc(100vw-24px)]"
+        className="pointer-events-auto inline-flex items-center gap-1 p-1.5 rounded-full border border-[#6a5c47]/45 dark:border-[#3c414b]/75 backdrop-blur-md shadow-[0_14px_34px_-12px_rgba(24,20,16,0.5)] max-w-[calc(100vw-24px)]"
         style={{
           background:
             'linear-gradient(125deg, rgba(40, 34, 27, 0.94) 0%, rgba(58, 49, 38, 0.92) 48%, rgba(30, 26, 21, 0.96) 100%)',

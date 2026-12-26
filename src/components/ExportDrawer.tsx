@@ -33,6 +33,8 @@ import { formatDim } from '../engine/presets';
 import { sanitizeFileBaseName } from '../engine/projectFile';
 import { loadInitialStudioSettings } from './StudioSceneControls';
 import { CompartmentExportSheet, ExportFormat } from './ExportModal';
+import { useAppSettings } from '../utils/appSettings';
+import { saveBlobWithLocation } from '../utils/fileLocationManager';
 
 export type ExportPresetId = 'print' | 'cutter' | 'cad' | '3d';
 
@@ -107,9 +109,16 @@ const PRESET_DEFS: Array<{
   },
 ];
 
-function buildDefaultBaseName(params: BoxParams, target: 'box' | 'compartment'): string {
+function buildDefaultBaseName(
+  params: BoxParams,
+  target: 'box' | 'compartment',
+  includeDims = false
+): string {
   const base = sanitizeFileBaseName(params.partName, 'Untitled Box');
-  return target === 'compartment' ? `${base} - Insert` : base;
+  const dimsSuffix = includeDims
+    ? `-${Math.round(params.length)}x${Math.round(params.width)}x${Math.round(params.height)}${params.unit}`
+    : '';
+  return target === 'compartment' ? `${base}${dimsSuffix} - Insert` : `${base}${dimsSuffix}`;
 }
 
 function formatExportFileName(baseName: string, format: ExportFormat, fallbackBase: string): string {
@@ -117,16 +126,14 @@ function formatExportFileName(baseName: string, format: ExportFormat, fallbackBa
   return `${safe}.${format}`;
 }
 
-function triggerDownload(content: BlobPart, fileName: string, mime: string) {
+async function triggerDownload(
+  content: BlobPart,
+  fileName: string,
+  mime: string,
+  prefix: string
+): Promise<{ fileName: string; method: 'folder' | 'download'; folderName?: string }> {
   const blob = new Blob([content], { type: mime });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = fileName;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  return saveBlobWithLocation(blob, fileName, prefix);
 }
 
 export function ExportDrawer({
@@ -147,6 +154,7 @@ export function ExportDrawer({
   foamState,
   drawerCompartments,
 }: ExportDrawerProps) {
+  const { settings } = useAppSettings();
   const [preset, setPreset] = useState<ExportPresetId>(initialPreset);
   const [format, setFormat] = useState<ExportFormat>(
     initialPreset === 'cutter' ? 'svg' : initialPreset === 'cad' ? 'dxf' : initialPreset === '3d' ? 'glb' : 'pdf'
@@ -169,7 +177,7 @@ export function ExportDrawer({
   const [isDownloading, setIsDownloading] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [customFileBase, setCustomFileBase] = useState<string>(() =>
-    buildDefaultBaseName(params, initialTarget)
+    buildDefaultBaseName(params, initialTarget, settings.exportNamingIncludeDims)
   );
   const [hasCustomFileBase, setHasCustomFileBase] = useState(false);
   const [decodedImages, setDecodedImages] = useState<Map<string, PdfDecodedImage>>(() => new Map());
@@ -177,7 +185,9 @@ export function ExportDrawer({
   useEffect(() => {
     if (!isOpen) return;
     setExportTarget(initialTarget);
-    setCustomFileBase(buildDefaultBaseName(params, initialTarget));
+    setCustomFileBase(
+      buildDefaultBaseName(params, initialTarget, settings.exportNamingIncludeDims)
+    );
     setHasCustomFileBase(false);
     setStatusMessage(null);
     if (initialPreset === '3d') {
@@ -271,8 +281,8 @@ export function ExportDrawer({
     exportTarget === 'compartment' && compartmentDieline ? compartmentDieline : dieline;
 
   const defaultBaseName = useMemo(
-    () => buildDefaultBaseName(params, exportTarget),
-    [params, exportTarget]
+    () => buildDefaultBaseName(params, exportTarget, settings.exportNamingIncludeDims),
+    [params, exportTarget, settings.exportNamingIncludeDims]
   );
 
   useEffect(() => {
@@ -314,6 +324,7 @@ export function ExportDrawer({
     setStatusMessage(null);
     try {
       const includeTitleBlock = drawingMode === 'technical' && layers.has('TITLE_BLOCK');
+      let savedResult: { fileName: string; method: 'folder' | 'download'; folderName?: string };
       if (format === 'svg') {
         const res = exportToSvg(activeDieline, {
           includedLayers: layers,
@@ -322,14 +333,24 @@ export function ExportDrawer({
           wrapDesigns: includeWrapArtwork && exportTarget === 'box' ? wrapDesigns : undefined,
           includeWrapArtwork: includeWrapArtwork && exportTarget === 'box',
         });
-        triggerDownload(res.content, outputFileName, 'image/svg+xml;charset=utf-8');
+        savedResult = await triggerDownload(
+          res.content,
+          outputFileName,
+          'image/svg+xml;charset=utf-8',
+          settings.fileNamePrefix
+        );
       } else if (format === 'dxf') {
         const res = exportToDxf(activeDieline, {
           includedLayers: layers,
           unit: exportUnit,
           includeTitleBlock,
         });
-        triggerDownload(res.content, outputFileName, 'application/dxf;charset=utf-8');
+        savedResult = await triggerDownload(
+          res.content,
+          outputFileName,
+          'application/dxf;charset=utf-8',
+          settings.fileNamePrefix
+        );
       } else if (format === 'pdf') {
         const res = exportToPdf(activeDieline, {
           includedLayers: layers,
@@ -339,7 +360,12 @@ export function ExportDrawer({
           includeWrapArtwork: includeWrapArtwork && exportTarget === 'box',
           decodedImages,
         });
-        triggerDownload(res.buffer as BlobPart, outputFileName, 'application/pdf');
+        savedResult = await triggerDownload(
+          res.buffer as BlobPart,
+          outputFileName,
+          'application/pdf',
+          settings.fileNamePrefix
+        );
       } else if (format === 'glb') {
         const studio = loadInitialStudioSettings();
         const surfaceSettings = {
@@ -372,7 +398,12 @@ export function ExportDrawer({
           prebakedBoard,
           animationMode: glbAnimMode,
         });
-        triggerDownload(res.buffer as BlobPart, outputFileName, 'model/gltf-binary');
+        savedResult = await triggerDownload(
+          res.buffer as BlobPart,
+          outputFileName,
+          'model/gltf-binary',
+          settings.fileNamePrefix
+        );
       } else {
         const obj = exportToObj(params, {
           simProgress: currentSimProgress,
@@ -383,9 +414,18 @@ export function ExportDrawer({
           includeInserts: include3DInserts,
           inserts: insertExportData,
         });
-        triggerDownload(obj.content, outputFileName, 'text/plain;charset=utf-8');
+        savedResult = await triggerDownload(
+          obj.content,
+          outputFileName,
+          'text/plain;charset=utf-8',
+          settings.fileNamePrefix
+        );
       }
-      setStatusMessage(`Downloaded ${outputFileName}`);
+      setStatusMessage(
+        savedResult.method === 'folder' && savedResult.folderName
+          ? `Saved ${savedResult.fileName} to "${savedResult.folderName}"`
+          : `Downloaded ${savedResult.fileName}`
+      );
     } catch (err) {
       setStatusMessage(
         err instanceof Error ? `Export failed: ${err.message}` : 'Export failed. Please try again.'
@@ -407,7 +447,7 @@ export function ExportDrawer({
 
   return (
     <div
-      className={`fixed inset-0 z-50 flex justify-end bg-[#252019]/28 backdrop-blur-[1px] fc-backdrop-fade ${
+      className={`fixed inset-0 z-50 flex justify-end bg-[#252019]/28 dark:bg-black/60 backdrop-blur-[1px] fc-backdrop-fade ${
         isOpen ? 'opacity-100 visible pointer-events-auto' : 'opacity-0 invisible pointer-events-none'
       }`}
       role="dialog"
@@ -420,19 +460,21 @@ export function ExportDrawer({
     >
       <div
         style={{ transform: isOpen ? 'translateX(0)' : 'translateX(100%)' }}
-        className="w-full max-w-[400px] h-full bg-[#faf7f0] border-l border-[#d6ccb8] shadow-2xl flex flex-col fc-slide-drawer"
+        className="w-full max-w-[400px] h-full bg-[#faf7f0] dark:bg-[#181a1d] border-l border-[#d6ccb8] dark:border-[#2d3138] text-[#252019] dark:text-white shadow-2xl flex flex-col fc-slide-drawer"
       >
         {/* Header */}
-        <div className="px-6 py-4 border-b border-[#d6ccb8] flex items-center justify-between">
+        <div className="px-6 py-4 border-b border-[#d6ccb8] dark:border-[#2d3138] flex items-center justify-between">
           <div>
-            <h2 className="text-base font-semibold text-[#252019]">Export</h2>
-            <p className="text-xs text-[#736858] mt-0.5">Choose a target to set format, scale, and bleed.</p>
+            <h2 className="text-base font-semibold text-[#252019] dark:text-white">Export</h2>
+            <p className="text-xs text-[#736858] dark:text-[#d8d4cc] mt-0.5">
+              Choose a target to set format, scale, and bleed.
+            </p>
           </div>
           <button
             type="button"
             onClick={onClose}
             aria-label="Close export drawer"
-            className="p-2 rounded-lg text-[#736858] hover:text-[#252019] hover:bg-[#ebe4d5] transition-colors cursor-pointer"
+            className="p-2 rounded-lg text-[#736858] dark:text-[#d8d4cc] hover:text-[#252019] dark:hover:text-[#f0ece3] hover:bg-[#ebe4d5] dark:hover:bg-[#25292f] transition-colors cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
@@ -442,12 +484,14 @@ export function ExportDrawer({
         <div className="flex-1 overflow-y-auto px-6 py-5 space-y-6">
           {/* Optional target selector when inserts exist */}
           {compartmentDieline && (
-            <div className="grid grid-cols-2 p-0.5 bg-[#ebe4d5] rounded-lg">
+            <div className="grid grid-cols-2 p-0.5 bg-[#ebe4d5] dark:bg-[#25292f] rounded-lg">
               <button
                 type="button"
                 onClick={() => setExportTarget('box')}
                 className={`py-2 text-xs font-medium rounded-md cursor-pointer ${
-                  exportTarget === 'box' ? 'bg-white text-[#252019] shadow-xs' : 'text-[#544c40]'
+                  exportTarget === 'box'
+                    ? 'bg-white dark:bg-[#1f2226] text-[#252019] dark:text-white shadow-xs'
+                    : 'text-[#544c40] dark:text-[#d8d4cc]'
                 }`}
               >
                 Outer box
@@ -456,7 +500,9 @@ export function ExportDrawer({
                 type="button"
                 onClick={() => setExportTarget('compartment')}
                 className={`py-2 text-xs font-medium rounded-md cursor-pointer truncate px-2 ${
-                  exportTarget === 'compartment' ? 'bg-white text-[#252019] shadow-xs' : 'text-[#544c40]'
+                  exportTarget === 'compartment'
+                    ? 'bg-white dark:bg-[#1f2226] text-[#252019] dark:text-white shadow-xs'
+                    : 'text-[#544c40] dark:text-[#d8d4cc]'
                 }`}
               >
                 {compartmentSheets && compartmentSheets.length > 1
@@ -468,7 +514,7 @@ export function ExportDrawer({
 
           {/* 3 Production Target Presets */}
           <div className="space-y-2.5">
-            <span className="text-xs font-medium text-[#544c40]">Target preset</span>
+            <span className="text-xs font-medium text-[#544c40] dark:text-[#ece9e2]">Target preset</span>
             <div className="space-y-2">
               {PRESET_DEFS.map((p) => {
                 const active = preset === p.id && !is3D;
@@ -479,17 +525,19 @@ export function ExportDrawer({
                     onClick={() => applyPreset(p.id)}
                     className={`w-full text-left px-4 py-3.5 rounded-xl border transition-colors cursor-pointer ${
                       active
-                        ? 'border-[#5d4d38] bg-[#efe8db]'
-                        : 'border-[#d6ccb8] bg-[#faf6ed] hover:border-[#bdb097]'
+                        ? 'border-[#5d4d38] dark:border-[#cfa268] bg-[#efe8db] dark:bg-[#23272e]'
+                        : 'border-[#d6ccb8] dark:border-[#2d3138] bg-[#faf6ed] dark:bg-[#1f2226] hover:border-[#bdb097] dark:hover:border-[#3c414b]'
                     }`}
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-sm font-semibold text-[#252019]">{p.title}</span>
-                      <span className="text-xs font-mono uppercase font-medium text-[#544c40]">
+                      <span className="text-sm font-semibold text-[#252019] dark:text-white">
+                        {p.title}
+                      </span>
+                      <span className="text-xs font-mono uppercase font-medium text-[#544c40] dark:text-[#ece9e2]">
                         {p.format}
                       </span>
                     </div>
-                    <div className="text-xs text-[#544c40] font-mono tabular-nums mt-1">
+                    <div className="text-xs text-[#544c40] dark:text-[#d8d4cc] font-mono tabular-nums mt-1">
                       {p.meta}
                     </div>
                   </button>
@@ -499,10 +547,10 @@ export function ExportDrawer({
           </div>
 
           {/* Pre-download Output Summary + Editable Export File Name */}
-          <div className="rounded-xl border border-[#d6ccb8] bg-[#f3eee3] p-4 space-y-3 text-xs">
+          <div className="rounded-xl border border-[#d6ccb8] dark:border-[#2d3138] bg-[#f3eee3] dark:bg-[#131518] p-4 space-y-3 text-xs">
             <label className="block space-y-1.5">
               <div className="flex items-center justify-between gap-2">
-                <span className="font-medium text-[#544c40]">File name</span>
+                <span className="font-medium text-[#544c40] dark:text-[#ece9e2]">File name</span>
                 {hasCustomFileBase && (
                   <button
                     type="button"
@@ -510,13 +558,13 @@ export function ExportDrawer({
                       setHasCustomFileBase(false);
                       setCustomFileBase(defaultBaseName);
                     }}
-                    className="text-[11px] font-medium text-[#5d4d38] hover:underline cursor-pointer"
+                    className="text-[11px] font-medium text-[#5d4d38] dark:text-[#cfa268] hover:underline cursor-pointer"
                   >
                     Use project name
                   </button>
                 )}
               </div>
-              <div className="flex items-center bg-[#fdfbf7] border border-[#cfc4ae] focus-within:border-[#5d4d38] focus-within:ring-2 focus-within:ring-[#5d4d38]/15 rounded-lg overflow-hidden">
+              <div className="flex items-center bg-[#fdfbf7] dark:bg-[#1f2226] border border-[#cfc4ae] dark:border-[#3c414b] focus-within:border-[#5d4d38] dark:focus-within:border-[#cfa268] focus-within:ring-2 focus-within:ring-[#5d4d38]/15 dark:focus-within:ring-[#cfa268]/20 rounded-lg overflow-hidden">
                 <input
                   type="text"
                   value={customFileBase}
@@ -526,28 +574,28 @@ export function ExportDrawer({
                   }}
                   placeholder={defaultBaseName}
                   aria-label="Export file name"
-                  className="flex-1 min-w-0 h-9 px-3 text-xs font-mono font-medium text-[#252019] bg-transparent focus:outline-none"
+                  className="flex-1 min-w-0 h-9 px-3 text-xs font-mono font-medium text-[#252019] dark:text-white bg-transparent focus:outline-none"
                 />
-                <span className="px-2.5 h-9 inline-flex items-center text-[11px] font-mono font-semibold uppercase text-[#544c40] bg-[#ebe4d5] border-l border-[#d6ccb8] shrink-0">
+                <span className="px-2.5 h-9 inline-flex items-center text-[11px] font-mono font-semibold uppercase text-[#544c40] dark:text-[#ece9e2] bg-[#ebe4d5] dark:bg-[#25292f] border-l border-[#d6ccb8] dark:border-[#3c414b] shrink-0">
                   .{format}
                 </span>
               </div>
             </label>
             <div className="flex items-center justify-between gap-3">
-              <span className="text-[#544c40]">Scale</span>
+              <span className="text-[#544c40] dark:text-[#d8d4cc]">Scale</span>
               <span
                 className={`font-mono font-semibold tabular-nums px-2 py-0.5 rounded-md ${
                   !is3D || modelScaleInfo.isOneToOne
-                    ? 'bg-[#e6dfd1] text-[#252019]'
-                    : 'bg-[#fef3c7] text-[#92400e]'
+                    ? 'bg-[#e6dfd1] dark:bg-[#25292f] text-[#252019] dark:text-white'
+                    : 'bg-[#fef3c7] dark:bg-[#422006] text-[#92400e] dark:text-[#fde68a]'
                 }`}
               >
                 {is3D ? modelScaleInfo.detailLabel : '1:1 · True physical size'}
               </span>
             </div>
             <div className="flex items-center justify-between gap-3">
-              <span className="text-[#544c40]">Dimensions</span>
-              <span className="font-mono font-medium tabular-nums text-[#252019] text-right">
+              <span className="text-[#544c40] dark:text-[#d8d4cc]">Dimensions</span>
+              <span className="font-mono font-medium tabular-nums text-[#252019] dark:text-white text-right">
                 {is3D
                   ? modelScaleInfo.isOneToOne
                     ? `${formatDim(params.length, exportUnit, 1)} × ${formatDim(params.width, exportUnit, 1)} × ${formatDim(params.height, exportUnit, 1)} ${exportUnit}`
@@ -557,8 +605,8 @@ export function ExportDrawer({
             </div>
             {!is3D && (
               <div className="flex items-center justify-between gap-3">
-                <span className="text-[#544c40]">Bleed</span>
-                <span className="font-mono font-medium tabular-nums text-[#252019]">
+                <span className="text-[#544c40] dark:text-[#d8d4cc]">Bleed</span>
+                <span className="font-mono font-medium tabular-nums text-[#252019] dark:text-white">
                   {bleedMm.toFixed(1)} mm
                 </span>
               </div>
@@ -566,12 +614,12 @@ export function ExportDrawer({
           </div>
 
           {/* Progressive Disclosure: Format, Layers & 3D Export */}
-          <div className="pt-4 border-t border-[#d6ccb8]">
+          <div className="pt-4 border-t border-[#d6ccb8] dark:border-[#2d3138]">
             <button
               type="button"
               onClick={() => setCustomizeOpen((v) => !v)}
               aria-expanded={customizeOpen}
-              className="w-full flex items-center justify-between text-xs font-medium text-[#544c40] hover:text-[#252019] cursor-pointer"
+              className="w-full flex items-center justify-between text-xs font-medium text-[#544c40] dark:text-[#ece9e2] hover:text-[#252019] dark:hover:text-[#f0ece3] cursor-pointer"
             >
               <span>Customize format & 3D export</span>
               {customizeOpen ? <ChevronDown className="w-4 h-4" /> : <ChevronRight className="w-4 h-4" />}
@@ -580,8 +628,8 @@ export function ExportDrawer({
             {customizeOpen && (
               <div className="mt-4 space-y-4">
                 <div className="flex flex-col gap-1.5">
-                  <span className="text-xs font-medium text-[#544c40]">Format</span>
-                  <div className="grid grid-cols-5 p-0.5 bg-[#ebe4d5] rounded-lg">
+                  <span className="text-xs font-medium text-[#544c40] dark:text-[#ece9e2]">Format</span>
+                  <div className="grid grid-cols-5 p-0.5 bg-[#ebe4d5] dark:bg-[#25292f] rounded-lg">
                     {(['pdf', 'svg', 'dxf', 'glb', 'obj'] as ExportFormat[]).map((f) => (
                       <button
                         key={f}
@@ -591,7 +639,9 @@ export function ExportDrawer({
                           if (f === 'glb' || f === 'obj') setPreset('3d');
                         }}
                         className={`py-1.5 text-xs font-mono uppercase font-medium rounded-md cursor-pointer ${
-                          format === f ? 'bg-white text-[#252019] shadow-xs' : 'text-[#544c40]'
+                          format === f
+                            ? 'bg-white dark:bg-[#1f2226] text-[#252019] dark:text-white shadow-xs'
+                            : 'text-[#544c40] dark:text-[#d8d4cc]'
                         }`}
                       >
                         {f}
@@ -604,15 +654,17 @@ export function ExportDrawer({
                   <>
                     <div className="grid grid-cols-2 gap-3">
                       <div className="flex flex-col gap-1.5">
-                        <span className="text-xs font-medium text-[#544c40]">Units</span>
-                        <div className="grid grid-cols-2 p-0.5 bg-[#ebe4d5] rounded-lg">
+                        <span className="text-xs font-medium text-[#544c40] dark:text-[#ece9e2]">Units</span>
+                        <div className="grid grid-cols-2 p-0.5 bg-[#ebe4d5] dark:bg-[#25292f] rounded-lg">
                           {(['mm', 'in'] as Unit[]).map((u) => (
                             <button
                               key={u}
                               type="button"
                               onClick={() => setExportUnit(u)}
                               className={`py-1.5 text-xs font-mono rounded-md cursor-pointer ${
-                                exportUnit === u ? 'bg-white text-[#252019] shadow-xs' : 'text-[#544c40]'
+                                exportUnit === u
+                                  ? 'bg-white dark:bg-[#1f2226] text-[#252019] dark:text-white shadow-xs'
+                                  : 'text-[#544c40] dark:text-[#d8d4cc]'
                               }`}
                             >
                               {u}
@@ -622,7 +674,7 @@ export function ExportDrawer({
                       </div>
 
                       <label className="flex flex-col gap-1.5">
-                        <span className="text-xs font-medium text-[#544c40]">Bleed (mm)</span>
+                        <span className="text-xs font-medium text-[#544c40] dark:text-[#ece9e2]">Bleed (mm)</span>
                         <input
                           type="number"
                           min={0}
@@ -633,28 +685,33 @@ export function ExportDrawer({
                             const v = parseFloat(e.target.value);
                             if (!Number.isNaN(v)) setBleedMm(Math.max(0, Math.min(10, v)));
                           }}
-                          className="h-9 px-3 text-sm font-mono tabular-nums text-[#252019] bg-[#f3eee3] border border-[#d6ccb8] rounded-lg focus:outline-none focus:border-[#5d4d38]"
+                          className="h-9 px-3 text-sm font-mono tabular-nums text-[#252019] dark:text-white bg-[#f3eee3] dark:bg-[#1f2226] border border-[#d6ccb8] dark:border-[#3c414b] rounded-lg focus:outline-none focus:border-[#5d4d38] dark:focus:border-[#cfa268]"
                         />
                       </label>
                     </div>
 
                     <label className="flex items-center justify-between text-xs cursor-pointer">
-                      <span className="text-[#252019] font-medium">Include wrap artwork</span>
+                      <span className="text-[#252019] dark:text-white font-medium">Include wrap artwork</span>
                       <input
                         type="checkbox"
                         checked={includeWrapArtwork}
                         onChange={(e) => setIncludeWrapArtwork(e.target.checked)}
-                        className="w-4 h-4 accent-[#5d4d38] cursor-pointer"
+                        className="w-4 h-4 accent-[#5d4d38] dark:accent-[#b5894f] cursor-pointer"
                       />
                     </label>
 
                     <div className="space-y-1.5">
-                      <span className="text-xs font-medium text-[#544c40]">Layers ({layers.size}/{ALL_LAYERS.length})</span>
+                      <span className="text-xs font-medium text-[#544c40] dark:text-[#ece9e2]">
+                        Layers ({layers.size}/{ALL_LAYERS.length})
+                      </span>
                       <div className="grid grid-cols-2 gap-1.5">
                         {ALL_LAYERS.map((l) => {
                           const on = layers.has(l);
                           return (
-                            <label key={l} className="flex items-center gap-2 text-xs text-[#544c40] cursor-pointer">
+                            <label
+                              key={l}
+                              className="flex items-center gap-2 text-xs text-[#544c40] dark:text-[#ece9e2] cursor-pointer"
+                            >
                               <input
                                 type="checkbox"
                                 checked={on}
@@ -666,7 +723,7 @@ export function ExportDrawer({
                                     return next;
                                   });
                                 }}
-                                className="w-3.5 h-3.5 accent-[#5d4d38] cursor-pointer"
+                                className="w-3.5 h-3.5 accent-[#5d4d38] dark:accent-[#b5894f] cursor-pointer"
                               />
                               <span className="font-mono text-[11px]">{l.replace('_', ' ')}</span>
                             </label>
@@ -678,8 +735,8 @@ export function ExportDrawer({
                 ) : (
                   <div className="space-y-3.5">
                     <div className="flex flex-col gap-1.5">
-                      <span className="text-xs font-medium text-[#544c40]">Export scale</span>
-                      <div className="grid grid-cols-3 p-0.5 bg-[#ebe4d5] rounded-lg gap-0.5">
+                      <span className="text-xs font-medium text-[#544c40] dark:text-[#ece9e2]">Export scale</span>
+                      <div className="grid grid-cols-3 p-0.5 bg-[#ebe4d5] dark:bg-[#25292f] rounded-lg gap-0.5">
                         {(
                           [
                             { id: 'millimeters' as const, label: '1:1 (mm)' },
@@ -692,14 +749,16 @@ export function ExportDrawer({
                             type="button"
                             onClick={() => setScaleMode(s.id)}
                             className={`py-1.5 px-1 text-[11px] font-medium rounded-md cursor-pointer ${
-                              scaleMode === s.id ? 'bg-white text-[#252019] shadow-xs font-semibold' : 'text-[#544c40]'
+                              scaleMode === s.id
+                                ? 'bg-white dark:bg-[#1f2226] text-[#252019] dark:text-white shadow-xs font-semibold'
+                                : 'text-[#544c40] dark:text-[#d8d4cc]'
                             }`}
                           >
                             {s.label}
                           </button>
                         ))}
                       </div>
-                      <p className="text-[11px] text-[#736858] leading-snug">
+                      <p className="text-[11px] text-[#736858] dark:text-[#d8d4cc] leading-snug">
                         {scaleMode === 'millimeters'
                           ? 'True 1:1 CAD scale — 1 exported unit equals 1 mm.'
                           : scaleMode === 'meters'
@@ -709,7 +768,9 @@ export function ExportDrawer({
                       {scaleMode === 'custom' && (
                         <div className="flex items-center gap-2 pt-0.5">
                           <label className="flex-1 flex items-center gap-2">
-                            <span className="text-[11px] text-[#544c40] shrink-0">Factor (×)</span>
+                            <span className="text-[11px] text-[#544c40] dark:text-[#ece9e2] shrink-0">
+                              Factor (×)
+                            </span>
                             <input
                               type="number"
                               min={0.0001}
@@ -720,10 +781,10 @@ export function ExportDrawer({
                                 const v = parseFloat(e.target.value);
                                 if (!Number.isNaN(v) && v > 0) setCustomScaleFactor(Math.min(1000, v));
                               }}
-                              className="w-full h-8 px-2.5 text-xs font-mono tabular-nums text-[#252019] bg-[#f3eee3] border border-[#d6ccb8] rounded-lg focus:outline-none focus:border-[#5d4d38]"
+                              className="w-full h-8 px-2.5 text-xs font-mono tabular-nums text-[#252019] dark:text-white bg-[#f3eee3] dark:bg-[#1f2226] border border-[#d6ccb8] dark:border-[#3c414b] rounded-lg focus:outline-none focus:border-[#5d4d38] dark:focus:border-[#cfa268]"
                             />
                           </label>
-                          <span className="text-[11px] font-mono font-medium text-[#5d4d38] shrink-0">
+                          <span className="text-[11px] font-mono font-medium text-[#5d4d38] dark:text-[#cfa268] shrink-0">
                             {modelScaleInfo.ratioLabel}
                           </span>
                         </div>
@@ -732,11 +793,11 @@ export function ExportDrawer({
 
                     {format === 'glb' && (
                       <label className="flex flex-col gap-1.5">
-                        <span className="text-xs font-medium text-[#544c40]">Fold animation</span>
+                        <span className="text-xs font-medium text-[#544c40] dark:text-[#ece9e2]">Fold animation</span>
                         <select
                           value={glbAnimMode}
                           onChange={(e) => setGlbAnimMode(e.target.value as GlbAnimationMode)}
-                          className="h-9 px-3 text-xs font-medium text-[#252019] bg-[#f3eee3] border border-[#d6ccb8] rounded-lg focus:outline-none focus:border-[#5d4d38]"
+                          className="h-9 px-3 text-xs font-medium text-[#252019] dark:text-white bg-[#f3eee3] dark:bg-[#1f2226] border border-[#d6ccb8] dark:border-[#3c414b] rounded-lg focus:outline-none focus:border-[#5d4d38] dark:focus:border-[#cfa268]"
                         >
                           <option value="none">Stationary</option>
                           <option value="unfold-fold">Unfold & Fold loop</option>
@@ -747,21 +808,25 @@ export function ExportDrawer({
                     )}
 
                     <label className="flex items-center justify-between text-xs cursor-pointer">
-                      <span className="text-[#252019] font-medium">Include wrap artwork & PBR</span>
+                      <span className="text-[#252019] dark:text-white font-medium">
+                        Include wrap artwork & PBR
+                      </span>
                       <input
                         type="checkbox"
                         checked={includeWrapArtwork}
                         onChange={(e) => setIncludeWrapArtwork(e.target.checked)}
-                        className="w-4 h-4 accent-[#5d4d38] cursor-pointer"
+                        className="w-4 h-4 accent-[#5d4d38] dark:accent-[#b5894f] cursor-pointer"
                       />
                     </label>
                     <label className="flex items-center justify-between text-xs cursor-pointer">
-                      <span className="text-[#252019] font-medium">Include compartment & foam inserts</span>
+                      <span className="text-[#252019] dark:text-white font-medium">
+                        Include compartment & foam inserts
+                      </span>
                       <input
                         type="checkbox"
                         checked={include3DInserts}
                         onChange={(e) => setInclude3DInserts(e.target.checked)}
-                        className="w-4 h-4 accent-[#5d4d38] cursor-pointer"
+                        className="w-4 h-4 accent-[#5d4d38] dark:accent-[#b5894f] cursor-pointer"
                       />
                     </label>
                   </div>
@@ -775,8 +840,8 @@ export function ExportDrawer({
               role="status"
               className={`text-xs px-3 py-2 rounded-lg ${
                 statusMessage.startsWith('Export failed')
-                  ? 'bg-[#fef2f2] text-[#b91c1c]'
-                  : 'bg-[#f0fdf4] text-[#15803d]'
+                  ? 'bg-[#fef2f2] dark:bg-[#3f1616] text-[#b91c1c] dark:text-[#fca5a5]'
+                  : 'bg-[#f0fdf4] dark:bg-[#132f1e] text-[#15803d] dark:text-[#86efac]'
               }`}
             >
               {statusMessage}
@@ -785,12 +850,12 @@ export function ExportDrawer({
         </div>
 
         {/* Footer Primary Download CTA */}
-        <div className="px-6 py-4 border-t border-[#d6ccb8] bg-[#faf6ed]">
+        <div className="px-6 py-4 border-t border-[#d6ccb8] dark:border-[#2d3138] bg-[#faf6ed] dark:bg-[#131518]">
           <button
             type="button"
             disabled={isDownloading}
             onClick={handleDownload}
-            className="w-full h-11 inline-flex items-center justify-center gap-2 text-sm font-semibold text-white bg-[#5d4d38] hover:bg-[#493c2b] disabled:opacity-60 rounded-xl transition-colors cursor-pointer"
+            className="w-full h-11 inline-flex items-center justify-center gap-2 text-sm font-semibold text-white dark:text-[#111214] bg-[#5d4d38] dark:bg-[#b5894f] hover:bg-[#493c2b] dark:hover:bg-[#c89b5e] disabled:opacity-60 rounded-xl transition-colors cursor-pointer"
           >
             <Download className="w-4 h-4" aria-hidden="true" />
             <span>{isDownloading ? 'Preparing file...' : `Download ${format.toUpperCase()}`}</span>

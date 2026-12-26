@@ -474,7 +474,7 @@ export function FlatDielineSilhouette({ params, className = '' }: FlatDielineSil
         <path
           d={cutPath}
           fill="none"
-          stroke="#5d4d38"
+          className="stroke-[#5d4d38] dark:stroke-[#d4b07e]"
           strokeWidth="1.45"
           strokeLinejoin="round"
           strokeLinecap="round"
@@ -485,7 +485,7 @@ export function FlatDielineSilhouette({ params, className = '' }: FlatDielineSil
         <path
           d={creasePath}
           fill="none"
-          stroke="#5d4d38"
+          className="stroke-[#5d4d38] dark:stroke-[#d4b07e]"
           strokeWidth="1.05"
           strokeDasharray="4 3"
           strokeLinecap="round"

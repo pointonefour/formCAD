@@ -11,6 +11,7 @@ import { clonePaperBody, createPaperCompartmentBody } from './compartmentMeshEng
 import { createInitialFoamState } from './foamBooleanEngine';
 import { DEFAULT_BOX_PARAMS, getDrawerCount } from './presets';
 import { createDefaultWrapDesigns, getDefaultWrapTargetForStyle } from './wrapUvEngine';
+import { saveBlobWithLocation } from '../utils/fileLocationManager';
 
 export type ProjectWorkspaceView =
   | 'dieline'
@@ -236,20 +237,17 @@ export function serializeProjectJson(doc: ProjectDocument, fileNameOverride?: st
   };
 }
 
-export function downloadProjectJson(doc: ProjectDocument, fileNameOverride?: string): {
+export function downloadProjectJson(
+  doc: ProjectDocument,
+  fileNameOverride?: string,
+  fileNamePrefix = ''
+): {
   fileName: string;
   savedAt: string;
 } {
   const { fileName, json, savedAt } = serializeProjectJson(doc, fileNameOverride);
   const blob = new Blob([json], { type: 'application/json;charset=utf-8' });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = fileName;
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-  URL.revokeObjectURL(url);
+  void saveBlobWithLocation(blob, fileName, fileNamePrefix);
   return { fileName, savedAt };
 }
 

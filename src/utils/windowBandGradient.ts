@@ -83,10 +83,26 @@ export function saveWindowBandGradient(next: WindowBandGradient): void {
   }
 }
 
-export function applyWindowBandGradientToDom(grad: WindowBandGradient): void {
+export function applyWindowBandGradientToDom(
+  grad: WindowBandGradient,
+  isDark = typeof document !== 'undefined' && document.documentElement.classList.contains('dark')
+): void {
   if (typeof document === 'undefined') return;
-  const c1 = parseHexRgb(grad.color1);
-  const c2 = parseHexRgb(grad.color2);
+  let c1 = parseHexRgb(grad.color1);
+  let c2 = parseHexRgb(grad.color2);
+
+  if (isDark) {
+    const luma1 = (0.299 * c1[0] + 0.587 * c1[1] + 0.114 * c1[2]) / 255;
+    const luma2 = (0.299 * c2[0] + 0.587 * c2[1] + 0.114 * c2[2]) / 255;
+    // Remap light parchment defaults smoothly into obsidian slate surfaces while preserving hue tint
+    if (luma1 > 0.55) {
+      c1 = mixRgb([22, 25, 30], c1, 0.12);
+    }
+    if (luma2 > 0.55) {
+      c2 = mixRgb([30, 35, 42], c2, 0.14);
+    }
+  }
+
   const mid = mixRgb(c1, c2, 0.5);
   const sub1 = mixRgb(c1, c2, 0.18);
   const sub2 = mixRgb(c1, c2, 0.85);
@@ -95,7 +111,7 @@ export function applyWindowBandGradientToDom(grad: WindowBandGradient): void {
   const deepTarget: [number, number, number] = luma2 > 0.5 ? [42, 52, 38] : [250, 247, 240];
   const deep2 = mixRgb(c2, deepTarget, luma2 > 0.5 ? 0.14 : 0.16);
   const border2 = mixRgb(c2, deepTarget, luma2 > 0.5 ? 0.34 : 0.36);
-  const ink2 = luma2 > 0.54 ? '#1e201c' : '#fdfbf7';
+  const ink2 = luma2 > 0.54 ? '#1e201c' : '#f0ece3';
 
   const root = document.documentElement.style;
   root.setProperty('--fc-band-1', rgbToHex(c1[0], c1[1], c1[2]));
@@ -106,9 +122,9 @@ export function applyWindowBandGradientToDom(grad: WindowBandGradient): void {
   root.setProperty('--fc-band-2-ink', ink2);
   root.setProperty('--fc-band-sub-1', rgbToHex(sub1[0], sub1[1], sub1[2]));
   root.setProperty('--fc-band-sub-2', rgbToHex(sub2[0], sub2[1], sub2[2]));
-  root.setProperty('--fc-band-pill-1', rgbToRgba(c1, 0.96));
-  root.setProperty('--fc-band-pill-mid', rgbToRgba(mid, 0.95));
-  root.setProperty('--fc-band-pill-2', rgbToRgba(c2, 0.96));
+  root.setProperty('--fc-band-pill-1', rgbToRgba(c1, isDark ? 0.94 : 0.96));
+  root.setProperty('--fc-band-pill-mid', rgbToRgba(mid, isDark ? 0.94 : 0.95));
+  root.setProperty('--fc-band-pill-2', rgbToRgba(c2, isDark ? 0.94 : 0.96));
 }
 
 export function useWindowBandGradient() {
