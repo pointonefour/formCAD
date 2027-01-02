@@ -17,6 +17,7 @@ import {
   PaperEdgeSlot,
   PaperRectCutout,
 } from '../types/dieline';
+import { computePillowMetrics } from './presets';
 
 export const COMPARTMENT_BODY_PALETTE: Array<{ name: string; hex: string }> = [
   { name: 'Warm Ivory', hex: '#f5ebd6' },
@@ -50,7 +51,10 @@ export function getCavityInteriorBounds(params: BoxParams) {
     params.style === 'rsc' ||
     params.style === 'bag' ||
     params.style === 'reft' ||
-    params.style === 'gable'
+    params.style === 'gable' ||
+    params.style === 'pillow' ||
+    params.style === 'polygon' ||
+    params.style === 'pizza'
       ? Math.min(params.boardThickness, 1.5)
       : params.boardThickness;
   const clearance = Math.max(0.5, Math.min(2.5, params.fitClearance || 0.8));
@@ -135,27 +139,120 @@ export function createInitialCompartmentMesh(
   deckHeightOverride?: number
 ): CompartmentMeshState {
   const { innerL, innerW, innerH, clearance, boardT } = getCavityInteriorBounds(params);
-  const deckHeight =
+  let deckHeight =
     deckHeightOverride !== undefined
       ? Math.max(4, Math.min(innerH - 1, deckHeightOverride))
       : Math.max(8, Math.min(innerH * 0.72, innerH - 4));
 
-  const hx = innerL / 2;
-  const hz = innerW / 2;
+  const vertices: Record<string, CompartmentVertex> = {};
+  let vertexIds: string[];
+  let deckLabel = 'Deck Base';
 
-  const vertices: Record<string, CompartmentVertex> = {
-    v1: { id: 'v1', x: -hx, y: deckHeight, z: -hz },
-    v2: { id: 'v2', x: hx, y: deckHeight, z: -hz },
-    v3: { id: 'v3', x: hx, y: deckHeight, z: hz },
-    v4: { id: 'v4', x: -hx, y: deckHeight, z: hz },
-  };
+  if (params.style === 'polygon') {
+    const sides = params.polygonSides === 8 ? 8 : 6;
+    const dia = Math.max(36, (params.length + params.width) / 2);
+    const circumR = Math.max(12, dia / 2 - clearance - boardT);
+    // Align two edges parallel to X (matching the front/back flat faces of the polygon box)
+    const startAngle = Math.PI / 2 - Math.PI / sides;
+    vertexIds = [];
+    for (let i = 0; i < sides; i++) {
+      const id = `v${i + 1}`;
+      const a = startAngle + (i * 2 * Math.PI) / sides;
+      vertices[id] = {
+        id,
+        x: Number((Math.cos(a) * circumR).toFixed(3)),
+        y: deckHeight,
+        z: Number((Math.sin(a) * circumR).toFixed(3)),
+      };
+      vertexIds.push(id);
+    }
+    deckLabel = sides === 8 ? 'Octagon Deck' : 'Hexagon Deck';
+  } else if (params.style === 'cylinder') {
+    const sides = 24;
+    const dia = Math.max(36, Math.min(params.length, params.width));
+    const rad = Math.max(12, dia / 2 - clearance - boardT);
+    vertexIds = [];
+    for (let i = 0; i < sides; i++) {
+      const id = `v${i + 1}`;
+      const a = (i * 2 * Math.PI) / sides;
+      vertices[id] = {
+        id,
+        x: Number((Math.cos(a) * rad).toFixed(3)),
+        y: deckHeight,
+        z: Number((Math.sin(a) * rad).toFixed(3)),
+      };
+      vertexIds.push(id);
+    }
+    deckLabel = 'Circular Deck';
+  } else if (params.style === 'pillow') {
+    // Exact pillow top-surface cutout footprint in XZ:
+    // Straight side edges along x = ±halfChord (inset by clearance + boardT) matching the closed
+    // pillow side seams, and concave curved ends z = ±(hzEnd - sag*(1 - u^2)) matching the exact
+    // curved end creases of the pillow box top/bottom panels and end tuck flaps.
+    const pm = computePillowMetrics(params);
+    const targetHalfH = Math.max(4, Math.min(pm.panelW * 0.31, pm.depthH / 2));
+    let lo = 0.08;
+    let hi = 1.54;
+    for (let it = 0; it < 16; it++) {
+      const mid = (lo + hi) * 0.5;
+      const crown = (pm.panelW * (1 - Math.cos(mid))) / (2 * mid);
+      if (crown < targetHalfH) lo = mid;
+      else hi = mid;
+    }
+    const thetaMax = (lo + hi) * 0.5;
+    const RMax = pm.panelW / (2 * thetaMax);
+    const halfChordMax = RMax * Math.sin(thetaMax);
+    const crownMax = RMax * (1 - Math.cos(thetaMax));
+    if (deckHeightOverride === undefined) {
+      deckHeight = crownMax;
+    }
+    const hx = Math.max(10, halfChordMax - clearance - boardT);
+    const hzEnd = Math.max(10, pm.bodyL * 0.5 - clearance - boardT);
+    const sag = Math.max(0, Math.min(hzEnd - 4, pm.arcSag));
+    const segsPerArc = 12;
+    vertexIds = [];
+    let idx = 1;
+    // Top curved end (-Z): (-hx, -hzEnd) -> (0, -(hzEnd - sag)) -> (+hx, -hzEnd)
+    for (let i = 0; i <= segsPerArc; i++) {
+      const u = -1 + (i / segsPerArc) * 2;
+      const id = `v${idx++}`;
+      vertices[id] = {
+        id,
+        x: Number((u * hx).toFixed(3)),
+        y: deckHeight,
+        z: Number((-(hzEnd - sag * (1 - u * u))).toFixed(3)),
+      };
+      vertexIds.push(id);
+    }
+    // Bottom curved end (+Z): (+hx, +hzEnd) -> (0, +(hzEnd - sag)) -> (-hx, +hzEnd)
+    for (let i = 0; i <= segsPerArc; i++) {
+      const u = 1 - (i / segsPerArc) * 2;
+      const id = `v${idx++}`;
+      vertices[id] = {
+        id,
+        x: Number((u * hx).toFixed(3)),
+        y: deckHeight,
+        z: Number((hzEnd - sag * (1 - u * u)).toFixed(3)),
+      };
+      vertexIds.push(id);
+    }
+    deckLabel = 'Pillow Deck';
+  } else {
+    const hx = innerL / 2;
+    const hz = innerW / 2;
+    vertices.v1 = { id: 'v1', x: -hx, y: deckHeight, z: -hz };
+    vertices.v2 = { id: 'v2', x: hx, y: deckHeight, z: -hz };
+    vertices.v3 = { id: 'v3', x: hx, y: deckHeight, z: hz };
+    vertices.v4 = { id: 'v4', x: -hx, y: deckHeight, z: hz };
+    vertexIds = ['v1', 'v4', 'v3', 'v2'];
+  }
 
   const faces: Record<string, CompartmentFace> = {
     f1: {
       id: 'f1',
-      vertexIds: ['v1', 'v4', 'v3', 'v2'],
+      vertexIds,
       isRootDeck: true,
-      label: 'Deck Base',
+      label: deckLabel,
     },
   };
 
@@ -178,7 +275,7 @@ export function createInitialCompartmentMesh(
     vGrooveWebMm: Number(Math.max(0.15, Math.min(defaultPaperT * 0.45, params.vGrooveWeb)).toFixed(2)),
     kFactor: params.kFactor,
     isConfirmed: false,
-    nextId: 10,
+    nextId: Math.max(10, vertexIds.length + 2),
   };
 
   return rebuildCompartmentEdges(base);
@@ -195,15 +292,21 @@ export function createPaperCompartmentBody(
   }
 ): PaperCompartmentBody {
   const { innerH } = getCavityInteriorBounds(params);
-  const baseDeckH = Math.max(8, Math.min(innerH * 0.72, innerH - 4));
+  const baseDeckH =
+    params.style === 'pillow'
+      ? undefined
+      : Math.max(8, Math.min(innerH * 0.72, innerH - 4));
   const defaultDeckH =
-    index === 0
-      ? baseDeckH
-      : Math.max(4, Math.min(innerH - 2, baseDeckH - index * 6));
-  const mesh = createInitialCompartmentMesh(
-    params,
-    options?.deckHeightOverride ?? defaultDeckH
-  );
+    options?.deckHeightOverride !== undefined
+      ? options.deckHeightOverride
+      : baseDeckH === undefined
+        ? index === 0
+          ? undefined
+          : Math.max(4, innerH * 0.5 - index * 4)
+        : index === 0
+          ? baseDeckH
+          : Math.max(4, Math.min(innerH - 2, baseDeckH - index * 6));
+  const mesh = createInitialCompartmentMesh(params, defaultDeckH);
   const paletteItem = COMPARTMENT_BODY_PALETTE[index % COMPARTMENT_BODY_PALETTE.length];
   return {
     id:

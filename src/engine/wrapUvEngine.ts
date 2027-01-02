@@ -8,8 +8,11 @@ import { getAdjustedImageCanvas, hasActiveImageAdjustments } from './imageAdjust
 import {
   computeBagMetrics,
   computeCrashLockMetrics,
+  computeCylinderMetrics,
   computeGableMetrics,
   computePanelWindowCutout,
+  computePillowMetrics,
+  computePizzaMetrics,
   computeReftMetrics,
   computeRscMetrics,
   computeRteMetrics,
@@ -601,10 +604,18 @@ export function getWrapWindowCutoutInSheet(
     params.style === 'ste' ||
     params.style === 'crashlock' ||
     params.style === 'rsc' ||
-    params.style === 'gable'
+    params.style === 'gable' ||
+    params.style === 'pizza'
   ) {
     if (targetId !== 'carton') return null;
-    if (params.style === 'gable') {
+    if (params.style === 'pizza') {
+      const m = computePizzaMetrics(params);
+      const yLidTop = -m.totalBlankH / 2 + m.frontFlapH;
+      panelCx = 0;
+      panelCy = yLidTop + m.lidW / 2;
+      panelW = m.L;
+      panelH = m.lidW;
+    } else if (params.style === 'gable') {
       const m = computeGableMetrics(params);
       if (activePanel === 'top') {
         panelCx = (m.x1 + m.x2) / 2;
@@ -707,6 +718,20 @@ export function getWrapWindowCutoutInSheet(
     panelCy = p.y + p.h / 2;
     panelW = p.w;
     panelH = p.h;
+  } else if (params.style === 'cylinder') {
+    if (targetId !== 'base' || activePanel !== 'front') return null;
+    const m = computeCylinderMetrics(params);
+    panelCx = -m.circBase * 0.25;
+    panelCy = 0;
+    panelW = m.circBase;
+    panelH = m.bodyH;
+  } else if (params.style === 'pillow') {
+    if (targetId !== 'carton') return null;
+    const m = computePillowMetrics(params);
+    panelCx = -m.totalBlankW / 2 + m.glueLap + m.panelW / 2;
+    panelCy = 0;
+    panelW = m.panelW * 0.85;
+    panelH = Math.max(18, m.bodyL - m.arcSag * 2.2);
   } else if (params.style === 'drawer') {
     if (targetId !== 'sleeve') return null;
     const p = layout.panels.find((item) => item.role === (activePanel === 'top' ? 'top' : 'right'));

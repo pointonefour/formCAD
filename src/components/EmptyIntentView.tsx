@@ -43,6 +43,10 @@ const SHORT_TEMPLATE_NAMES: Record<string, string> = {
   'preset-shipping-rsc': 'RSC (0201)',
   'preset-retail-ste': 'Straight Tuck',
   'preset-retail-crashlock': 'Crash-Lock',
+  'preset-cylinder-tube': 'Cylinder Tube',
+  'preset-pillow-box': 'Pillow Box',
+  'preset-polygon-hex': 'Hexagon Box',
+  'preset-pizza-0426': 'Pizza (0426)',
 };
 
 export function EmptyIntentView({

@@ -594,7 +594,8 @@ export function DielineViewport({
       drag.didRecordUndo = true;
 
       if (drag.kind === 'dim-length') {
-        const next = Math.max(drag.min, Math.min(drag.max, roundVal(drag.startParam + dx * drag.sign * drag.scale)));
+        const delta = drag.id === 'length-y' ? dy : dx;
+        const next = Math.max(drag.min, Math.min(drag.max, roundVal(drag.startParam + delta * drag.sign * drag.scale)));
         onUpdateParams({ length: next }, recordUndo);
       } else if (drag.kind === 'dim-width') {
         const delta = drag.id === 'width-x' ? dx : dy;

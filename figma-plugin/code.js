@@ -330,6 +330,106 @@
         partNumber: "FC-CLB-503",
         materialLabel: "350gsm FBB Folding Carton (0.45mm) \xB7 Auto-Lock Base"
       })
+    },
+    {
+      id: "preset-cylinder-tube",
+      name: "Round / Cylinder Rigid Tube",
+      description: "\xD8100 \xD7 140 mm \xB7 2.0mm Spiral-Wound Board \xB7 Telescoping Lid",
+      createdAt: "2026-01-15",
+      params: __spreadProps(__spreadValues({}, DEFAULT_BOX_PARAMS), {
+        style: "cylinder",
+        length: 100,
+        width: 100,
+        height: 140,
+        lidHeight: 50,
+        boardThickness: 2,
+        creaseMethod: "double-crease",
+        glueFlapLength: 16,
+        includeGlueFlaps: true,
+        wrapThickness: 0.15,
+        wrapTurnIn: 14,
+        fitClearance: 0.4,
+        bleed: 3,
+        includeWrap: true,
+        partName: "Round Rigid Cylinder Tube",
+        partNumber: "FC-CYL-901",
+        materialLabel: "2.0mm Spiral-Wound Rigid Tube + 120gsm Art Wrap"
+      })
+    },
+    {
+      id: "preset-pillow-box",
+      name: "Pillow Gift Box",
+      description: "140 \xD7 90 \xD7 32 mm \xB7 0.40mm FBB \xB7 Curved End Tuck Flaps",
+      createdAt: "2026-01-15",
+      params: __spreadProps(__spreadValues({}, DEFAULT_BOX_PARAMS), {
+        style: "pillow",
+        length: 140,
+        width: 90,
+        height: 32,
+        thumbNotchRadius: 9,
+        boardThickness: 0.4,
+        creaseMethod: "double-crease",
+        glueFlapLength: 12,
+        includeGlueFlaps: true,
+        wrapThickness: 0,
+        wrapTurnIn: 0,
+        fitClearance: 0.2,
+        bleed: 3,
+        includeWrap: false,
+        partName: "Curved Pillow Gift Box",
+        partNumber: "FC-PLW-902",
+        materialLabel: "300gsm FBB Folding Carton (0.40mm) \xB7 Direct Print"
+      })
+    },
+    {
+      id: "preset-polygon-hex",
+      name: "Hexagon Gift Box",
+      description: "\xD8100 \xD7 75 mm \xB7 6-Sided Folding Carton \xB7 Hinged Lid",
+      createdAt: "2026-01-15",
+      params: __spreadProps(__spreadValues({}, DEFAULT_BOX_PARAMS), {
+        style: "polygon",
+        polygonSides: 6,
+        length: 100,
+        width: 100,
+        height: 75,
+        boardThickness: 0.45,
+        creaseMethod: "double-crease",
+        glueFlapLength: 12,
+        includeGlueFlaps: true,
+        wrapThickness: 0,
+        wrapTurnIn: 0,
+        fitClearance: 0.3,
+        bleed: 3,
+        includeWrap: false,
+        partName: "Hexagon Candle & Gift Box",
+        partNumber: "FC-HEX-903",
+        materialLabel: "350gsm FBB Folding Carton (0.45mm) \xB7 Direct Print"
+      })
+    },
+    {
+      id: "preset-pizza-0426",
+      name: "Pizza / Flat Hinged Box (0426)",
+      description: "260 \xD7 260 \xD7 42 mm \xB7 1.5mm E-Flute \xB7 Self-Locking Hinged Lid",
+      createdAt: "2026-01-15",
+      params: __spreadProps(__spreadValues({}, DEFAULT_BOX_PARAMS), {
+        style: "pizza",
+        length: 260,
+        width: 260,
+        height: 42,
+        thumbNotchRadius: 12,
+        boardThickness: 1.5,
+        creaseMethod: "double-crease",
+        glueFlapLength: 15,
+        includeGlueFlaps: true,
+        wrapThickness: 0,
+        wrapTurnIn: 0,
+        fitClearance: 0.4,
+        bleed: 3,
+        includeWrap: false,
+        partName: "Flat Hinged Pizza Box (FEFCO 0426)",
+        partNumber: "FC-PZZ-904",
+        materialLabel: "1.5mm E-Flute Corrugated Board \xB7 Direct Print"
+      })
     }
   ];
   function computeRteMetrics(params) {
@@ -1181,6 +1281,160 @@
       neckR: Math.min(5.2, m.hornShoulderH * 0.36, legShoulder * 0.28),
       tipR: Math.min(10, legShoulder * 0.4, legTop * 0.4),
       valleyR: Math.min(6, legTop * 0.32, barHalf * 0.45)
+    };
+  }
+  function computeCylinderMetrics(params) {
+    var _a;
+    const T = Math.max(0.3, params.boardThickness || 2);
+    const wT = params.includeWrap ? Math.max(0, params.wrapThickness || 0) : 0;
+    const clear = Math.max(0.15, (_a = params.fitClearance) != null ? _a : 0.4);
+    const diameter = Math.max(20, (params.length + params.width) / 2);
+    const rIn = diameter / 2;
+    const rBaseOut = rIn + T;
+    const rLidIn = rBaseOut + wT + clear;
+    const rLidOut = rLidIn + T;
+    const bodyH = Math.max(20, params.height);
+    const lidH = Math.max(15, Math.min(bodyH, params.lidHeight > 0 ? params.lidHeight : bodyH * 0.4));
+    const circBase = 2 * Math.PI * (rIn + T * 0.5);
+    const circLid = 2 * Math.PI * (rLidIn + T * 0.5);
+    const glueLap = params.includeGlueFlaps !== false ? Math.max(8, Math.min(30, params.glueFlapLength || 16)) : 0;
+    return {
+      diameter,
+      rIn,
+      rBaseOut,
+      rLidIn,
+      rLidOut,
+      T,
+      wT,
+      clear,
+      bodyH,
+      lidH,
+      circBase,
+      circLid,
+      glueLap,
+      baseSheetW: circBase + glueLap,
+      lidSheetW: circLid + glueLap
+    };
+  }
+  function computePillowMetrics(params) {
+    var _a;
+    const T = Math.max(0.2, Math.min(1.5, params.boardThickness || 0.4));
+    const panelW = Math.max(30, params.width);
+    const bodyL = Math.max(40, params.length);
+    const depthH = Math.max(12, Math.min(panelW * 0.72, params.height || 30));
+    const defaultSag = Math.max(8, Math.min(panelW * 0.34, depthH * 0.52));
+    const minArcR = Math.round(panelW * 0.56);
+    const maxArcR = Math.round(panelW * 3.5);
+    const halfW = panelW / 2;
+    let arcSag = defaultSag;
+    let arcR = (halfW * halfW + defaultSag * defaultSag) / (2 * defaultSag);
+    if (typeof params.pillowArcRadius === "number" && Number.isFinite(params.pillowArcRadius)) {
+      const clampedR = Math.max(minArcR, Math.min(maxArcR, params.pillowArcRadius));
+      const disc = Math.max(0, clampedR * clampedR - halfW * halfW);
+      const rawSag = clampedR - Math.sqrt(disc);
+      arcSag = Math.max(6, Math.min(panelW * 0.42, bodyL * 0.36, rawSag));
+      arcR = (halfW * halfW + arcSag * arcSag) / (2 * arcSag);
+    }
+    const glueLap = params.includeGlueFlaps !== false ? Math.max(6, Math.min(24, params.glueFlapLength || 12)) : 0;
+    const notchR = Math.max(0, Math.min(14, panelW * 0.14, arcSag * 0.72, (_a = params.thumbNotchRadius) != null ? _a : 9));
+    return {
+      bodyL,
+      panelW,
+      depthH,
+      T,
+      arcSag,
+      arcR,
+      minArcR,
+      maxArcR,
+      glueLap,
+      notchR,
+      totalBlankW: glueLap + panelW * 2,
+      totalBlankH: bodyL + arcSag * 2
+    };
+  }
+  function computePolygonMetrics(params) {
+    const sides = params.polygonSides === 8 ? 8 : 6;
+    const T = Math.max(0.2, Math.min(2.5, params.boardThickness || 0.45));
+    const diameter = Math.max(36, (params.length + params.width) / 2);
+    const circumR = diameter / 2;
+    const apothem = circumR * Math.cos(Math.PI / sides);
+    const faceW = 2 * circumR * Math.sin(Math.PI / sides);
+    const bodyH = Math.max(20, params.height || 75);
+    const glueLap = params.includeGlueFlaps !== false ? Math.max(7, Math.min(22, params.glueFlapLength || 12)) : 0;
+    const tuckH = Math.max(10, Math.min(22, apothem * 0.34));
+    const dustH = Math.max(8, Math.min(apothem * 0.55, faceW * 0.48));
+    const centerIdx = Math.floor(sides / 2);
+    return {
+      sides,
+      diameter,
+      circumR,
+      apothem,
+      faceW,
+      bodyH,
+      T,
+      glueLap,
+      tuckH,
+      dustH,
+      centerIdx,
+      totalStripW: glueLap + sides * faceW
+    };
+  }
+  function computePizzaMetrics(params) {
+    var _a;
+    const variant = params.pizzaVariant === "self-locking" ? "self-locking" : "standard";
+    const isSelfLock = variant === "self-locking";
+    const T = Math.max(0.4, Math.min(5, params.boardThickness || 1.5));
+    const L = Math.max(60, params.length || 260);
+    const W = Math.max(60, params.width || 260);
+    const H = Math.max(18, Math.min(120, params.height || 42));
+    const rearH = H + T;
+    const lidW = W + T;
+    const wingW = Math.max(12, H - 1.5);
+    const frontFlapH = Math.max(12, H - 1.5);
+    const dustTabLen = Math.max(14, Math.min(H * 0.92, W * 0.32));
+    const notchR = Math.max(0, Math.min(16, L * 0.1, H * 0.42, (_a = params.thumbNotchRadius) != null ? _a : 12));
+    const ventHolesEnabled = params.pizzaVentHoles !== false;
+    const ventR = Math.max(4, Math.min(13, rearH * 0.27, L * 0.045));
+    const ventOffsetX = Math.max(ventR * 2.2, Math.min(L * 0.3, L * 0.24));
+    const lockSlotW = Math.max(18, Math.min(54, L * 0.17));
+    const lockSlotH = Math.max(3.5, Math.min(8, T * 2.5 + 1.5));
+    const lockSlotOffsetX = Math.max(lockSlotW * 0.85, Math.min(L * 0.29, L * 0.24));
+    const cornerChamfer = isSelfLock ? Math.max(14, Math.min(36, H * 0.78, L * 0.12)) : 0;
+    const wingBumpR = Math.max(6, Math.min(14, wingW * 0.34));
+    const rollBridge = isSelfLock ? Math.max(3.2, Math.min(8.5, T * 2.2 + 0.5)) : 0;
+    const innerFrontH = isSelfLock ? Math.max(12, H - 1.5) : 0;
+    const frontThumbR = isSelfLock ? Math.max(5.5, Math.min(13, H * 0.24, L * 0.045)) : 0;
+    const frontTabH = isSelfLock ? Math.max(3.5, Math.min(7, lockSlotH * 0.8 + 1.8)) : 0;
+    const lidTongueR = isSelfLock ? Math.max(4.5, Math.min(10, frontThumbR * 0.85)) : 0;
+    const lidCornerR = isSelfLock ? Math.max(10, Math.min(24, frontFlapH * 0.45, H * 0.48)) : 0;
+    return {
+      variant,
+      L,
+      W,
+      H,
+      T,
+      rearH,
+      lidW,
+      wingW,
+      frontFlapH,
+      dustTabLen,
+      notchR,
+      ventHolesEnabled,
+      ventR,
+      ventOffsetX,
+      lockSlotW,
+      lockSlotH,
+      lockSlotOffsetX,
+      cornerChamfer,
+      wingBumpR,
+      rollBridge,
+      innerFrontH,
+      frontThumbR,
+      frontTabH,
+      lidTongueR,
+      lidCornerR,
+      totalBlankW: L + H * 2,
+      totalBlankH: frontFlapH + lidW + rearH + W + H + rollBridge + innerFrontH
     };
   }
   function getDefaultWindowPanel(style) {
@@ -5293,6 +5547,901 @@
       }
     };
   }
+  function buildCylinderTube(originX, originY, params) {
+    var _a, _b;
+    const m = computeCylinderMetrics(params);
+    const entities = [];
+    const unit = params.unit;
+    const gap = 34;
+    const bX = originX;
+    const bY = originY;
+    const basePts = m.glueLap > 0 ? [
+      [bX, bY + 6],
+      [bX + m.glueLap, bY],
+      [bX + m.baseSheetW, bY],
+      [bX + m.baseSheetW, bY + m.bodyH],
+      [bX + m.glueLap, bY + m.bodyH],
+      [bX, bY + m.bodyH - 6]
+    ] : [
+      [bX, bY],
+      [bX + m.baseSheetW, bY],
+      [bX + m.baseSheetW, bY + m.bodyH],
+      [bX, bY + m.bodyH]
+    ];
+    addPolyline(entities, "CUT", basePts, true);
+    if (m.glueLap > 0) {
+      addLine(entities, "CREASE", bX + m.glueLap, bY, bX + m.glueLap, bY + m.bodyH);
+      addText(entities, "DIMENSIONS", bX + m.glueLap / 2, bY + m.bodyH / 2, "OVERLAP", 2.4, "center", -90);
+    }
+    if (params.bleed > 0) {
+      addRect(entities, "BLEED", bX - params.bleed, bY - params.bleed, m.baseSheetW + params.bleed * 2, m.bodyH + params.bleed * 2);
+    }
+    if (((_a = params.windowPanel) != null ? _a : getDefaultWindowPanel(params.style)) === "front") {
+      addPreviewWindowEntity(
+        entities,
+        "CUT",
+        params,
+        bX + m.glueLap + m.circBase / 2,
+        bY + m.bodyH / 2,
+        m.circBase,
+        m.bodyH,
+        false,
+        true
+      );
+    }
+    addText(entities, "DIMENSIONS", bX + m.glueLap + m.circBase / 2, bY + m.bodyH / 2 - 4, "BASE TUBE WRAP (2\u03C0r)", 4.2, "center");
+    addText(
+      entities,
+      "DIMENSIONS",
+      bX + m.glueLap + m.circBase / 2,
+      bY + m.bodyH / 2 + 4,
+      `\xD8${formatDim(m.diameter, unit, 1)} \xD7 ${formatDim(m.bodyH, unit, 1)} ${unit}`,
+      3,
+      "center"
+    );
+    addDim(entities, bX + m.glueLap, bY, bX + m.baseSheetW, bY, -14, `2\u03C0r = ${formatDim(m.circBase, unit, 1)} ${unit}`);
+    addDim(entities, bX + m.baseSheetW, bY, bX + m.baseSheetW, bY + m.bodyH, 16, `H = ${formatDim(m.bodyH, unit, 1)} ${unit}`);
+    const lX = originX;
+    const lY = bY + m.bodyH + gap;
+    const lidPts = m.glueLap > 0 ? [
+      [lX, lY + 5],
+      [lX + m.glueLap, lY],
+      [lX + m.lidSheetW, lY],
+      [lX + m.lidSheetW, lY + m.lidH],
+      [lX + m.glueLap, lY + m.lidH],
+      [lX, lY + m.lidH - 5]
+    ] : [
+      [lX, lY],
+      [lX + m.lidSheetW, lY],
+      [lX + m.lidSheetW, lY + m.lidH],
+      [lX, lY + m.lidH]
+    ];
+    addPolyline(entities, "CUT", lidPts, true);
+    if (m.glueLap > 0) {
+      addLine(entities, "CREASE", lX + m.glueLap, lY, lX + m.glueLap, lY + m.lidH);
+    }
+    if (params.bleed > 0) {
+      addRect(entities, "BLEED", lX - params.bleed, lY - params.bleed, m.lidSheetW + params.bleed * 2, m.lidH + params.bleed * 2);
+    }
+    addText(entities, "DIMENSIONS", lX + m.glueLap + m.circLid / 2, lY + m.lidH / 2, "LID TUBE WRAP (2\u03C0r)", 3.6, "center");
+    addDim(entities, lX + m.glueLap, lY + m.lidH, lX + m.lidSheetW, lY + m.lidH, 14, `LID 2\u03C0r = ${formatDim(m.circLid, unit, 1)} ${unit}`);
+    addDim(entities, lX + m.lidSheetW, lY, lX + m.lidSheetW, lY + m.lidH, 16, `LID H = ${formatDim(m.lidH, unit, 1)} ${unit}`);
+    const discsX = Math.max(bX + m.baseSheetW, lX + m.lidSheetW) + gap + m.rLidOut;
+    const baseDiscY = bY + m.rBaseOut;
+    entities.push({ kind: "circle", layer: "CUT", cx: discsX, cy: baseDiscY, r: m.rBaseOut });
+    entities.push({ kind: "circle", layer: "CREASE", cx: discsX, cy: baseDiscY, r: m.rIn });
+    if (params.bleed > 0) {
+      entities.push({ kind: "circle", layer: "BLEED", cx: discsX, cy: baseDiscY, r: m.rBaseOut + params.bleed });
+    }
+    addText(entities, "DIMENSIONS", discsX, baseDiscY - 2, "BASE DISC", 3.4, "center");
+    addText(entities, "DIMENSIONS", discsX, baseDiscY + 4, `\xD8${formatDim(m.rBaseOut * 2, unit, 1)} ${unit}`, 2.6, "center");
+    const lidDiscY = baseDiscY + m.rBaseOut + gap + m.rLidOut;
+    entities.push({ kind: "circle", layer: "CUT", cx: discsX, cy: lidDiscY, r: m.rLidOut });
+    entities.push({ kind: "circle", layer: "CREASE", cx: discsX, cy: lidDiscY, r: m.rLidIn });
+    if (params.bleed > 0) {
+      entities.push({ kind: "circle", layer: "BLEED", cx: discsX, cy: lidDiscY, r: m.rLidOut + params.bleed });
+    }
+    if (((_b = params.windowPanel) != null ? _b : getDefaultWindowPanel(params.style)) === "top") {
+      addPreviewWindowEntity(
+        entities,
+        "CUT",
+        params,
+        discsX,
+        lidDiscY,
+        m.rLidIn * 2,
+        m.rLidIn * 2,
+        false,
+        true
+      );
+    }
+    addText(entities, "DIMENSIONS", discsX, lidDiscY - 2, "LID DISC", 3.4, "center");
+    addText(entities, "DIMENSIONS", discsX, lidDiscY + 4, `\xD8${formatDim(m.rLidOut * 2, unit, 1)} ${unit}`, 2.6, "center");
+    if (activeGizmoCollector) {
+      activeGizmoCollector.dimensions.push(
+        {
+          id: "length",
+          label: "\xD8",
+          axis: "x",
+          x1: discsX - m.rBaseOut,
+          y1: baseDiscY,
+          x2: discsX + m.rBaseOut,
+          y2: baseDiscY,
+          offset: 0,
+          sign: 1,
+          scale: 1,
+          min: 20,
+          max: 450
+        },
+        {
+          id: "height",
+          label: "H",
+          axis: "y",
+          x1: bX + m.baseSheetW,
+          y1: bY,
+          x2: bX + m.baseSheetW,
+          y2: bY + m.bodyH,
+          offset: 0,
+          sign: 1,
+          scale: 1,
+          min: 20,
+          max: 600
+        }
+      );
+    }
+    const { cutLengthMm, creaseLengthMm } = measureLengths(entities);
+    const baseOutline = [
+      [-m.circBase / 2, -m.bodyH / 2],
+      [m.circBase / 2, -m.bodyH / 2],
+      [m.circBase / 2, m.bodyH / 2],
+      [-m.circBase / 2, m.bodyH / 2]
+    ];
+    const lidOutline = [
+      [-m.circLid / 2, -m.lidH / 2],
+      [m.circLid / 2, -m.lidH / 2],
+      [m.circLid / 2, m.lidH / 2],
+      [-m.circLid / 2, m.lidH / 2]
+    ];
+    return {
+      entities,
+      wrapPlacements: [
+        {
+          targetId: "base",
+          centerX: bX + m.glueLap + m.circBase / 2,
+          centerY: bY + m.bodyH / 2,
+          width: m.circBase,
+          height: m.bodyH,
+          outline: baseOutline
+        },
+        {
+          targetId: "lid",
+          centerX: lX + m.glueLap + m.circLid / 2,
+          centerY: lY + m.lidH / 2,
+          width: m.circLid,
+          height: m.lidH,
+          outline: lidOutline
+        }
+      ],
+      summary: [
+        {
+          id: "CYL-BASE",
+          code: "CYL-BASE",
+          name: "Cylinder Base Tube + Disc",
+          innerDimensions: { l: m.diameter, w: m.diameter, h: m.bodyH },
+          outerDimensions: { l: m.rBaseOut * 2, w: m.rBaseOut * 2, h: m.bodyH + m.T },
+          flatBlankWidth: m.baseSheetW,
+          flatBlankHeight: m.bodyH,
+          creaseOffset: 0,
+          vGrooveKerf: 0,
+          cutLengthMm: Math.round(cutLengthMm * 0.55),
+          creaseLengthMm: Math.round(creaseLengthMm * 0.55),
+          areaSqM: (m.baseSheetW * m.bodyH + Math.PI * m.rBaseOut * m.rBaseOut) / 1e6,
+          notes: `Spiral-wound tube \xB7 r=${formatDim(m.rIn, unit, 1)}${unit} inner \xB7 2\u03C0r=${formatDim(m.circBase, unit, 1)}${unit}`
+        },
+        {
+          id: "CYL-LID",
+          code: "CYL-LID",
+          name: "Cylinder Telescoping Lid + Disc",
+          innerDimensions: { l: m.rLidIn * 2, w: m.rLidIn * 2, h: m.lidH },
+          outerDimensions: { l: m.rLidOut * 2, w: m.rLidOut * 2, h: m.lidH + m.T },
+          flatBlankWidth: m.lidSheetW,
+          flatBlankHeight: m.lidH,
+          creaseOffset: 0,
+          vGrooveKerf: 0,
+          cutLengthMm: Math.round(cutLengthMm * 0.45),
+          creaseLengthMm: Math.round(creaseLengthMm * 0.45),
+          areaSqM: (m.lidSheetW * m.lidH + Math.PI * m.rLidOut * m.rLidOut) / 1e6,
+          notes: `Fit clearance ${formatDim(m.clear, unit, 2)}${unit} radial \xB7 lid height ${formatDim(m.lidH, unit, 1)}${unit}`
+        }
+      ]
+    };
+  }
+  function sampleQuadArc(x0, y0, x1, y1, sagY, segs = 24) {
+    const pts = [];
+    const mx = (x0 + x1) / 2;
+    const cy = (y0 + y1) / 2 + sagY * 2;
+    for (let i2 = 0; i2 <= segs; i2++) {
+      const t2 = i2 / segs;
+      const inv = 1 - t2;
+      pts.push([
+        inv * inv * x0 + 2 * inv * t2 * mx + t2 * t2 * x1,
+        inv * inv * y0 + 2 * inv * t2 * cy + t2 * t2 * y1
+      ]);
+    }
+    return pts;
+  }
+  function buildPillowBox(originX, originY, params) {
+    const m = computePillowMetrics(params);
+    const entities = [];
+    const unit = params.unit;
+    const x0 = originX;
+    const x1 = x0 + m.glueLap;
+    const x2 = x1 + m.panelW;
+    const x3 = x2 + m.panelW;
+    const yTop = originY + m.arcSag;
+    const yBot = yTop + m.bodyL;
+    const midY = (yTop + yBot) / 2;
+    const topArc1 = sampleQuadArc(x1, yTop, x2, yTop, -m.arcSag, 24);
+    const topArc2 = sampleQuadArc(x2, yTop, x3, yTop, -m.arcSag, 24);
+    const botArc2 = sampleQuadArc(x3, yBot, x2, yBot, m.arcSag, 24);
+    const botArc1 = sampleQuadArc(x2, yBot, x1, yBot, m.arcSag, 24);
+    const insertThumbNotch = (arcPts, cx2, cy2, dirY) => {
+      if (m.notchR < 1.5) return arcPts;
+      const leftIdx = arcPts.findIndex((pt) => Math.abs(pt[0] - cx2) <= m.notchR);
+      if (leftIdx === -1) return arcPts;
+      let rightIdx = leftIdx;
+      for (let i2 = leftIdx; i2 < arcPts.length; i2++) {
+        if (Math.abs(arcPts[i2][0] - cx2) <= m.notchR) rightIdx = i2;
+      }
+      const notchPts = [];
+      const steps = 12;
+      const xStart = arcPts[leftIdx][0];
+      const xEnd = arcPts[rightIdx][0];
+      const goingRight = xEnd >= xStart;
+      for (let s2 = 0; s2 <= steps; s2++) {
+        const ang = goingRight ? Math.PI - s2 / steps * Math.PI : s2 / steps * Math.PI;
+        notchPts.push([
+          cx2 + Math.cos(ang) * m.notchR,
+          cy2 + dirY * Math.sin(ang) * m.notchR
+        ]);
+      }
+      return [...arcPts.slice(0, leftIdx), ...notchPts, ...arcPts.slice(rightIdx + 1)];
+    };
+    const p2TopFinal = insertThumbNotch(topArc2, (x2 + x3) / 2, yTop - m.arcSag, 1);
+    const p2BotFinal = insertThumbNotch(botArc2, (x2 + x3) / 2, yBot + m.arcSag, -1);
+    const outerContour = [
+      ...topArc1,
+      ...p2TopFinal.slice(1),
+      [x3, yBot],
+      ...p2BotFinal.slice(1),
+      ...botArc1.slice(1),
+      ...m.glueLap > 0 ? [
+        [x0, yBot - 10],
+        [x0, yTop + 10]
+      ] : []
+    ];
+    addPolyline(entities, "CUT", outerContour, true);
+    addPolyline(entities, "CREASE", sampleQuadArc(x1, yTop, x2, yTop, m.arcSag, 24), false);
+    addPolyline(entities, "CREASE", sampleQuadArc(x2, yTop, x3, yTop, m.arcSag, 24), false);
+    addPolyline(entities, "CREASE", sampleQuadArc(x1, yBot, x2, yBot, -m.arcSag, 24), false);
+    addPolyline(entities, "CREASE", sampleQuadArc(x2, yBot, x3, yBot, -m.arcSag, 24), false);
+    if (m.glueLap > 0) {
+      addLine(entities, "CREASE", x1, yTop, x1, yBot);
+      addText(entities, "DIMENSIONS", x0 + m.glueLap / 2, midY, "GLUE", 2.4, "center", -90);
+    }
+    addLine(entities, "CREASE", x2, yTop, x2, yBot);
+    if (params.bleed > 0) {
+      addRect(
+        entities,
+        "BLEED",
+        x0 - params.bleed,
+        originY - params.bleed,
+        m.totalBlankW + params.bleed * 2,
+        m.totalBlankH + params.bleed * 2
+      );
+    }
+    addPreviewWindowEntity(
+      entities,
+      "CUT",
+      params,
+      (x1 + x2) / 2,
+      midY,
+      m.panelW * 0.85,
+      Math.max(18, m.bodyL - m.arcSag * 2.2),
+      false,
+      true
+    );
+    addText(entities, "DIMENSIONS", (x1 + x2) / 2, midY, "FRONT", 3.4, "center");
+    addText(entities, "DIMENSIONS", (x2 + x3) / 2, midY, "BACK", 3.4, "center");
+    addDim(entities, x1, originY, x2, originY, -14, `W = ${formatDim(m.panelW, unit, 1)} ${unit}`);
+    addDim(entities, x3, yTop, x3, yBot, 16, `L = ${formatDim(m.bodyL, unit, 1)} ${unit}`);
+    if (activeGizmoCollector) {
+      activeGizmoCollector.dimensions.push(
+        {
+          id: "width",
+          label: "W",
+          axis: "x",
+          x1,
+          y1: midY,
+          x2,
+          y2: midY,
+          offset: 0,
+          sign: 1,
+          scale: 1,
+          min: 30,
+          max: 400
+        },
+        {
+          id: "length",
+          label: "L",
+          axis: "y",
+          x1: x3,
+          y1: yTop,
+          x2: x3,
+          y2: yBot,
+          offset: 0,
+          sign: 1,
+          scale: 1,
+          min: 40,
+          max: 600
+        }
+      );
+    }
+    const cx = x0 + m.totalBlankW / 2;
+    const cy = originY + m.totalBlankH / 2;
+    const { cutLengthMm, creaseLengthMm } = measureLengths(entities);
+    return {
+      entities,
+      wrapPlacement: {
+        targetId: "carton",
+        centerX: cx,
+        centerY: cy,
+        width: m.totalBlankW,
+        height: m.totalBlankH,
+        outline: outerContour.map(([px, py]) => [px - cx, py - cy])
+      },
+      summary: {
+        id: "PILLOW-01",
+        code: "PILLOW-01",
+        name: "Curved Pillow Box",
+        innerDimensions: { l: m.bodyL, w: m.panelW, h: m.depthH },
+        outerDimensions: { l: m.bodyL + m.T * 2, w: m.panelW, h: m.depthH + m.T * 2 },
+        flatBlankWidth: m.totalBlankW,
+        flatBlankHeight: m.totalBlankH,
+        creaseOffset: m.T,
+        vGrooveKerf: 0,
+        cutLengthMm,
+        creaseLengthMm,
+        areaSqM: m.totalBlankW * m.totalBlankH / 1e6,
+        notes: `1-piece folding pillow carton \xB7 arc sag ${formatDim(m.arcSag, unit, 1)}${unit} \xB7 thumb notches on rear tuck arcs`
+      }
+    };
+  }
+  function buildPolygonVertices(cx, cy, circumR, sides, edgeStartX, edgeStartY, edgeEndX, edgeEndY) {
+    const startAngle = Math.atan2(edgeStartY - cy, edgeStartX - cx);
+    const endAngle = Math.atan2(edgeEndY - cy, edgeEndX - cx);
+    let step = endAngle - startAngle;
+    while (step > Math.PI) step -= Math.PI * 2;
+    while (step < -Math.PI) step += Math.PI * 2;
+    const sign = step >= 0 ? 1 : -1;
+    const delta = sign * 2 * Math.PI / sides;
+    const verts = [];
+    for (let i2 = 0; i2 < sides; i2++) {
+      const a2 = startAngle + i2 * delta;
+      verts.push([cx + Math.cos(a2) * circumR, cy + Math.sin(a2) * circumR]);
+    }
+    return verts;
+  }
+  function buildPolygonBox(originX, originY, params) {
+    const m = computePolygonMetrics(params);
+    const entities = [];
+    const unit = params.unit;
+    const N = m.sides;
+    const stripX = originX + m.glueLap;
+    const yTop = originY + m.apothem * 2 + m.tuckH;
+    const yBot = yTop + m.bodyH;
+    const cIdx = m.centerIdx;
+    const cX0 = stripX + cIdx * m.faceW;
+    const cX1 = cX0 + m.faceW;
+    const cMid = (cX0 + cX1) / 2;
+    const lidCy = yTop - m.apothem;
+    const lidVerts = buildPolygonVertices(cMid, lidCy, m.circumR, N, cX0, yTop, cX1, yTop);
+    const botCy = yBot + m.apothem;
+    const botVerts = buildPolygonVertices(cMid, botCy, m.circumR, N, cX0, yBot, cX1, yBot);
+    if (m.glueLap > 0) {
+      addPolyline(
+        entities,
+        "CUT",
+        [
+          [stripX, yTop],
+          [originX, yTop + 6],
+          [originX, yBot - 6],
+          [stripX, yBot]
+        ],
+        false
+      );
+      addLine(entities, "CREASE", stripX, yTop, stripX, yBot);
+      addText(entities, "DIMENSIONS", originX + m.glueLap / 2, (yTop + yBot) / 2, "GLUE", 2.4, "center", -90);
+    } else {
+      addLine(entities, "CUT", stripX, yTop, stripX, yBot);
+    }
+    addLine(entities, "CUT", stripX + N * m.faceW, yTop, stripX + N * m.faceW, yBot);
+    for (let i2 = 1; i2 < N; i2++) {
+      const px = stripX + i2 * m.faceW;
+      addLine(entities, "CREASE", px, yTop, px, yBot);
+    }
+    for (let i2 = 0; i2 < N; i2++) {
+      const px0 = stripX + i2 * m.faceW;
+      const px1 = px0 + m.faceW;
+      const pMid = (px0 + px1) / 2;
+      addText(entities, "DIMENSIONS", pMid, (yTop + yBot) / 2, `${i2 + 1}`, 3, "center");
+      if (i2 === cIdx) {
+        addLine(entities, "CREASE", px0, yTop, px1, yTop);
+        addLine(entities, "CREASE", px0, yBot, px1, yBot);
+      } else if (Math.abs(i2 - cIdx) === 1) {
+        addLine(entities, "CUT", px0, yTop, px1, yTop);
+        addLine(entities, "CUT", px0, yBot, px1, yBot);
+      } else {
+        const taper = Math.min(8, m.faceW * 0.16);
+        addPolyline(
+          entities,
+          "CUT",
+          [
+            [px0, yTop],
+            [px0 + taper, yTop - m.dustH],
+            [px1 - taper, yTop - m.dustH],
+            [px1, yTop]
+          ],
+          false
+        );
+        addLine(entities, "CREASE", px0, yTop, px1, yTop);
+        addPolyline(
+          entities,
+          "CUT",
+          [
+            [px0, yBot],
+            [px0 + taper, yBot + m.dustH],
+            [px1 - taper, yBot + m.dustH],
+            [px1, yBot]
+          ],
+          false
+        );
+        addLine(entities, "CREASE", px0, yBot, px1, yBot);
+      }
+    }
+    const oppIdx = Math.floor(N / 2);
+    for (let i2 = 1; i2 < N; i2++) {
+      const a2 = lidVerts[i2];
+      const b = lidVerts[(i2 + 1) % N];
+      if (i2 === oppIdx) {
+        const dx = b[0] - a2[0];
+        const dy = b[1] - a2[1];
+        const len = Math.hypot(dx, dy) || 1;
+        let nx = -dy / len;
+        let ny = dx / len;
+        const mx = (a2[0] + b[0]) / 2;
+        const my = (a2[1] + b[1]) / 2;
+        if (nx * (mx - cMid) + ny * (my - lidCy) < 0) {
+          nx = -nx;
+          ny = -ny;
+        }
+        const tuckInset = Math.min(5, len * 0.12);
+        addPolyline(
+          entities,
+          "CUT",
+          [
+            a2,
+            [a2[0] + dx / len * tuckInset + nx * m.tuckH, a2[1] + dy / len * tuckInset + ny * m.tuckH],
+            [b[0] - dx / len * tuckInset + nx * m.tuckH, b[1] - dy / len * tuckInset + ny * m.tuckH],
+            b
+          ],
+          false
+        );
+        addLine(entities, "CREASE", a2[0], a2[1], b[0], b[1]);
+      } else {
+        addLine(entities, "CUT", a2[0], a2[1], b[0], b[1]);
+      }
+    }
+    addText(entities, "DIMENSIONS", cMid, lidCy, N === 8 ? "OCT LID" : "HEX LID", 3, "center");
+    for (let i2 = 1; i2 < N; i2++) {
+      const a2 = botVerts[i2];
+      const b = botVerts[(i2 + 1) % N];
+      addLine(entities, "CUT", a2[0], a2[1], b[0], b[1]);
+    }
+    addText(entities, "DIMENSIONS", cMid, botCy, N === 8 ? "OCT BASE" : "HEX BASE", 3, "center");
+    addPreviewWindowEntity(
+      entities,
+      "CUT",
+      params,
+      cMid,
+      (yTop + yBot) / 2,
+      m.faceW * 0.85,
+      m.bodyH * 0.85,
+      false,
+      true
+    );
+    const totalH = m.bodyH + m.apothem * 4 + m.tuckH;
+    if (params.bleed > 0) {
+      addRect(entities, "BLEED", originX - params.bleed, originY - params.bleed, m.totalStripW + params.bleed * 2, totalH + params.bleed * 2);
+    }
+    addDim(entities, cX0, yTop, cX1, yTop, 12, `FACE ${formatDim(m.faceW, unit, 1)}`);
+    addDim(entities, stripX + N * m.faceW, yTop, stripX + N * m.faceW, yBot, 16, `H = ${formatDim(m.bodyH, unit, 1)} ${unit}`);
+    if (activeGizmoCollector) {
+      activeGizmoCollector.dimensions.push({
+        id: "height",
+        label: "H",
+        axis: "y",
+        x1: stripX + N * m.faceW,
+        y1: yTop,
+        x2: stripX + N * m.faceW,
+        y2: yBot,
+        offset: 0,
+        sign: 1,
+        scale: 1,
+        min: 20,
+        max: 500
+      });
+    }
+    const cx = originX + m.totalStripW / 2;
+    const cy = originY + totalH / 2;
+    const { cutLengthMm, creaseLengthMm } = measureLengths(entities);
+    return {
+      entities,
+      wrapPlacement: {
+        targetId: "carton",
+        centerX: cx,
+        centerY: cy,
+        width: m.totalStripW,
+        height: totalH,
+        outline: [
+          [-m.totalStripW / 2, -totalH / 2],
+          [m.totalStripW / 2, -totalH / 2],
+          [m.totalStripW / 2, totalH / 2],
+          [-m.totalStripW / 2, totalH / 2]
+        ]
+      },
+      summary: {
+        id: N === 8 ? "OCT-01" : "HEX-01",
+        code: N === 8 ? "OCT-01" : "HEX-01",
+        name: N === 8 ? "Octagon Folding Box" : "Hexagon Folding Box",
+        innerDimensions: { l: m.diameter, w: m.diameter, h: m.bodyH },
+        outerDimensions: { l: m.diameter + m.T * 2, w: m.diameter + m.T * 2, h: m.bodyH + m.T * 2 },
+        flatBlankWidth: m.totalStripW,
+        flatBlankHeight: totalH,
+        creaseOffset: m.T,
+        vGrooveKerf: 0,
+        cutLengthMm,
+        creaseLengthMm,
+        areaSqM: m.totalStripW * totalH / 1e6,
+        notes: `${N}-sided regular polygon carton \xB7 face ${formatDim(m.faceW, unit, 1)}${unit} \xB7 circum-\xD8${formatDim(m.diameter, unit, 1)}${unit}`
+      }
+    };
+  }
+  function buildPizzaBox(originX, originY, params) {
+    const m = computePizzaMetrics(params);
+    const entities = [];
+    const unit = params.unit;
+    const isSelfLock = m.variant === "self-locking";
+    const x0 = originX;
+    const xL = x0 + m.H;
+    const xR = xL + m.L;
+    const xEnd = xR + m.H;
+    const y0 = originY;
+    const yLidTop = y0 + m.frontFlapH;
+    const yRearTop = yLidTop + m.lidW;
+    const yBaseTop = yRearTop + m.rearH;
+    const yBaseBot = yBaseTop + m.W;
+    const yFrontOuterEnd = yBaseBot + m.H;
+    const yFrontInnerStart = yFrontOuterEnd + m.rollBridge;
+    const yFrontEnd = yFrontInnerStart + m.innerFrontH;
+    const midX = (xL + xR) / 2;
+    const wingTaper = Math.min(12, m.wingW * 0.28);
+    const frontTaper = Math.min(10, m.frontFlapH * 0.28);
+    const tabTaper = Math.min(5, m.dustTabLen * 0.14);
+    const tabW = m.lockSlotW * 0.86;
+    const tabProtrude = isSelfLock ? m.frontTabH : Math.min(5, m.frontFlapH * 0.18);
+    const lSlotCx = midX - m.lockSlotOffsetX;
+    const rSlotCx = midX + m.lockSlotOffsetX;
+    let contour;
+    let bleedTop = y0 - tabProtrude;
+    let bleedBot = yFrontEnd;
+    if (isSelfLock) {
+      const lidR = m.lidCornerR;
+      const tongueR = m.lidTongueR;
+      const tongueDrop = tongueR * 0.72;
+      const wingInset = Math.min(2.5, m.T * 1.15);
+      const innerInset = Math.min(3, m.T * 1.4);
+      const wedgeCut = Math.max(8, Math.min(m.H * 0.78, m.dustTabLen * 0.85));
+      const frontSlitGap = Math.max(1, m.T * 0.8);
+      const arcCorner = (cx2, cy2, r2, aStart, aEnd, steps = 8) => Array.from({ length: steps + 1 }, (_, i2) => {
+        const a2 = aStart + i2 / steps * (aEnd - aStart);
+        return [cx2 + Math.cos(a2) * r2, cy2 + Math.sin(a2) * r2];
+      });
+      const lidTonguePts = Array.from({ length: 11 }, (_, i2) => {
+        const a2 = Math.PI + i2 / 10 * Math.PI;
+        return [midX + Math.cos(a2) * tongueR, y0 + Math.sin(a2) * tongueDrop];
+      });
+      bleedTop = y0 - tongueDrop;
+      bleedBot = yFrontEnd + tabProtrude;
+      contour = [
+        // Rounded left corner of lid front tuck flap -> top edge with center catch tongue -> rounded right corner
+        ...arcCorner(xL + wingInset + lidR, y0 + lidR, lidR, Math.PI, Math.PI * 1.5),
+        ...lidTonguePts,
+        ...arcCorner(xR - wingInset - lidR, y0 + lidR, lidR, Math.PI * 1.5, Math.PI * 2),
+        // Right lid tuck wing (stepped inside base side wall)
+        [xR - wingInset, yLidTop],
+        [xR + m.wingW - 1, yLidTop],
+        [xR + m.wingW, yLidTop + 3],
+        [xR + m.wingW, yRearTop - 3],
+        [xR + m.wingW - 1, yRearTop],
+        [xR, yRearTop],
+        // Rear hinge wall right edge
+        [xR, yBaseTop],
+        // Rear base dust tab (right)
+        [xR + m.H - 1.5, yBaseTop - m.dustTabLen],
+        [xR + m.H, yBaseTop - m.dustTabLen + 3],
+        [xR + m.H, yBaseTop],
+        // Right base side wall
+        [xEnd, yBaseTop],
+        [xEnd, yBaseBot],
+        // Front angled corner dust flap (right) — tapers sharply to tuck inside the double-folded front wall!
+        [xR + m.H - wedgeCut * 0.25, yBaseBot + m.dustTabLen],
+        [xR + frontSlitGap, yBaseBot + m.dustTabLen * 0.58],
+        [xR + frontSlitGap, yBaseBot],
+        // Outer front wall (right edge) -> double-crease roll-over bridge -> inner front wall (right edge)
+        [xR - 0.5, yBaseBot],
+        [xR - 0.5, yFrontOuterEnd],
+        [xR - innerInset, yFrontInnerStart],
+        [xR - innerInset - 1.5, yFrontEnd],
+        // Twin front locking tabs (bottom edge of inner roll-over wall, plugging straight into base floor slots!)
+        [rSlotCx + tabW / 2, yFrontEnd],
+        [rSlotCx + tabW / 2 - 2, yFrontEnd + tabProtrude],
+        [rSlotCx - tabW / 2 + 2, yFrontEnd + tabProtrude],
+        [rSlotCx - tabW / 2, yFrontEnd],
+        [lSlotCx + tabW / 2, yFrontEnd],
+        [lSlotCx + tabW / 2 - 2, yFrontEnd + tabProtrude],
+        [lSlotCx - tabW / 2 + 2, yFrontEnd + tabProtrude],
+        [lSlotCx - tabW / 2, yFrontEnd],
+        // Inner front wall (left edge) -> bridge -> outer front wall (left edge)
+        [xL + innerInset + 1.5, yFrontEnd],
+        [xL + innerInset, yFrontInnerStart],
+        [xL + 0.5, yFrontOuterEnd],
+        [xL + 0.5, yBaseBot],
+        // Front angled corner dust flap (left)
+        [xL - frontSlitGap, yBaseBot],
+        [xL - frontSlitGap, yBaseBot + m.dustTabLen * 0.58],
+        [xL - m.H + wedgeCut * 0.25, yBaseBot + m.dustTabLen],
+        // Left base side wall
+        [x0, yBaseBot],
+        [x0, yBaseTop],
+        // Rear base dust tab (left)
+        [xL - m.H, yBaseTop],
+        [xL - m.H, yBaseTop - m.dustTabLen + 3],
+        [xL - m.H + 1.5, yBaseTop - m.dustTabLen],
+        [xL, yBaseTop],
+        // Rear hinge wall left edge
+        [xL, yRearTop],
+        // Left lid tuck wing
+        [xL - m.wingW + 1, yRearTop],
+        [xL - m.wingW, yRearTop - 3],
+        [xL - m.wingW, yLidTop + 3],
+        [xL - m.wingW + 1, yLidTop],
+        [xL + wingInset, yLidTop]
+      ];
+    } else {
+      const wingMidY = (yLidTop + yRearTop) / 2;
+      const rightWingArcPts = Array.from({ length: 11 }, (_, i2) => {
+        const a2 = -Math.PI / 2 + i2 / 10 * Math.PI;
+        return [
+          xR + m.wingW + Math.cos(a2) * Math.min(6, m.wingBumpR * 0.55),
+          wingMidY + Math.sin(a2) * m.wingBumpR
+        ];
+      });
+      const leftWingArcPts = Array.from({ length: 11 }, (_, i2) => {
+        const a2 = Math.PI / 2 + i2 / 10 * Math.PI;
+        return [
+          xL - m.wingW + Math.cos(a2) * Math.min(6, m.wingBumpR * 0.55),
+          wingMidY + Math.sin(a2) * m.wingBumpR
+        ];
+      });
+      contour = [
+        [xL + frontTaper, y0],
+        // Twin front lock tabs aligned with the locking slots
+        [lSlotCx - tabW / 2, y0],
+        [lSlotCx - tabW / 2 + 2, y0 - tabProtrude],
+        [lSlotCx + tabW / 2 - 2, y0 - tabProtrude],
+        [lSlotCx + tabW / 2, y0],
+        [rSlotCx - tabW / 2, y0],
+        [rSlotCx - tabW / 2 + 2, y0 - tabProtrude],
+        [rSlotCx + tabW / 2 - 2, y0 - tabProtrude],
+        [rSlotCx + tabW / 2, y0],
+        [xR - frontTaper, y0],
+        [xR, yLidTop],
+        // Right lid wing (with thumb/lock arc)
+        [xR + m.wingW, yLidTop + wingTaper],
+        ...rightWingArcPts,
+        [xR + m.wingW, yRearTop - wingTaper],
+        [xR, yRearTop],
+        // Rear spine right edge
+        [xR, yBaseTop],
+        // Right base side wall + corner locking tabs
+        [xR + m.H - tabTaper, yBaseTop - m.dustTabLen],
+        [xR + m.H, yBaseTop - m.dustTabLen],
+        [xR + m.H, yBaseTop],
+        [xEnd, yBaseTop],
+        [xEnd, yBaseBot],
+        [xR + m.H, yBaseBot],
+        [xR + m.H, yBaseBot + m.dustTabLen],
+        [xR + m.H - tabTaper, yBaseBot + m.dustTabLen],
+        [xR, yBaseBot],
+        [xR, yFrontEnd],
+        // Base front roll-over wall (with optional semicircular thumb notch)
+        ...m.notchR >= 2 ? Array.from({ length: 13 }, (_, s2) => {
+          const ang = s2 / 12 * Math.PI;
+          return [midX + Math.cos(ang) * m.notchR, yFrontEnd - Math.sin(ang) * m.notchR];
+        }) : [],
+        [xL, yFrontEnd],
+        [xL, yBaseBot],
+        [xL - m.H + tabTaper, yBaseBot + m.dustTabLen],
+        [xL - m.H, yBaseBot + m.dustTabLen],
+        [xL - m.H, yBaseBot],
+        [x0, yBaseBot],
+        [x0, yBaseTop],
+        [xL - m.H, yBaseTop],
+        [xL - m.H, yBaseTop - m.dustTabLen],
+        [xL - m.H + tabTaper, yBaseTop - m.dustTabLen],
+        [xL, yBaseTop],
+        // Rear spine left edge
+        [xL, yRearTop],
+        // Left lid wing
+        [xL - m.wingW, yRearTop - wingTaper],
+        ...leftWingArcPts,
+        [xL - m.wingW, yLidTop + wingTaper],
+        [xL, yLidTop]
+      ];
+    }
+    addPolyline(entities, "CUT", contour, true);
+    addLine(entities, "CREASE", xL, yLidTop, xR, yLidTop);
+    addLine(entities, "CREASE", xL, yRearTop, xR, yRearTop);
+    addLine(entities, "CREASE", xL, yBaseTop, xR, yBaseTop);
+    addLine(entities, "CREASE", xL, yBaseBot, xR, yBaseBot);
+    if (isSelfLock) {
+      addLine(entities, "CREASE", xL + 0.5, yFrontOuterEnd, xR - 0.5, yFrontOuterEnd);
+      addLine(entities, "CREASE", xL + 0.5, yFrontInnerStart, xR - 0.5, yFrontInnerStart);
+      addLine(entities, "CREASE", xL - m.H, yBaseTop, xL, yBaseTop);
+      addLine(entities, "CREASE", xR, yBaseTop, xR + m.H, yBaseTop);
+      addLine(entities, "CREASE", xL - m.H, yBaseBot, xL, yBaseBot);
+      addLine(entities, "CREASE", xR, yBaseBot, xR + m.H, yBaseBot);
+      const thumbY = (yFrontOuterEnd + yFrontInnerStart) / 2;
+      entities.push(
+        { kind: "arc", layer: "CUT", cx: midX, cy: thumbY, r: m.frontThumbR, startAngle: 0, endAngle: Math.PI },
+        { kind: "arc", layer: "CUT", cx: midX, cy: thumbY, r: m.frontThumbR, startAngle: Math.PI, endAngle: Math.PI * 2 }
+      );
+    }
+    addLine(entities, "CREASE", xL, yLidTop, xL, yRearTop);
+    addLine(entities, "CREASE", xR, yLidTop, xR, yRearTop);
+    addLine(entities, "CREASE", xL, yBaseTop, xL, yBaseBot);
+    addLine(entities, "CREASE", xR, yBaseTop, xR, yBaseBot);
+    for (const sx of [lSlotCx, rSlotCx]) {
+      addRect(entities, "CUT", sx - m.lockSlotW / 2, yBaseBot - m.lockSlotH / 2, m.lockSlotW, m.lockSlotH);
+    }
+    if (m.ventHolesEnabled) {
+      const ventY = (yRearTop + yBaseTop) / 2;
+      for (const vx of [midX - m.ventOffsetX, midX + m.ventOffsetX]) {
+        entities.push(
+          { kind: "arc", layer: "CUT", cx: vx, cy: ventY, r: m.ventR, startAngle: 0, endAngle: Math.PI },
+          { kind: "arc", layer: "CUT", cx: vx, cy: ventY, r: m.ventR, startAngle: Math.PI, endAngle: Math.PI * 2 }
+        );
+      }
+    }
+    addPreviewWindowEntity(
+      entities,
+      "CUT",
+      params,
+      midX,
+      (yLidTop + yRearTop) / 2,
+      m.L,
+      m.lidW,
+      false,
+      true
+    );
+    if (params.bleed > 0) {
+      addRect(
+        entities,
+        "BLEED",
+        x0 - params.bleed,
+        bleedTop - params.bleed,
+        m.totalBlankW + params.bleed * 2,
+        bleedBot - bleedTop + params.bleed * 2
+      );
+    }
+    addText(entities, "DIMENSIONS", midX, (yLidTop + yRearTop) / 2, "LID TOP PANEL", 4.5, "center");
+    addText(entities, "DIMENSIONS", midX, (yBaseTop + yBaseBot) / 2, "BASE PANEL", 4.5, "center");
+    addText(
+      entities,
+      "DIMENSIONS",
+      midX,
+      (yRearTop + yBaseTop) / 2,
+      m.ventHolesEnabled ? "REAR HINGE \xB7 VENTS" : "REAR HINGE WALL",
+      2.6,
+      "center"
+    );
+    addText(
+      entities,
+      "DIMENSIONS",
+      midX,
+      (yBaseBot + yFrontOuterEnd) / 2,
+      isSelfLock ? "OUTER FRONT WALL" : "FRONT WALL",
+      2.6,
+      "center"
+    );
+    if (isSelfLock) {
+      addText(entities, "DIMENSIONS", midX, (yFrontInnerStart + yFrontEnd) / 2, "INNER ROLL-OVER LOCK", 2.4, "center");
+    }
+    addDim(entities, xL, yBaseTop, xR, yBaseTop, 16, `L = ${formatDim(m.L, unit, 1)} ${unit}`);
+    addDim(entities, xEnd, yBaseTop, xEnd, yBaseBot, 16, `W = ${formatDim(m.W, unit, 1)} ${unit}`);
+    addDim(entities, xR, yBaseBot, xR, yFrontOuterEnd, 14, `H = ${formatDim(m.H, unit, 1)} ${unit}`);
+    if (activeGizmoCollector) {
+      activeGizmoCollector.dimensions.push(
+        {
+          id: "length",
+          label: "L",
+          axis: "x",
+          x1: xL,
+          y1: yBaseTop,
+          x2: xR,
+          y2: yBaseTop,
+          offset: 0,
+          sign: 1,
+          scale: 1,
+          min: 60,
+          max: 650
+        },
+        {
+          id: "width",
+          label: "W",
+          axis: "y",
+          x1: xEnd,
+          y1: yBaseTop,
+          x2: xEnd,
+          y2: yBaseBot,
+          offset: 0,
+          sign: 1,
+          scale: 1,
+          min: 60,
+          max: 650
+        }
+      );
+    }
+    const cx = x0 + m.totalBlankW / 2;
+    const cy = y0 + m.totalBlankH / 2;
+    const { cutLengthMm, creaseLengthMm } = measureLengths(entities);
+    return {
+      entities,
+      wrapPlacement: {
+        targetId: "carton",
+        centerX: cx,
+        centerY: cy,
+        width: m.totalBlankW,
+        height: m.totalBlankH,
+        outline: contour.map(([px, py]) => [px - cx, py - cy])
+      },
+      summary: {
+        id: isSelfLock ? "PIZZA-SL" : "PIZZA-01",
+        code: isSelfLock ? "PIZZA-SL" : "PIZZA-01",
+        name: isSelfLock ? "Self-Locking Small Pizza Box" : "Flat Hinged Pizza Box (FEFCO 0426)",
+        innerDimensions: { l: m.L, w: m.W, h: m.H },
+        outerDimensions: { l: m.L + m.T * 4, w: m.W + m.T * 3, h: m.H + m.T * 2 },
+        flatBlankWidth: m.totalBlankW,
+        flatBlankHeight: m.totalBlankH,
+        creaseOffset: m.T,
+        vGrooveKerf: 0,
+        cutLengthMm,
+        creaseLengthMm,
+        areaSqM: m.totalBlankW * m.totalBlankH / 1e6,
+        notes: `${isSelfLock ? "Self-locking chamfered corners" : "Standard FEFCO 0426"} \xB7 2 front lock slots${m.ventHolesEnabled ? " \xB7 2 rear steam vents" : ""} \xB7 rear hinge ${formatDim(m.rearH, unit, 1)}${unit}`
+      }
+    };
+  }
   function measureLengths(entities) {
     let cutLengthMm = 0;
     let creaseLengthMm = 0;
@@ -5717,11 +6866,31 @@
         entities.push(...gable.entities);
         components.push(gable.summary);
         wrapPlacements.push(gable.wrapPlacement);
+      } else if (params.style === "cylinder") {
+        const cyl = buildCylinderTube(cursorX, 0, params);
+        entities.push(...cyl.entities);
+        components.push(...cyl.summary);
+        wrapPlacements.push(...cyl.wrapPlacements);
+      } else if (params.style === "pillow") {
+        const pillow = buildPillowBox(cursorX, 0, params);
+        entities.push(...pillow.entities);
+        components.push(pillow.summary);
+        wrapPlacements.push(pillow.wrapPlacement);
+      } else if (params.style === "polygon") {
+        const poly = buildPolygonBox(cursorX, 0, params);
+        entities.push(...poly.entities);
+        components.push(poly.summary);
+        wrapPlacements.push(poly.wrapPlacement);
+      } else if (params.style === "pizza") {
+        const pizza = buildPizzaBox(cursorX, 0, params);
+        entities.push(...pizza.entities);
+        components.push(pizza.summary);
+        wrapPlacements.push(pizza.wrapPlacement);
       }
       const geomBounds = computeEntityBounds(entities);
       const { entities: titleEntities, sheetBounds } = buildTitleBlock(geomBounds, params, components);
       entities.push(...titleEntities);
-      const isSheetStock = params.style === "rte" || params.style === "ste" || params.style === "crashlock" || params.style === "rsc" || params.style === "bag" || params.style === "reft" || params.style === "gable";
+      const isSheetStock = params.style === "rte" || params.style === "ste" || params.style === "crashlock" || params.style === "rsc" || params.style === "bag" || params.style === "reft" || params.style === "gable" || params.style === "pillow" || params.style === "polygon" || params.style === "pizza";
       return {
         entities,
         bounds: geomBounds,
@@ -7541,6 +8710,21 @@
     if (style === "gable") {
       return [{ id: "carton", label: "Gable Box Print Sheet", partCode: "GABLE-01" }];
     }
+    if (style === "cylinder") {
+      return [
+        { id: "base", label: "Base Tube Wrap", partCode: "CYL-BASE" },
+        { id: "lid", label: "Lid Tube Wrap", partCode: "CYL-LID" }
+      ];
+    }
+    if (style === "pillow") {
+      return [{ id: "carton", label: "Pillow Box Print Sheet", partCode: "PILLOW-01" }];
+    }
+    if (style === "polygon") {
+      return [{ id: "carton", label: "Polygon Box Print Sheet", partCode: "POLY-01" }];
+    }
+    if (style === "pizza") {
+      return [{ id: "carton", label: "Pizza Box Print Sheet", partCode: "PIZZA-01" }];
+    }
     if (style === "bag") {
       return [{ id: "bag", label: "Paper Bag Sheet", partCode: "BAG-01" }];
     }
@@ -8704,6 +9888,234 @@
             label: "Dust Flap (Tucked)",
             kind: "tuck",
             rect: { x: m.xBaseRight, y: m.yBaseBot, w: m.dustW, h: m.yFrontEnd - m.yBaseBot }
+          }
+        ]
+      };
+    }
+    if (params.style === "cylinder") {
+      const m = computeCylinderMetrics(params);
+      const isLid = targetId === "lid";
+      const w = isLid ? m.circLid : m.circBase;
+      const h = isLid ? m.lidH : m.bodyH;
+      const bleed = Math.max(2, params.bleed || 3);
+      const hw = w / 2;
+      const hh = h / 2;
+      return {
+        targetId: isLid ? "lid" : "base",
+        title: isLid ? "Cylinder Lid Wrap" : "Cylinder Base Wrap",
+        partCode: isLid ? "TUBE-LID" : "TUBE-BASE",
+        sheetWidth: w + bleed * 2,
+        sheetHeight: h + bleed * 2,
+        bleed,
+        turnIn: 0,
+        wrapOutline: [
+          [-hw, -hh],
+          [hw, -hh],
+          [hw, hh],
+          [-hw, hh]
+        ],
+        foldLines: [[0, -hh, 0, hh]],
+        panels: [
+          {
+            id: isLid ? "cyl-lid-front" : "cyl-base-front",
+            label: isLid ? "Lid Front Arc" : "Base Front Arc",
+            role: "front",
+            x: -hw,
+            y: -hh,
+            w: hw,
+            h,
+            uprightRotation: 0,
+            advertInset: 0
+          },
+          {
+            id: isLid ? "cyl-lid-back" : "cyl-base-back",
+            label: isLid ? "Lid Back Arc" : "Base Back Arc",
+            role: "back",
+            x: 0,
+            y: -hh,
+            w: hw,
+            h,
+            uprightRotation: 0,
+            advertInset: 0
+          }
+        ]
+      };
+    }
+    if (params.style === "pillow") {
+      const m = computePillowMetrics(params);
+      const bleed = Math.max(2, params.bleed || 3);
+      const x0 = -m.totalBlankW / 2;
+      const x1 = x0 + m.glueLap;
+      const x2 = x1 + m.panelW;
+      const yTop = -m.bodyL / 2;
+      const yBot = m.bodyL / 2;
+      const hw = m.totalBlankW / 2;
+      const hh = m.totalBlankH / 2;
+      return {
+        targetId: "carton",
+        title: "Pillow Gift Box",
+        partCode: "PILLOW",
+        sheetWidth: m.totalBlankW + bleed * 2,
+        sheetHeight: m.totalBlankH + bleed * 2,
+        bleed,
+        turnIn: 0,
+        wrapOutline: [
+          [-hw, -hh],
+          [hw, -hh],
+          [hw, hh],
+          [-hw, hh]
+        ],
+        foldLines: [
+          [x1, yTop, x1, yBot],
+          [x2, yTop, x2, yBot]
+        ],
+        panels: [
+          {
+            id: "pillow-front",
+            label: "Front Face",
+            role: "front",
+            x: x1,
+            y: yTop,
+            w: m.panelW,
+            h: m.bodyL,
+            uprightRotation: 0,
+            advertInset: 0
+          },
+          {
+            id: "pillow-back",
+            label: "Back Face",
+            role: "back",
+            x: x2,
+            y: yTop,
+            w: m.panelW,
+            h: m.bodyL,
+            uprightRotation: 0,
+            advertInset: 0
+          }
+        ]
+      };
+    }
+    if (params.style === "polygon") {
+      const m = computePolygonMetrics(params);
+      const bleed = Math.max(2, params.bleed || 3);
+      const totalH = m.bodyH + m.apothem * 4 + m.tuckH;
+      const hw = m.totalStripW / 2;
+      const hh = totalH / 2;
+      const stripX = -hw + m.glueLap;
+      const yTop = -hh + m.apothem * 2 + m.tuckH;
+      const yBot = yTop + m.bodyH;
+      const foldLines = [];
+      for (let i2 = 0; i2 < m.sides; i2++) {
+        foldLines.push([stripX + i2 * m.faceW, yTop, stripX + i2 * m.faceW, yBot]);
+      }
+      const panels = Array.from({ length: m.sides }, (_, i2) => ({
+        id: `poly-face-${i2 + 1}`,
+        label: `Face ${i2 + 1}`,
+        role: i2 === m.centerIdx ? "front" : i2 < m.centerIdx ? "left" : "right",
+        x: stripX + i2 * m.faceW,
+        y: yTop,
+        w: m.faceW,
+        h: m.bodyH,
+        uprightRotation: 0,
+        advertInset: 0
+      }));
+      return {
+        targetId: "carton",
+        title: m.sides === 8 ? "Octagon Folding Box" : "Hexagon Folding Box",
+        partCode: m.sides === 8 ? "OCT-8" : "HEX-6",
+        sheetWidth: m.totalStripW + bleed * 2,
+        sheetHeight: totalH + bleed * 2,
+        bleed,
+        turnIn: 0,
+        wrapOutline: [
+          [-hw, -hh],
+          [hw, -hh],
+          [hw, hh],
+          [-hw, hh]
+        ],
+        foldLines,
+        panels
+      };
+    }
+    if (params.style === "pizza") {
+      const m = computePizzaMetrics(params);
+      const bleed = Math.max(2, params.bleed || 3);
+      const hw = m.totalBlankW / 2;
+      const hh = m.totalBlankH / 2;
+      const xL = -m.L / 2;
+      const xR = m.L / 2;
+      const yLidTop = -hh + m.frontFlapH;
+      const yRearTop = yLidTop + m.lidW;
+      const yBaseTop = yRearTop + m.rearH;
+      const yBaseBot = yBaseTop + m.W;
+      return {
+        targetId: "carton",
+        title: "Flat Hinged Pizza Box (FEFCO 0426)",
+        partCode: "FEFCO-0426",
+        sheetWidth: m.totalBlankW + bleed * 2,
+        sheetHeight: m.totalBlankH + bleed * 2,
+        bleed,
+        turnIn: 0,
+        wrapOutline: [
+          [-hw, -hh],
+          [hw, -hh],
+          [hw, hh],
+          [-hw, hh]
+        ],
+        foldLines: [
+          [xL, yLidTop, xR, yLidTop],
+          [xL, yRearTop, xR, yRearTop],
+          [xL, yBaseTop, xR, yBaseTop],
+          [xL, yBaseBot, xR, yBaseBot],
+          [xL, yLidTop, xL, yRearTop],
+          [xR, yLidTop, xR, yRearTop],
+          [xL, yBaseTop, xL, yBaseBot],
+          [xR, yBaseTop, xR, yBaseBot]
+        ],
+        panels: [
+          {
+            id: "pizza-lid-top",
+            label: "Lid Top Panel",
+            role: "top",
+            x: xL,
+            y: yLidTop,
+            w: m.L,
+            h: m.lidW,
+            uprightRotation: 0,
+            advertInset: 0
+          },
+          {
+            id: "pizza-rear-wall",
+            label: "Rear Hinge Wall",
+            role: "back",
+            x: xL,
+            y: yRearTop,
+            w: m.L,
+            h: m.rearH,
+            uprightRotation: 0,
+            advertInset: 0
+          },
+          {
+            id: "pizza-base",
+            label: "Base Panel",
+            role: "bottom",
+            x: xL,
+            y: yBaseTop,
+            w: m.L,
+            h: m.W,
+            uprightRotation: 0,
+            advertInset: 0
+          },
+          {
+            id: "pizza-front-wall",
+            label: "Front Wall",
+            role: "front",
+            x: xL,
+            y: yBaseBot,
+            w: m.L,
+            h: m.H,
+            uprightRotation: 0,
+            advertInset: 0
           }
         ]
       };

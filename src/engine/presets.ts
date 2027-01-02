@@ -322,6 +322,110 @@ export const BUILTIN_PRESETS: SavedPreset[] = [
       materialLabel: '350gsm FBB Folding Carton (0.45mm) · Auto-Lock Base',
     },
   },
+  {
+    id: 'preset-cylinder-tube',
+    name: 'Round / Cylinder Rigid Tube',
+    description: 'Ø100 × 140 mm · 2.0mm Spiral-Wound Board · Telescoping Lid',
+    createdAt: '2026-01-15',
+    params: {
+      ...DEFAULT_BOX_PARAMS,
+      style: 'cylinder',
+      length: 100,
+      width: 100,
+      height: 140,
+      lidHeight: 50,
+      boardThickness: 2.0,
+      creaseMethod: 'double-crease',
+      glueFlapLength: 16,
+      includeGlueFlaps: true,
+      wrapThickness: 0.15,
+      wrapTurnIn: 14,
+      fitClearance: 0.4,
+      bleed: 3.0,
+      includeWrap: true,
+      partName: 'Round Rigid Cylinder Tube',
+      partNumber: 'FC-CYL-901',
+      materialLabel: '2.0mm Spiral-Wound Rigid Tube + 120gsm Art Wrap',
+    },
+  },
+  {
+    id: 'preset-pillow-box',
+    name: 'Pillow Gift Box',
+    description: '140 × 90 × 32 mm · 0.40mm FBB · Curved End Tuck Flaps',
+    createdAt: '2026-01-15',
+    params: {
+      ...DEFAULT_BOX_PARAMS,
+      style: 'pillow',
+      length: 140,
+      width: 90,
+      height: 32,
+      thumbNotchRadius: 9,
+      boardThickness: 0.4,
+      creaseMethod: 'double-crease',
+      glueFlapLength: 12,
+      includeGlueFlaps: true,
+      wrapThickness: 0,
+      wrapTurnIn: 0,
+      fitClearance: 0.2,
+      bleed: 3.0,
+      includeWrap: false,
+      partName: 'Curved Pillow Gift Box',
+      partNumber: 'FC-PLW-902',
+      materialLabel: '300gsm FBB Folding Carton (0.40mm) · Direct Print',
+    },
+  },
+  {
+    id: 'preset-polygon-hex',
+    name: 'Hexagon Gift Box',
+    description: 'Ø100 × 75 mm · 6-Sided Folding Carton · Hinged Lid',
+    createdAt: '2026-01-15',
+    params: {
+      ...DEFAULT_BOX_PARAMS,
+      style: 'polygon',
+      polygonSides: 6,
+      length: 100,
+      width: 100,
+      height: 75,
+      boardThickness: 0.45,
+      creaseMethod: 'double-crease',
+      glueFlapLength: 12,
+      includeGlueFlaps: true,
+      wrapThickness: 0,
+      wrapTurnIn: 0,
+      fitClearance: 0.3,
+      bleed: 3.0,
+      includeWrap: false,
+      partName: 'Hexagon Candle & Gift Box',
+      partNumber: 'FC-HEX-903',
+      materialLabel: '350gsm FBB Folding Carton (0.45mm) · Direct Print',
+    },
+  },
+  {
+    id: 'preset-pizza-0426',
+    name: 'Pizza / Flat Hinged Box (0426)',
+    description: '260 × 260 × 42 mm · 1.5mm E-Flute · Self-Locking Hinged Lid',
+    createdAt: '2026-01-15',
+    params: {
+      ...DEFAULT_BOX_PARAMS,
+      style: 'pizza',
+      length: 260,
+      width: 260,
+      height: 42,
+      thumbNotchRadius: 12,
+      boardThickness: 1.5,
+      creaseMethod: 'double-crease',
+      glueFlapLength: 15,
+      includeGlueFlaps: true,
+      wrapThickness: 0,
+      wrapTurnIn: 0,
+      fitClearance: 0.4,
+      bleed: 3.0,
+      includeWrap: false,
+      partName: 'Flat Hinged Pizza Box (FEFCO 0426)',
+      partNumber: 'FC-PZZ-904',
+      materialLabel: '1.5mm E-Flute Corrugated Board · Direct Print',
+    },
+  },
 ];
 
 export const BOARD_GRADES = [
@@ -1769,6 +1873,238 @@ export function computeGableHornRadii(m: GableMetrics): {
   };
 }
 
+export interface CylinderMetrics {
+  diameter: number;
+  rIn: number;
+  rBaseOut: number;
+  rLidIn: number;
+  rLidOut: number;
+  T: number;
+  wT: number;
+  clear: number;
+  bodyH: number;
+  lidH: number;
+  circBase: number;
+  circLid: number;
+  glueLap: number;
+  baseSheetW: number;
+  lidSheetW: number;
+}
+
+export function computeCylinderMetrics(params: BoxParams): CylinderMetrics {
+  const T = Math.max(0.3, params.boardThickness || 2.0);
+  const wT = params.includeWrap ? Math.max(0, params.wrapThickness || 0) : 0;
+  const clear = Math.max(0.15, params.fitClearance ?? 0.4);
+  const diameter = Math.max(20, (params.length + params.width) / 2);
+  const rIn = diameter / 2;
+  const rBaseOut = rIn + T;
+  const rLidIn = rBaseOut + wT + clear;
+  const rLidOut = rLidIn + T;
+  const bodyH = Math.max(20, params.height);
+  const lidH = Math.max(15, Math.min(bodyH, params.lidHeight > 0 ? params.lidHeight : bodyH * 0.4));
+  const circBase = 2 * Math.PI * (rIn + T * 0.5);
+  const circLid = 2 * Math.PI * (rLidIn + T * 0.5);
+  const glueLap = params.includeGlueFlaps !== false ? Math.max(8, Math.min(30, params.glueFlapLength || 16)) : 0;
+  return {
+    diameter,
+    rIn,
+    rBaseOut,
+    rLidIn,
+    rLidOut,
+    T,
+    wT,
+    clear,
+    bodyH,
+    lidH,
+    circBase,
+    circLid,
+    glueLap,
+    baseSheetW: circBase + glueLap,
+    lidSheetW: circLid + glueLap,
+  };
+}
+
+export interface PillowMetrics {
+  bodyL: number;
+  panelW: number;
+  depthH: number;
+  T: number;
+  arcSag: number;
+  arcR: number;
+  glueLap: number;
+  notchR: number;
+  totalBlankW: number;
+  totalBlankH: number;
+}
+
+export function computePillowMetrics(params: BoxParams): PillowMetrics & { minArcR: number; maxArcR: number } {
+  const T = Math.max(0.2, Math.min(1.5, params.boardThickness || 0.4));
+  const panelW = Math.max(30, params.width);
+  const bodyL = Math.max(40, params.length);
+  const depthH = Math.max(12, Math.min(panelW * 0.72, params.height || 30));
+  const defaultSag = Math.max(8, Math.min(panelW * 0.34, depthH * 0.52));
+  const minArcR = Math.round(panelW * 0.56);
+  const maxArcR = Math.round(panelW * 3.5);
+  const halfW = panelW / 2;
+  let arcSag = defaultSag;
+  let arcR = (halfW * halfW + defaultSag * defaultSag) / (2 * defaultSag);
+  if (typeof params.pillowArcRadius === 'number' && Number.isFinite(params.pillowArcRadius)) {
+    const clampedR = Math.max(minArcR, Math.min(maxArcR, params.pillowArcRadius));
+    const disc = Math.max(0, clampedR * clampedR - halfW * halfW);
+    const rawSag = clampedR - Math.sqrt(disc);
+    arcSag = Math.max(6, Math.min(panelW * 0.42, bodyL * 0.36, rawSag));
+    arcR = (halfW * halfW + arcSag * arcSag) / (2 * arcSag);
+  }
+  const glueLap = params.includeGlueFlaps !== false ? Math.max(6, Math.min(24, params.glueFlapLength || 12)) : 0;
+  const notchR = Math.max(0, Math.min(14, panelW * 0.14, arcSag * 0.72, params.thumbNotchRadius ?? 9));
+  return {
+    bodyL,
+    panelW,
+    depthH,
+    T,
+    arcSag,
+    arcR,
+    minArcR,
+    maxArcR,
+    glueLap,
+    notchR,
+    totalBlankW: glueLap + panelW * 2,
+    totalBlankH: bodyL + arcSag * 2,
+  };
+}
+
+export interface PolygonMetrics {
+  sides: 6 | 8;
+  diameter: number;
+  circumR: number;
+  apothem: number;
+  faceW: number;
+  bodyH: number;
+  T: number;
+  glueLap: number;
+  tuckH: number;
+  dustH: number;
+  centerIdx: number;
+  totalStripW: number;
+}
+
+export function computePolygonMetrics(params: BoxParams): PolygonMetrics {
+  const sides: 6 | 8 = params.polygonSides === 8 ? 8 : 6;
+  const T = Math.max(0.2, Math.min(2.5, params.boardThickness || 0.45));
+  const diameter = Math.max(36, (params.length + params.width) / 2);
+  const circumR = diameter / 2;
+  const apothem = circumR * Math.cos(Math.PI / sides);
+  const faceW = 2 * circumR * Math.sin(Math.PI / sides);
+  const bodyH = Math.max(20, params.height || 75);
+  const glueLap = params.includeGlueFlaps !== false ? Math.max(7, Math.min(22, params.glueFlapLength || 12)) : 0;
+  const tuckH = Math.max(10, Math.min(22, apothem * 0.34));
+  const dustH = Math.max(8, Math.min(apothem * 0.55, faceW * 0.48));
+  const centerIdx = Math.floor(sides / 2);
+  return {
+    sides,
+    diameter,
+    circumR,
+    apothem,
+    faceW,
+    bodyH,
+    T,
+    glueLap,
+    tuckH,
+    dustH,
+    centerIdx,
+    totalStripW: glueLap + sides * faceW,
+  };
+}
+
+export interface PizzaMetrics {
+  variant: 'standard' | 'self-locking';
+  L: number;
+  W: number;
+  H: number;
+  T: number;
+  rearH: number;
+  lidW: number;
+  wingW: number;
+  frontFlapH: number;
+  dustTabLen: number;
+  notchR: number;
+  ventHolesEnabled: boolean;
+  ventR: number;
+  ventOffsetX: number;
+  lockSlotW: number;
+  lockSlotH: number;
+  lockSlotOffsetX: number;
+  cornerChamfer: number;
+  wingBumpR: number;
+  rollBridge: number;
+  innerFrontH: number;
+  frontThumbR: number;
+  frontTabH: number;
+  lidTongueR: number;
+  lidCornerR: number;
+  totalBlankW: number;
+  totalBlankH: number;
+}
+
+export function computePizzaMetrics(params: BoxParams): PizzaMetrics {
+  const variant: 'standard' | 'self-locking' =
+    params.pizzaVariant === 'self-locking' ? 'self-locking' : 'standard';
+  const isSelfLock = variant === 'self-locking';
+  const T = Math.max(0.4, Math.min(5.0, params.boardThickness || 1.5));
+  const L = Math.max(60, params.length || 260);
+  const W = Math.max(60, params.width || 260);
+  const H = Math.max(18, Math.min(120, params.height || 42));
+  const rearH = H + T;
+  const lidW = W + T;
+  const wingW = Math.max(12, H - 1.5);
+  const frontFlapH = Math.max(12, H - 1.5);
+  const dustTabLen = Math.max(14, Math.min(H * 0.92, W * 0.32));
+  const notchR = Math.max(0, Math.min(16, L * 0.1, H * 0.42, params.thumbNotchRadius ?? 12));
+  const ventHolesEnabled = params.pizzaVentHoles !== false;
+  const ventR = Math.max(4, Math.min(13, rearH * 0.27, L * 0.045));
+  const ventOffsetX = Math.max(ventR * 2.2, Math.min(L * 0.3, L * 0.24));
+  const lockSlotW = Math.max(18, Math.min(54, L * 0.17));
+  const lockSlotH = Math.max(3.5, Math.min(8, T * 2.5 + 1.5));
+  const lockSlotOffsetX = Math.max(lockSlotW * 0.85, Math.min(L * 0.29, L * 0.24));
+  const cornerChamfer = isSelfLock ? Math.max(14, Math.min(36, H * 0.78, L * 0.12)) : 0;
+  const wingBumpR = Math.max(6, Math.min(14, wingW * 0.34));
+  const rollBridge = isSelfLock ? Math.max(3.2, Math.min(8.5, T * 2.2 + 0.5)) : 0;
+  const innerFrontH = isSelfLock ? Math.max(12, H - 1.5) : 0;
+  const frontThumbR = isSelfLock ? Math.max(5.5, Math.min(13, H * 0.24, L * 0.045)) : 0;
+  const frontTabH = isSelfLock ? Math.max(3.5, Math.min(7, lockSlotH * 0.8 + 1.8)) : 0;
+  const lidTongueR = isSelfLock ? Math.max(4.5, Math.min(10, frontThumbR * 0.85)) : 0;
+  const lidCornerR = isSelfLock ? Math.max(10, Math.min(24, frontFlapH * 0.45, H * 0.48)) : 0;
+  return {
+    variant,
+    L,
+    W,
+    H,
+    T,
+    rearH,
+    lidW,
+    wingW,
+    frontFlapH,
+    dustTabLen,
+    notchR,
+    ventHolesEnabled,
+    ventR,
+    ventOffsetX,
+    lockSlotW,
+    lockSlotH,
+    lockSlotOffsetX,
+    cornerChamfer,
+    wingBumpR,
+    rollBridge,
+    innerFrontH,
+    frontThumbR,
+    frontTabH,
+    lidTongueR,
+    lidCornerR,
+    totalBlankW: L + H * 2,
+    totalBlankH: frontFlapH + lidW + rearH + W + H + rollBridge + innerFrontH,
+  };
+}
+
 export interface ComputedWindowCutout {
   shape: 'rect' | 'circle';
   panel: 'top' | 'front';
@@ -1841,6 +2177,28 @@ export function getEffectiveWindowPanelSize(params: BoxParams): {
     return panel === 'top'
       ? { panel, panelW: m.ridgeW, panelH: m.gableSlant }
       : { panel, panelW: m.pMain, panelH: m.bodyH };
+  }
+  if (params.style === 'pizza') {
+    const m = computePizzaMetrics(params);
+    return { panel: 'top', panelW: m.L, panelH: m.lidW };
+  }
+  if (params.style === 'cylinder') {
+    const m = computeCylinderMetrics(params);
+    return panel === 'top'
+      ? { panel: 'top', panelW: m.rLidIn * 2, panelH: m.rLidIn * 2 }
+      : { panel: 'front', panelW: m.circBase, panelH: m.bodyH };
+  }
+  if (params.style === 'pillow') {
+    const m = computePillowMetrics(params);
+    return {
+      panel: 'front',
+      panelW: m.panelW * 0.85,
+      panelH: Math.max(18, m.bodyL - m.arcSag * 2.2),
+    };
+  }
+  if (params.style === 'polygon') {
+    const m = computePolygonMetrics(params);
+    return { panel: 'front', panelW: m.faceW, panelH: m.bodyH };
   }
   if (params.style === 'telescoping') {
     const off = T + wT + clear;

@@ -734,6 +734,9 @@ function FullAssembly3DView({
       sheenRoughness: initShellSpec.sheenRoughness,
       sheenColor: new THREE.Color('#f4efe6'),
       envMapIntensity: initStudio.envIntensity,
+      polygonOffset: true,
+      polygonOffsetFactor: 1,
+      polygonOffsetUnits: 1,
     });
     const fcBoardUniforms = {
       uBoardHasTex: { value: initShellSpec.textureUrl ? 1.0 : 0.0 },
@@ -825,6 +828,9 @@ ${FC_STOCHASTIC_GLSL_COMMON}`
       sheenColor: new THREE.Color('#f7f2e8'),
       envMapIntensity: initStudio.envIntensity,
       side: THREE.DoubleSide,
+      polygonOffset: true,
+      polygonOffsetFactor: 1,
+      polygonOffsetUnits: 1,
     });
     const foamMat = new THREE.MeshPhysicalMaterial({
       color: 0x334155,
@@ -834,6 +840,9 @@ ${FC_STOCHASTIC_GLSL_COMMON}`
       sheen: 0.04,
       sheenRoughness: 0.92,
       envMapIntensity: initStudio.envIntensity * 0.7,
+      polygonOffset: true,
+      polygonOffsetFactor: 1,
+      polygonOffsetUnits: 1,
     });
     const foamFloorMat = new THREE.MeshPhysicalMaterial({
       color: 0x1e293b,
@@ -841,6 +850,9 @@ ${FC_STOCHASTIC_GLSL_COMMON}`
       metalness: 0.0,
       specularIntensity: 0.08,
       envMapIntensity: initStudio.envIntensity * 0.65,
+      polygonOffset: true,
+      polygonOffsetFactor: 1,
+      polygonOffsetUnits: 1,
     });
 
     const boardLineMat = new THREE.LineBasicMaterial({
@@ -1690,6 +1702,9 @@ ${FC_STOCHASTIC_GLSL_COMMON}`
             sheenRoughness: finSpec.sheenRoughness,
             sheenColor: new THREE.Color('#f5f0e6'),
             envMapIntensity: envMul,
+            polygonOffset: true,
+            polygonOffsetFactor: 1,
+            polygonOffsetUnits: 1,
           });
           mat.userData.fcUniforms = fcUniforms;
           mat.userData.fcFinishId = finSpec.id;
@@ -2487,19 +2502,27 @@ material.specularColorBlended = mix(material.specularColor, material.diffuseColo
             const nLen = nVec.length();
             if (nLen >= 1e-6) {
               nVec.divideScalar(nLen);
-              const hasWrapUv = Boolean(
+              const hasWrapUvTop = Boolean(
                 showWrapArtwork &&
                   poly.uvTop &&
                   poly.uvTop.length === nPts &&
                   poly.wrapTarget &&
                   wrapMaterialsRef.current.has(poly.wrapTarget)
               );
-              const bucket = hasWrapUv && poly.wrapTarget ? getBucket(poly.wrapTarget) : null;
+              const hasWrapUvBot = Boolean(
+                showWrapArtwork &&
+                  poly.uvBot &&
+                  poly.uvBot.length === nPts &&
+                  poly.wrapTarget &&
+                  wrapMaterialsRef.current.has(poly.wrapTarget)
+              );
+              const bucketTop = hasWrapUvTop && poly.wrapTarget ? getBucket(poly.wrapTarget) : null;
+              const bucketBot = hasWrapUvBot && poly.wrapTarget ? getBucket(poly.wrapTarget) : null;
 
               for (let i = 1; i < nPts - 1; i++) {
-                if (bucket && poly.uvTop) {
+                if (bucketTop && poly.uvTop) {
                   pushTexturedTri(
-                    bucket,
+                    bucketTop,
                     wTop[0],
                     wTop[i],
                     wTop[i + 1],
@@ -2523,17 +2546,32 @@ material.specularColorBlended = mix(material.specularColor, material.diffuseColo
                     tmpCol.b
                   );
                 }
-                pushUntexturedTri(
-                  wBot[0],
-                  wBot[i + 1],
-                  wBot[i],
-                  -nVec.x,
-                  -nVec.y,
-                  -nVec.z,
-                  tmpCol.r,
-                  tmpCol.g,
-                  tmpCol.b
-                );
+                if (bucketBot && poly.uvBot) {
+                  pushTexturedTri(
+                    bucketBot,
+                    wBot[0],
+                    wBot[i + 1],
+                    wBot[i],
+                    -nVec.x,
+                    -nVec.y,
+                    -nVec.z,
+                    poly.uvBot[0],
+                    poly.uvBot[i + 1],
+                    poly.uvBot[i]
+                  );
+                } else {
+                  pushUntexturedTri(
+                    wBot[0],
+                    wBot[i + 1],
+                    wBot[i],
+                    -nVec.x,
+                    -nVec.y,
+                    -nVec.z,
+                    tmpCol.r,
+                    tmpCol.g,
+                    tmpCol.b
+                  );
+                }
               }
 
               const crE = tmpCol.r * 0.985;
@@ -3129,9 +3167,9 @@ material.specularColorBlended = mix(material.specularColor, material.diffuseColo
               sheenColor: new THREE.Color('#f7f2e8'),
               envMapIntensity: studioRef.current.envIntensity,
               side: useSolidify ? THREE.FrontSide : THREE.DoubleSide,
-              polygonOffset: !useSolidify,
-              polygonOffsetFactor: !useSolidify ? 1 : 0,
-              polygonOffsetUnits: !useSolidify ? 1 : 0,
+              polygonOffset: true,
+              polygonOffsetFactor: 1,
+              polygonOffsetUnits: 1,
             });
             ctx.dynamicPaperMaterials.push(bodyMat);
 
@@ -3388,6 +3426,7 @@ material.specularColorBlended = mix(material.specularColor, material.diffuseColo
                   const edgesGeo = new THREE.EdgesGeometry(tierGeom, 28);
                   const edgesObj = new THREE.LineSegments(edgesGeo, ctx.compEdgeMat);
                   edgesObj.position.y = 0.15;
+                  edgesObj.renderOrder = 10;
                   slotGroup.add(edgesObj);
                 }
 
@@ -3621,6 +3660,32 @@ material.specularColorBlended = mix(material.specularColor, material.diffuseColo
                   : simProgress < 100
                     ? 'Phase 5 · Locking End Triangles Over Handle Horns'
                     : 'Assembled Gable Carry Box'
+          : params.style === 'cylinder'
+            ? simProgress < 45
+              ? 'Phase 1 · Exploded Lid & Base Tube'
+              : simProgress < 100
+                ? 'Phase 2 · Telescoping Lid onto Base'
+                : 'Assembled Round Rigid Tube'
+            : params.style === 'pillow'
+              ? simProgress < 50
+                ? 'Phase 1 · Curving Pillow Body'
+                : simProgress < 100
+                  ? 'Phase 2 · Folding Curved End Flaps'
+                  : 'Assembled Pillow Gift Box'
+              : params.style === 'polygon'
+                ? simProgress < 55
+                  ? `Phase 1 · Wrapping ${params.polygonSides === 8 ? 'Octagonal' : 'Hexagonal'} Walls`
+                  : simProgress < 100
+                    ? 'Phase 2 · Closing Base & Top Flaps'
+                    : `Assembled ${params.polygonSides === 8 ? 'Octagon' : 'Hexagon'} Box`
+                : params.style === 'pizza'
+                  ? simProgress < 35
+                    ? 'Phase 1 · Raising Side & Back Walls'
+                    : simProgress < 72
+                      ? 'Phase 2 · Folding Lid Wings & Front Lock'
+                      : simProgress < 100
+                        ? 'Phase 3 · Closing Hinged Lid'
+                        : 'Assembled Pizza / Flat Hinged Box'
           : params.style === 'rsc'
             ? simProgress < 46
               ? 'Phase 1 · Folding Tube & Glue Joint'
@@ -3716,7 +3781,7 @@ material.specularColorBlended = mix(material.specularColor, material.diffuseColo
 
         {/* Quiet top-right controls (open/peek lid + expand to full 3D workbench) */}
         <div className="absolute top-3 right-3 flex items-center gap-1.5 z-10">
-          {!['rte', 'ste', 'crashlock', 'rsc', 'reft', 'gable', 'bag'].includes(params.style) && (
+          {!['rte', 'ste', 'crashlock', 'rsc', 'reft', 'gable', 'bag', 'pillow', 'polygon'].includes(params.style) && (
             <button
               type="button"
               onClick={() => setHideLidForPeek((v) => !v)}
@@ -4081,11 +4146,16 @@ material.specularColorBlended = mix(material.specularColor, material.diffuseColo
                 params.style === 'rsc' ||
                 params.style === 'bag' ||
                 params.style === 'reft' ||
-                params.style === 'gable'
+                params.style === 'gable' ||
+                params.style === 'pillow' ||
+                params.style === 'polygon' ||
+                params.style === 'pizza'
                   ? 'Steel-Rule Die'
-                  : isVGroove
-                    ? `${params.vGrooveAngle}° V-Groove`
-                    : `2× Crease (K=${params.kFactor})`}
+                  : params.style === 'cylinder'
+                    ? 'Spiral / Rigid Tube'
+                    : isVGroove
+                      ? `${params.vGrooveAngle}° V-Groove`
+                      : `2× Crease (K=${params.kFactor})`}
               </span>
               <span className="text-[#53627b] dark:text-[#c4cee2]">
                 {params.style === 'bag'
@@ -4094,11 +4164,16 @@ material.specularColorBlended = mix(material.specularColor, material.diffuseColo
                       params.style === 'ste' ||
                       params.style === 'crashlock' ||
                       params.style === 'rsc' ||
-                      params.style === 'gable'
+                      params.style === 'gable' ||
+                      params.style === 'pillow' ||
+                      params.style === 'polygon' ||
+                      params.style === 'pizza'
                     ? 'Body Fold'
                     : params.style === 'reft'
                       ? 'Side Roll Fold'
-                      : 'Wall Fold'}
+                      : params.style === 'cylinder'
+                        ? 'Lid Travel'
+                        : 'Wall Fold'}
               </span>
               <span className="text-[#304bb6] dark:text-[#a5b5ff] font-semibold text-right">
                 {((wallFoldRad * 180) / Math.PI).toFixed(1)}°
@@ -4107,13 +4182,18 @@ material.specularColorBlended = mix(material.specularColor, material.diffuseColo
                 {params.style === 'rte' ||
                 params.style === 'ste' ||
                 params.style === 'crashlock' ||
-                params.style === 'reft'
+                params.style === 'reft' ||
+                params.style === 'pizza'
                   ? 'Dust Flap'
                   : params.style === 'rsc'
                     ? 'Major Flap'
                     : params.style === 'gable'
                       ? 'Roof Slope'
-                      : 'Glue Flap'}
+                      : params.style === 'pillow'
+                        ? 'End Arc'
+                        : params.style === 'polygon'
+                          ? 'Lid Flap'
+                          : 'Glue Flap'}
               </span>
               <span className="text-[#8a6116] dark:text-[#e6b86a] font-semibold text-right">
                 {((flapFoldRad * 180) / Math.PI).toFixed(1)}°
@@ -4408,6 +4488,25 @@ material.specularColorBlended = mix(material.specularColor, material.diffuseColo
                     { label: '78% Roof & Horns', val: 78 },
                     { label: '100% Locked', val: 100 },
                   ]
+                : params.style === 'pizza'
+                  ? [
+                      { label: '0% Flat', val: 0 },
+                      { label: '35% Tray Walls', val: 35 },
+                      { label: '72% Lid Ready', val: 72 },
+                      { label: '100% Closed', val: 100 },
+                    ]
+                  : params.style === 'pillow' || params.style === 'polygon'
+                    ? [
+                        { label: '0% Flat', val: 0 },
+                        { label: '50% Formed', val: 50 },
+                        { label: '100% Closed', val: 100 },
+                      ]
+                    : params.style === 'cylinder'
+                      ? [
+                          { label: '0% Open', val: 0 },
+                          { label: '50% Lowering', val: 50 },
+                          { label: '100% Closed', val: 100 },
+                        ]
                 : params.style === 'rsc'
                   ? [
                       { label: '0% Flat', val: 0 },

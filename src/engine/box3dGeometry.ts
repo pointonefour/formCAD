@@ -3,10 +3,14 @@ import {
   computeBagMetrics,
   computeCherryWingShoulderR,
   computeCrashLockMetrics,
+  computeCylinderMetrics,
   computeDrawerMetrics,
   computeGableHornRadii,
   computeGableMetrics,
   computePanelWindowCutout,
+  computePillowMetrics,
+  computePizzaMetrics,
+  computePolygonMetrics,
   computeReftMetrics,
   computeRscMetrics,
   computeRscSlotSpecs,
@@ -98,6 +102,8 @@ export interface Poly3DSpec {
   top: Vec3[];
   /** Optional Wrap UV coordinates [u, v] per vertex on the outer/printed face */
   uvTop?: Array<[number, number]>;
+  /** Optional Wrap UV coordinates [u, v] per vertex on the bottom/back face (-Y local) */
+  uvBot?: Array<[number, number]>;
   wrapTarget?: WrapTargetId;
   /** Edge indices (i -> (i+1)%n) on which non-wireframe silhouette outlines should be suppressed */
   hiddenOutlineEdges?: number[];
@@ -321,8 +327,8 @@ export function buildFoldingTray(opts: {
     wrapTarget ? { 0: { target: wrapTarget, corners } } : undefined;
 
   // 1. Floor Panel
-  const floorInsetX = isVGroove ? (T + cornerEps) * tWE : 0;
-  const floorInsetZ = isVGroove ? (T + cornerEps) * tNS : 0;
+  const floorInsetX = (T + cornerEps) * tWE;
+  const floorInsetZ = (T + cornerEps) * tNS;
   slabs.push({
     x0: -hx - creaseStep + floorInsetX,
     x1: hx + creaseStep - floorInsetX,
@@ -837,8 +843,8 @@ export function buildBox3DScene(
       matMul(matTranslate(-m.pMain / 2, 0, 0), matRotZ(leftRad))
     );
     allSlabs.push({
-      x0: -m.pSide,
-      x1: 0,
+      x0: -m.pSide + (T + 0.08) * pBack,
+      x1: -(T + 0.08) * pLeft,
       y0: -T,
       y1: 0,
       z0: bodyZ0,
@@ -890,8 +896,8 @@ export function buildBox3DScene(
       matMul(matTranslate(m.pMain / 2, 0, 0), matRotZ(-rightRad))
     );
     allSlabs.push({
-      x0: 0,
-      x1: m.pSide,
+      x0: (T + 0.08) * pRight,
+      x1: m.pSide - (T + 0.08) * pBack,
       y0: -T,
       y1: 0,
       z0: bodyZ0,
@@ -942,8 +948,8 @@ export function buildBox3DScene(
       matMul(matTranslate(0, -(T + zSep) * pTopDust, bodyZ0 + (T + zSep) * pTopDust), matRotX(-topDustRad))
     );
     allSlabs.push({
-      x0: -m.pSide + m.dustRelief,
-      x1: -m.dustRelief,
+      x0: -m.pSide + Math.max(m.dustRelief, (T + 0.08) * pTopDust),
+      x1: -Math.max(m.dustRelief, (T + 0.08) * pTopDust),
       y0: -T,
       y1: 0,
       z0: -m.dustH,
@@ -961,8 +967,8 @@ export function buildBox3DScene(
       matMul(matTranslate(0, -(T + zSep) * pBotDust, bodyZ1 - (T + zSep) * pBotDust), matRotX(botDustRad))
     );
     allSlabs.push({
-      x0: -m.pSide + m.dustRelief,
-      x1: -m.dustRelief,
+      x0: -m.pSide + Math.max(m.dustRelief, (T + 0.08) * pBotDust),
+      x1: -Math.max(m.dustRelief, (T + 0.08) * pBotDust),
       y0: -T,
       y1: 0,
       z0: 0,
@@ -980,8 +986,8 @@ export function buildBox3DScene(
       matMul(matTranslate(0, -(T + zSep) * pTopDust, bodyZ0 + (T + zSep) * pTopDust), matRotX(-topDustRad))
     );
     allSlabs.push({
-      x0: m.dustRelief,
-      x1: m.pSide - m.dustRelief,
+      x0: Math.max(m.dustRelief, (T + 0.08) * pTopDust),
+      x1: m.pSide - Math.max(m.dustRelief, (T + 0.08) * pTopDust),
       y0: -T,
       y1: 0,
       z0: -m.dustH,
@@ -999,8 +1005,8 @@ export function buildBox3DScene(
       matMul(matTranslate(0, -(T + zSep) * pBotDust, bodyZ1 - (T + zSep) * pBotDust), matRotX(botDustRad))
     );
     allSlabs.push({
-      x0: m.dustRelief,
-      x1: m.pSide - m.dustRelief,
+      x0: Math.max(m.dustRelief, (T + 0.08) * pBotDust),
+      x1: m.pSide - Math.max(m.dustRelief, (T + 0.08) * pBotDust),
       y0: -T,
       y1: 0,
       z0: 0,
@@ -1019,12 +1025,12 @@ export function buildBox3DScene(
       matMul(matTranslate(0, 0, bodyZ0), matRotX(-topCoverRad))
     );
     const topCoverSlab: SlabSpec = {
-      x0: 0,
-      x1: m.pMain,
+      x0: (T + 0.08) * pTopCover,
+      x1: m.pMain - (T + 0.08) * pTopCover,
       y0: -T,
       y1: 0,
-      z0: -m.tuckCoverH,
-      z1: 0,
+      z0: -m.tuckCoverH + (T + 0.08) * pTopCover,
+      z1: -(T + 0.08) * pTopCover,
       m: topCoverMat,
       color: '#DBEAFE',
       edgeColor: '#1D4ED8',
@@ -1058,7 +1064,7 @@ export function buildBox3DScene(
       y0: -T,
       y1: 0,
       z0: -m.tongueH,
-      z1: 0,
+      z1: -(T + 0.08) * pTopTip,
       m: topTongueMat,
       color: '#BFDBFE',
       edgeColor: '#1D4ED8',
@@ -1073,12 +1079,12 @@ export function buildBox3DScene(
       matMul(matTranslate(-m.pMain / 2, 0, bodyZ1), matRotX(botCoverRad))
     );
     allSlabs.push({
-      x0: 0,
-      x1: m.pMain,
+      x0: (T + 0.08) * pBotCover,
+      x1: m.pMain - (T + 0.08) * pBotCover,
       y0: -T,
       y1: 0,
-      z0: 0,
-      z1: m.tuckCoverH,
+      z0: (T + 0.08) * pBotCover,
+      z1: m.tuckCoverH - (T + 0.08) * pBotCover,
       m: botCoverMat,
       color: '#DBEAFE',
       edgeColor: '#1D4ED8',
@@ -1095,14 +1101,14 @@ export function buildBox3DScene(
 
     const botTipMat = matMul(
       botCoverMat,
-      matMul(matTranslate(0, 0, m.tuckCoverH - (T + zSep) * pBotTip), matRotX(botTipRad))
+      matMul(matTranslate(0, 0, m.tuckCoverH - (2 * T + zSep * 2) * pBotTip), matRotX(botTipRad))
     );
     allSlabs.push({
       x0: m.tongueInset,
       x1: m.pMain - m.tongueInset,
       y0: -T,
       y1: 0,
-      z0: 0,
+      z0: (T + 0.08) * pBotTip,
       z1: m.isBottomGlued ? m.botGlueFlapH : m.tongueH,
       m: botTipMat,
       color: m.isBottomGlued ? flapCol : '#BFDBFE',
@@ -1221,8 +1227,8 @@ export function buildBox3DScene(
     // Left Side Panel
     const leftMat = matMul(rootTransform, matMul(matTranslate(-m.pMain / 2, 0, 0), matRotZ(leftRad)));
     allSlabs.push({
-      x0: -m.pSide,
-      x1: 0,
+      x0: -m.pSide + (T + 0.08) * pBack,
+      x1: -(T + 0.08) * pLeft,
       y0: -T,
       y1: 0,
       z0: bodyZ0,
@@ -1254,13 +1260,14 @@ export function buildBox3DScene(
         leftMat,
         matMul(matTranslate(-m.pSide + (T + zSep) * pSideGlue, -(T + zSep) * pSideGlue, 0), matRotZ(sideGlueRad))
       );
+      const glueEndClear = Math.max(m.glueTaper, (2 * T + zSep + 0.5) * pSideGlue);
       allSlabs.push({
         x0: -m.glueLap,
         x1: 0,
         y0: -T,
         y1: 0,
-        z0: bodyZ0 + m.glueTaper,
-        z1: bodyZ1 - m.glueTaper,
+        z0: bodyZ0 + glueEndClear,
+        z1: bodyZ1 - glueEndClear,
         m: glueMat,
         color: flapCol,
         edgeColor: '#92400E',
@@ -1272,8 +1279,8 @@ export function buildBox3DScene(
     // Right Side Panel
     const rightMat = matMul(rootTransform, matMul(matTranslate(m.pMain / 2, 0, 0), matRotZ(-rightRad)));
     allSlabs.push({
-      x0: 0,
-      x1: m.pSide,
+      x0: (T + 0.08) * pRight,
+      x1: m.pSide - (T + 0.08) * pBack,
       y0: -T,
       y1: 0,
       z0: bodyZ0,
@@ -1338,10 +1345,12 @@ export function buildBox3DScene(
 
     // Minor inner flaps (Left & Right, Top & Bottom) stacked strictly inside major flaps
     const minorOffset = T + zSep;
+    const minTopTrimX = Math.max(hs, (T + 0.08) * pTopMinor);
+    const minBotTrimX = Math.max(hs, (T + 0.08) * pBotMinor);
     allSlabs.push(
       {
-        x0: -m.pSide,
-        x1: -hs,
+        x0: -m.pSide + minTopTrimX,
+        x1: -minTopTrimX,
         y0: -T,
         y1: 0,
         z0: -m.flapH,
@@ -1367,8 +1376,8 @@ export function buildBox3DScene(
           : {}),
       },
       {
-        x0: -m.pSide,
-        x1: -hs,
+        x0: -m.pSide + minBotTrimX,
+        x1: -minBotTrimX,
         y0: -T,
         y1: 0,
         z0: 0,
@@ -1381,8 +1390,8 @@ export function buildBox3DScene(
         uvFaces: makeUv(m.x1, m.x2 - hs, m.y1, m.yBotEdge),
       },
       {
-        x0: hs,
-        x1: m.pSide - hs,
+        x0: minTopTrimX,
+        x1: m.pSide - minTopTrimX,
         y0: -T,
         y1: 0,
         z0: -m.flapH,
@@ -1408,8 +1417,8 @@ export function buildBox3DScene(
           : {}),
       },
       {
-        x0: hs,
-        x1: m.pSide - hs,
+        x0: minBotTrimX,
+        x1: m.pSide - minBotTrimX,
         y0: -T,
         y1: 0,
         z0: 0,
@@ -1423,14 +1432,18 @@ export function buildBox3DScene(
       }
     );
 
-    // Major outer flaps (Front & Back, Top & Bottom) — fold outside minor flaps and meet at center seam
+    // Major outer flaps (Front & Back, Top & Bottom) — fold outside minor flaps and meet cleanly at center seam
+    const majTopTrimX = Math.max(hs, (T + 0.08) * pTopMajor);
+    const majBotTrimX = Math.max(hs, (T + 0.08) * pBotMajor);
+    const majTopSpanZ = Math.min(m.flapH, Math.max(4, m.pSide * 0.5 - 0.06 * pTopMajor));
+    const majBotSpanZ = Math.min(m.flapH, Math.max(4, m.pSide * 0.5 - 0.06 * pBotMajor));
     const frontTopFlapSlab: SlabSpec = {
-      x0: -m.pMain / 2 + hs,
-      x1: m.pMain / 2 - hs,
+      x0: -m.pMain / 2 + majTopTrimX,
+      x1: m.pMain / 2 - majTopTrimX,
       y0: -T,
       y1: 0,
-      z0: -m.flapH,
-      z1: 0,
+      z0: -majTopSpanZ,
+      z1: -(T + 0.08) * pTopMajor,
       m: matMul(rootTransform, matMul(matTranslate(0, 0, bodyZ0), matRotX(-topMajorRad))),
       color: cartonCol,
       edgeColor: cartonEdge,
@@ -1447,12 +1460,12 @@ export function buildBox3DScene(
     allSlabs.push(frontTopFlapSlab);
     allSlabs.push(
       {
-        x0: -m.pMain / 2 + hs,
-        x1: m.pMain / 2 - hs,
+        x0: -m.pMain / 2 + majBotTrimX,
+        x1: m.pMain / 2 - majBotTrimX,
         y0: -T,
         y1: 0,
-        z0: 0,
-        z1: m.flapH,
+        z0: (T + 0.08) * pBotMajor,
+        z1: majBotSpanZ,
         m: matMul(rootTransform, matMul(matTranslate(0, 0, bodyZ1), matRotX(botMajorRad))),
         color: cartonCol,
         edgeColor: cartonEdge,
@@ -1461,12 +1474,12 @@ export function buildBox3DScene(
         uvFaces: makeUv(m.x2 + hs, m.x3 - hs, m.y1, m.yBotEdge),
       },
       {
-        x0: hs,
-        x1: m.pMain,
+        x0: majTopTrimX,
+        x1: m.pMain - majTopTrimX,
         y0: -T,
         y1: 0,
-        z0: -m.flapH,
-        z1: 0,
+        z0: -majTopSpanZ,
+        z1: -(T + 0.08) * pTopMajor,
         m: matMul(backMat, matMul(matTranslate(0, 0, bodyZ0), matRotX(-topMajorRad))),
         color: cartonCol,
         edgeColor: cartonEdge,
@@ -1475,12 +1488,12 @@ export function buildBox3DScene(
         uvFaces: makeUv(m.x4 + hs, m.x5, m.yTopEdge, m.y0),
       },
       {
-        x0: hs,
-        x1: m.pMain,
+        x0: majBotTrimX,
+        x1: m.pMain - majBotTrimX,
         y0: -T,
         y1: 0,
-        z0: 0,
-        z1: m.flapH,
+        z0: (T + 0.08) * pBotMajor,
+        z1: majBotSpanZ,
         m: matMul(backMat, matMul(matTranslate(0, 0, bodyZ1), matRotX(botMajorRad))),
         color: cartonCol,
         edgeColor: cartonEdge,
@@ -1577,8 +1590,8 @@ export function buildBox3DScene(
 
     const leftMat = matMul(rootTransform, matMul(matTranslate(-m.pMain / 2, 0, 0), matRotZ(leftRad)));
     allSlabs.push({
-      x0: -m.pSide,
-      x1: 0,
+      x0: -m.pSide + (T + 0.08) * pBack,
+      x1: -(T + 0.08) * pLeft,
       y0: -T,
       y1: 0,
       z0: bodyZ0,
@@ -1609,8 +1622,8 @@ export function buildBox3DScene(
 
     const rightMat = matMul(rootTransform, matMul(matTranslate(m.pMain / 2, 0, 0), matRotZ(-rightRad)));
     allSlabs.push({
-      x0: 0,
-      x1: m.pSide,
+      x0: (T + 0.08) * pRight,
+      x1: m.pSide - (T + 0.08) * pBack,
       y0: -T,
       y1: 0,
       z0: bodyZ0,
@@ -1642,8 +1655,8 @@ export function buildBox3DScene(
     // Dust flaps
     allSlabs.push(
       {
-        x0: -m.pSide + m.dustRelief,
-        x1: -m.dustRelief,
+        x0: -m.pSide + Math.max(m.dustRelief, (T + 0.08) * pTopDust),
+        x1: -Math.max(m.dustRelief, (T + 0.08) * pTopDust),
         y0: -T,
         y1: 0,
         z0: -m.dustH,
@@ -1656,8 +1669,8 @@ export function buildBox3DScene(
         uvFaces: makeUv(m.x1 + m.dustRelief, m.x2 - m.dustRelief, m.yTopDust, m.y0),
       },
       {
-        x0: -m.pSide + m.dustRelief,
-        x1: -m.dustRelief,
+        x0: -m.pSide + Math.max(m.dustRelief, (T + 0.08) * pBotDust),
+        x1: -Math.max(m.dustRelief, (T + 0.08) * pBotDust),
         y0: -T,
         y1: 0,
         z0: 0,
@@ -1670,8 +1683,8 @@ export function buildBox3DScene(
         uvFaces: makeUv(m.x1 + m.dustRelief, m.x2 - m.dustRelief, m.y1, m.yBotDust),
       },
       {
-        x0: m.dustRelief,
-        x1: m.pSide - m.dustRelief,
+        x0: Math.max(m.dustRelief, (T + 0.08) * pTopDust),
+        x1: m.pSide - Math.max(m.dustRelief, (T + 0.08) * pTopDust),
         y0: -T,
         y1: 0,
         z0: -m.dustH,
@@ -1684,8 +1697,8 @@ export function buildBox3DScene(
         uvFaces: makeUv(m.x3 + m.dustRelief, m.x4 - m.dustRelief, m.yTopDust, m.y0),
       },
       {
-        x0: m.dustRelief,
-        x1: m.pSide - m.dustRelief,
+        x0: Math.max(m.dustRelief, (T + 0.08) * pBotDust),
+        x1: m.pSide - Math.max(m.dustRelief, (T + 0.08) * pBotDust),
         y0: -T,
         y1: 0,
         z0: 0,
@@ -1702,12 +1715,12 @@ export function buildBox3DScene(
     // Top tuck cover & tongue (hinged on BACK panel)
     const topCoverMat = matMul(backMat, matMul(matTranslate(0, 0, bodyZ0), matRotX(-topCoverRad)));
     const topCoverSlab: SlabSpec = {
-      x0: 0,
-      x1: m.pMain,
+      x0: (T + 0.08) * pTopCover,
+      x1: m.pMain - (T + 0.08) * pTopCover,
       y0: -T,
       y1: 0,
-      z0: -m.tuckCoverH,
-      z1: 0,
+      z0: -m.tuckCoverH + (T + 0.08) * pTopCover,
+      z1: -(T + 0.08) * pTopCover,
       m: topCoverMat,
       color: '#DBEAFE',
       edgeColor: '#1D4ED8',
@@ -1730,7 +1743,7 @@ export function buildBox3DScene(
       y0: -T,
       y1: 0,
       z0: -m.tongueH,
-      z1: 0,
+      z1: -(T + 0.08) * pTopTip,
       m: matMul(topCoverMat, matMul(matTranslate(0, 0, -m.tuckCoverH + (T + zSep) * pTopTip), matRotX(-topTipRad))),
       color: '#BFDBFE',
       edgeColor: '#1D4ED8',
@@ -1743,12 +1756,12 @@ export function buildBox3DScene(
     const botCoverMat = matMul(backMat, matMul(matTranslate(0, 0, bodyZ1), matRotX(botCoverRad)));
     allSlabs.push(
       {
-        x0: 0,
-        x1: m.pMain,
+        x0: (T + 0.08) * pBotCover,
+        x1: m.pMain - (T + 0.08) * pBotCover,
         y0: -T,
         y1: 0,
-        z0: 0,
-        z1: m.tuckCoverH,
+        z0: (T + 0.08) * pBotCover,
+        z1: m.tuckCoverH - (T + 0.08) * pBotCover,
         m: botCoverMat,
         color: '#DBEAFE',
         edgeColor: '#1D4ED8',
@@ -1761,7 +1774,7 @@ export function buildBox3DScene(
         x1: m.pMain - m.tongueInset,
         y0: -T,
         y1: 0,
-        z0: 0,
+        z0: (T + 0.08) * pBotTip,
         z1: m.tongueH,
         m: matMul(botCoverMat, matMul(matTranslate(0, 0, m.tuckCoverH - (T + zSep) * pBotTip), matRotX(botTipRad))),
         color: '#BFDBFE',
@@ -1856,8 +1869,8 @@ export function buildBox3DScene(
 
     const leftMat = matMul(rootTransform, matMul(matTranslate(-m.pMain / 2, 0, 0), matRotZ(leftRad)));
     allSlabs.push({
-      x0: -m.pSide,
-      x1: 0,
+      x0: -m.pSide + (T + 0.08) * pBack,
+      x1: -(T + 0.08) * pLeft,
       y0: -T,
       y1: 0,
       z0: bodyZ0,
@@ -1888,8 +1901,8 @@ export function buildBox3DScene(
 
     const rightMat = matMul(rootTransform, matMul(matTranslate(m.pMain / 2, 0, 0), matRotZ(-rightRad)));
     allSlabs.push({
-      x0: 0,
-      x1: m.pSide,
+      x0: (T + 0.08) * pRight,
+      x1: m.pSide - (T + 0.08) * pBack,
       y0: -T,
       y1: 0,
       z0: bodyZ0,
@@ -1919,13 +1932,14 @@ export function buildBox3DScene(
     });
 
     // Crash-lock auto-lock bottom flaps
+    const botTrim = (T + 0.08) * pCrashBot;
     allSlabs.push(
       {
-        x0: -m.pMain / 2 + m.dustRelief,
-        x1: m.pMain / 2,
+        x0: -m.pMain / 2 + Math.max(m.dustRelief, botTrim),
+        x1: m.pMain / 2 - botTrim,
         y0: -T,
         y1: 0,
-        z0: 0,
+        z0: botTrim,
         z1: Math.min(m.botMainH, m.pSide * 0.62),
         m: matMul(rootTransform, matMul(matTranslate(0, 0, bodyZ1), matRotX(botRad))),
         color: '#E2E8F0',
@@ -1935,11 +1949,11 @@ export function buildBox3DScene(
         uvFaces: makeUv(m.x2 + m.dustRelief, m.x3, m.y1, m.yBotMain),
       },
       {
-        x0: m.dustRelief,
-        x1: m.pMain,
+        x0: Math.max(m.dustRelief, botTrim),
+        x1: m.pMain - botTrim,
         y0: -T,
         y1: 0,
-        z0: 0,
+        z0: botTrim,
         z1: Math.min(m.botMainH, m.pSide * 0.62),
         m: matMul(backMat, matMul(matTranslate(0, -(2 * T + zSep * 2) * pCrashBot, bodyZ1 - (2 * T + zSep * 2) * pCrashBot), matRotX(botRad))),
         color: '#E2E8F0',
@@ -1949,11 +1963,11 @@ export function buildBox3DScene(
         uvFaces: makeUv(m.x4 + m.dustRelief, m.x5, m.y1, m.yBotMain),
       },
       {
-        x0: -m.pSide,
-        x1: -m.dustRelief,
+        x0: -m.pSide + botTrim,
+        x1: -Math.max(m.dustRelief, botTrim),
         y0: -T,
         y1: 0,
-        z0: 0,
+        z0: botTrim,
         z1: m.botSideH,
         m: matMul(leftMat, matMul(matTranslate(0, -(T + zSep) * pCrashBot, bodyZ1 - (T + zSep) * pCrashBot), matRotX(botRad))),
         color: flapCol,
@@ -1962,11 +1976,11 @@ export function buildBox3DScene(
         objectName: 'CLB_AutoLockBase',
       },
       {
-        x0: m.dustRelief,
-        x1: m.pSide - m.dustRelief,
+        x0: Math.max(m.dustRelief, botTrim),
+        x1: m.pSide - botTrim,
         y0: -T,
         y1: 0,
-        z0: 0,
+        z0: botTrim,
         z1: m.botSideH,
         m: matMul(rightMat, matMul(matTranslate(0, -(T + zSep) * pCrashBot, bodyZ1 - (T + zSep) * pCrashBot), matRotX(botRad))),
         color: flapCol,
@@ -1977,10 +1991,11 @@ export function buildBox3DScene(
     );
 
     // Top Dust Flaps
+    const topDustTrim = Math.max(m.dustRelief, (T + 0.08) * pTopDust);
     allSlabs.push(
       {
-        x0: -m.pSide + m.dustRelief,
-        x1: -m.dustRelief,
+        x0: -m.pSide + topDustTrim,
+        x1: -topDustTrim,
         y0: -T,
         y1: 0,
         z0: -m.dustH,
@@ -1993,8 +2008,8 @@ export function buildBox3DScene(
         uvFaces: makeUv(m.x1 + m.dustRelief, m.x2 - m.dustRelief, m.yTopDust, m.y0),
       },
       {
-        x0: m.dustRelief,
-        x1: m.pSide - m.dustRelief,
+        x0: topDustTrim,
+        x1: m.pSide - topDustTrim,
         y0: -T,
         y1: 0,
         z0: -m.dustH,
@@ -2017,7 +2032,7 @@ export function buildBox3DScene(
         y0: -T,
         y1: 0,
         z0: bodyZ0 - m.hangTabH,
-        z1: bodyZ0,
+        z1: bodyZ0 - 0.08,
         m: backMat,
         color: cartonCol,
         edgeColor: cartonEdge,
@@ -2039,12 +2054,12 @@ export function buildBox3DScene(
       // Top tuck cover hinges off Front panel and folds over to tuck behind Back / hang tab
       const topCoverMat = matMul(rootTransform, matMul(matTranslate(-m.pMain / 2, 0, bodyZ0), matRotX(-topCoverRad)));
       const topCoverSlab: SlabSpec = {
-        x0: 0,
-        x1: m.pMain,
+        x0: (T + 0.08) * pTopCover,
+        x1: m.pMain - (T + 0.08) * pTopCover,
         y0: -T,
         y1: 0,
-        z0: -m.tuckCoverH,
-        z1: 0,
+        z0: -m.tuckCoverH + (T + 0.08) * pTopCover,
+        z1: -(T + 0.08) * pTopCover,
         m: topCoverMat,
         color: '#DBEAFE',
         edgeColor: '#1D4ED8',
@@ -2065,8 +2080,8 @@ export function buildBox3DScene(
         y0: -T,
         y1: 0,
         z0: -m.tongueH,
-        z1: 0,
-        m: matMul(topCoverMat, matMul(matTranslate(0, 0, -m.tuckCoverH + (T + zSep) * pTopTip), matRotX(-topTipRad))),
+        z1: -(T + 0.08) * pTopTip,
+        m: matMul(topCoverMat, matMul(matTranslate(0, 0, -m.tuckCoverH + (2 * T + zSep * 2) * pTopTip), matRotX(-topTipRad))),
         color: '#BFDBFE',
         edgeColor: '#1D4ED8',
         partGroup: 'lid',
@@ -2076,12 +2091,12 @@ export function buildBox3DScene(
     } else {
       const topCoverMat = matMul(backMat, matMul(matTranslate(0, 0, bodyZ0), matRotX(-topCoverRad)));
       const topCoverSlab: SlabSpec = {
-        x0: 0,
-        x1: m.pMain,
+        x0: (T + 0.08) * pTopCover,
+        x1: m.pMain - (T + 0.08) * pTopCover,
         y0: -T,
         y1: 0,
-        z0: -m.tuckCoverH,
-        z1: 0,
+        z0: -m.tuckCoverH + (T + 0.08) * pTopCover,
+        z1: -(T + 0.08) * pTopCover,
         m: topCoverMat,
         color: '#DBEAFE',
         edgeColor: '#1D4ED8',
@@ -2104,8 +2119,8 @@ export function buildBox3DScene(
         y0: -T,
         y1: 0,
         z0: -m.tongueH,
-        z1: 0,
-        m: matMul(topCoverMat, matMul(matTranslate(0, 0, -m.tuckCoverH + (T + zSep) * pTopTip), matRotX(-topTipRad))),
+        z1: -(T + 0.08) * pTopTip,
+        m: matMul(topCoverMat, matMul(matTranslate(0, 0, -m.tuckCoverH + (2 * T + zSep * 2) * pTopTip), matRotX(-topTipRad))),
         color: '#BFDBFE',
         edgeColor: '#1D4ED8',
         partGroup: 'lid',
@@ -2415,7 +2430,11 @@ export function buildBox3DScene(
       const glueMat = matMul(
         rootTransform,
         matMul(
-          matTranslate(-m.pFront / 2 + m.T * pGlue * (1 - pFlat), -1.05 * m.T * pFlat, 0),
+          matTranslate(
+            -m.pFront / 2 + (2 * m.T + 0.08) * pGlue * (1 - pFlat),
+            -1.05 * m.T * pFlat - (m.T + 0.08) * pGlue * (1 - pFlat),
+            0
+          ),
           matRotZ(glueRad + alpha)
         )
       );
@@ -2495,8 +2514,9 @@ export function buildBox3DScene(
       rightBackMat,
       matMul(matTranslate(0, 2.05 * m.T * pFlat, bodyZ0), matRotX(-cuffRad))
     );
+    const cuffCornerTrim = (m.T + 0.12) * pCuff;
     allSlabs.push({
-      x0: 0,
+      x0: cuffCornerTrim,
       x1: m.halfGusset,
       y0: 0,
       y1: m.T,
@@ -2511,7 +2531,7 @@ export function buildBox3DScene(
     });
     allSlabs.push({
       x0: 0,
-      x1: m.halfGusset,
+      x1: m.halfGusset - cuffCornerTrim,
       y0: 0,
       y1: m.T,
       z0: -m.cuffH,
@@ -2632,7 +2652,7 @@ export function buildBox3DScene(
       matMul(matTranslate(0, 2.05 * m.T * pFlat, bodyZ0), matRotX(-cuffRad))
     );
     allSlabs.push({
-      x0: 0,
+      x0: cuffCornerTrim,
       x1: m.halfGusset,
       y0: 0,
       y1: m.T,
@@ -2647,7 +2667,7 @@ export function buildBox3DScene(
     });
     allSlabs.push({
       x0: 0,
-      x1: m.halfGusset,
+      x1: m.halfGusset - cuffCornerTrim,
       y0: 0,
       y1: m.T,
       z0: -m.cuffH,
@@ -3727,14 +3747,14 @@ export function buildBox3DScene(
     const tabTrim = 0.6;
     const tabSeatRetract = easeInOut((pSideInner - 0.85) / 0.15);
     const activeTabDepth =
-      m.tabDepth - Math.max(0, m.tabDepth - (m.T + 0.35)) * tabSeatRetract;
+      m.tabDepth - Math.max(0, m.tabDepth - Math.max(0.2, m.T - 0.12)) * tabSeatRetract;
 
     const buildRollWing = (side: -1 | 1) => {
       const outerHingeX = side * m.baseHalfW;
       const outerMat = matMul(matTranslate(outerHingeX, 0, 0), matRotZ(side * sideOuterRad));
       allSlabs.push({
-        x0: side < 0 ? -m.wallH : m.T * pSideOuter,
-        x1: side < 0 ? -m.T * pSideOuter : m.wallH,
+        x0: side < 0 ? -m.wallH + (m.T + 0.14) * pSideBridge : m.T * pSideOuter,
+        x1: side < 0 ? -m.T * pSideOuter : m.wallH - (m.T + 0.14) * pSideBridge,
         y0: 0,
         y1: m.T,
         z0: wingZ0,
@@ -3759,7 +3779,10 @@ export function buildBox3DScene(
       const bridgeHingeX = side * m.wallH;
       const bridgeMat = matMul(
         outerMat,
-        matMul(matTranslate(bridgeHingeX, 0, 0), matRotZ(side * sideBridgeRad))
+        matMul(
+          matTranslate(bridgeHingeX - side * 0.06 * pLid, 0.06 * pSideBridge, 0),
+          matRotZ(side * sideBridgeRad)
+        )
       );
       const bridgePtsXZ: Array<[number, number]> =
         side < 0
@@ -3792,8 +3815,8 @@ export function buildBox3DScene(
         matMul(matTranslate(innerHingeX, 0, 0), matRotZ(side * sideInnerRad))
       );
       allSlabs.push({
-        x0: side < 0 ? -m.innerSideH : m.T * pSideInner,
-        x1: side < 0 ? -m.T * pSideInner : m.innerSideH,
+        x0: side < 0 ? -m.innerSideH : (m.T + 0.06) * pSideInner,
+        x1: side < 0 ? -(m.T + 0.06) * pSideInner : m.innerSideH,
         y0: 0,
         y1: m.T,
         z0: innerWingZ0,
@@ -4130,6 +4153,1471 @@ export function buildBox3DScene(
     };
   }
 
+  const getCutoutSpanAt = (
+    cutout: NonNullable<ReturnType<typeof computePanelWindowCutout>>,
+    s: number,
+    center: number,
+    minBound: number,
+    maxBound: number
+  ): [number, number] | null => {
+    let half = 0;
+    if (cutout.shape === 'circle') {
+      const dx = s - cutout.offsetX;
+      if (Math.abs(dx) >= cutout.r) return null;
+      half = Math.sqrt(Math.max(0, cutout.r * cutout.r - dx * dx));
+    } else {
+      const dx = Math.abs(s - cutout.offsetX);
+      const hw = cutout.length * 0.5;
+      const hh = cutout.width * 0.5;
+      if (dx >= hw) return null;
+      const rx = Math.min(cutout.cornerRadius, cutout.length * 0.45, cutout.width * 0.45);
+      const dxCorner = Math.max(0, dx - (hw - rx));
+      half =
+        rx > 0.1
+          ? hh - rx + Math.sqrt(Math.max(0, rx * rx - dxCorner * dxCorner))
+          : hh;
+    }
+    const lo = Math.max(minBound, center - half);
+    const hi = Math.min(maxBound, center + half);
+    return hi - lo > 0.6 ? [lo, hi] : null;
+  };
+
+  if (params.style === 'cylinder') {
+    const m = computeCylinderMetrics(params);
+    const slabs: SlabSpec[] = [];
+    const hinges: HingeLineSpec[] = [];
+    const segs = 40;
+    const winPanel = params.windowPanel ?? getDefaultWindowPanel(params.style);
+    const frontCutout =
+      params.windowEnabled && winPanel === 'front'
+        ? computePanelWindowCutout(params, m.circBase, m.bodyH)
+        : null;
+    const topCutout =
+      params.windowEnabled && winPanel === 'top'
+        ? computePanelWindowCutout(params, m.rLidIn * 2, m.rLidIn * 2)
+        : null;
+    const wallSegs = frontCutout ? 64 : segs;
+    const pWrap = easeInOut(simProgress / 62);
+    const pLidClose = easeInOut((simProgress - 55) / 45);
+    const baseCol = '#e9e2d6';
+    const lidCol = '#dfd7ca';
+    const edgeCol = '#6b6257';
+
+    // Helper: extruded curved arc wall prism for a cylinder facet
+    const pushCylWallFacet = (
+      rIn: number,
+      rOut: number,
+      yBot: number,
+      yTop: number,
+      a0: number,
+      a1: number,
+      u0: number,
+      u1: number,
+      v0: number,
+      v1: number,
+      partGroup: 'base' | 'lid',
+      color: string,
+      wrapTarget: WrapTargetId
+    ) => {
+      const c0 = Math.cos(a0);
+      const s0 = Math.sin(a0);
+      const c1 = Math.cos(a1);
+      const s1 = Math.sin(a1);
+      slabs.push({
+        x0: 0,
+        x1: 0,
+        y0: 0,
+        y1: 0,
+        z0: 0,
+        z1: 0,
+        m: matIdentity(),
+        color,
+        edgeColor: edgeCol,
+        partGroup,
+        objectName: partGroup === 'base' ? 'CYL_BASE_Wall' : 'CYL_LID_Wall',
+        poly3D: {
+          bot: [
+            { x: rIn * c0, y: yBot, z: rIn * s0 },
+            { x: rIn * c1, y: yBot, z: rIn * s1 },
+            { x: rIn * c1, y: yTop, z: rIn * s1 },
+            { x: rIn * c0, y: yTop, z: rIn * s0 },
+          ],
+          top: [
+            { x: rOut * c0, y: yBot, z: rOut * s0 },
+            { x: rOut * c1, y: yBot, z: rOut * s1 },
+            { x: rOut * c1, y: yTop, z: rOut * s1 },
+            { x: rOut * c0, y: yTop, z: rOut * s0 },
+          ],
+          uvTop: [
+            [u0, v0],
+            [u1, v0],
+            [u1, v1],
+            [u0, v1],
+          ],
+          wrapTarget,
+          hiddenOutlineEdges: [1, 3],
+        },
+      });
+    };
+
+    const emitBaseWallBand = (
+      i: number,
+      u0: number,
+      u1: number,
+      yBot: number,
+      yTop: number
+    ) => {
+      if (yTop - yBot < 0.25) return;
+      const v0 = 1 - (yBot - m.T) / Math.max(1, m.bodyH);
+      const v1 = 1 - (yTop - m.T) / Math.max(1, m.bodyH);
+      const cylSheetW = m.circBase + Math.max(2, params.bleed || 3) * 2;
+      const cylSheetH = m.bodyH + Math.max(2, params.bleed || 3) * 2;
+      const cylBleed = Math.max(2, params.bleed || 3);
+      const tu0 = (cylBleed + u0 * m.circBase) / cylSheetW;
+      const tu1 = (cylBleed + u1 * m.circBase) / cylSheetW;
+      const tv0 = (cylBleed + v0 * m.bodyH) / cylSheetH;
+      const tv1 = (cylBleed + v1 * m.bodyH) / cylSheetH;
+      if (pWrap > 0.04) {
+        const arcSpan = Math.PI * 2 * pWrap;
+        const a0 = -Math.PI / 2 - arcSpan / 2 + u0 * arcSpan;
+        const a1 = -Math.PI / 2 - arcSpan / 2 + u1 * arcSpan;
+        const rMid = (m.rIn + m.rBaseOut) / 2;
+        const rCurIn = rMid / Math.max(0.08, pWrap) - m.T / 2;
+        const rCurOut = rCurIn + m.T;
+        if (pWrap > 0.92) {
+          pushCylWallFacet(
+            m.rIn,
+            m.rBaseOut,
+            yBot,
+            yTop,
+            u0 * Math.PI * 2,
+            u1 * Math.PI * 2,
+            tu0,
+            tu1,
+            tv0,
+            tv1,
+            'base',
+            baseCol,
+            'base'
+          );
+        } else {
+          // Smooth chorded cylinder roll approximation
+          const zShift = -rCurIn;
+          const c0 = Math.cos(a0);
+          const s0 = Math.sin(a0);
+          const c1 = Math.cos(a1);
+          const s1 = Math.sin(a1);
+          slabs.push({
+            x0: 0,
+            x1: 0,
+            y0: 0,
+            y1: 0,
+            z0: 0,
+            z1: 0,
+            m: matIdentity(),
+            color: baseCol,
+            edgeColor: edgeCol,
+            partGroup: 'base',
+            objectName: 'CYL_BASE_Wall',
+            poly3D: {
+              bot: [
+                { x: rCurIn * c0, y: yBot, z: rCurIn * s0 + zShift },
+                { x: rCurIn * c1, y: yBot, z: rCurIn * s1 + zShift },
+                { x: rCurIn * c1, y: yTop, z: rCurIn * s1 + zShift },
+                { x: rCurIn * c0, y: yTop, z: rCurIn * s0 + zShift },
+              ],
+              top: [
+                { x: rCurOut * c0, y: yBot, z: rCurOut * s0 + zShift },
+                { x: rCurOut * c1, y: yBot, z: rCurOut * s1 + zShift },
+                { x: rCurOut * c1, y: yTop, z: rCurOut * s1 + zShift },
+                { x: rCurOut * c0, y: yTop, z: rCurOut * s0 + zShift },
+              ],
+              uvTop: [
+                [tu0, tv0],
+                [tu1, tv0],
+                [tu1, tv1],
+                [tu0, tv1],
+              ],
+              wrapTarget: 'base',
+              hiddenOutlineEdges: [1, 3],
+            },
+          });
+        }
+      } else {
+        const x0 = -m.circBase / 2 + u0 * m.circBase;
+        const x1 = -m.circBase / 2 + u1 * m.circBase;
+        const z0 = m.bodyH / 2 - (yTop - m.T);
+        const z1 = m.bodyH / 2 - (yBot - m.T);
+        slabs.push({
+          x0,
+          x1,
+          y0: 0,
+          y1: m.T,
+          z0,
+          z1,
+          m: matIdentity(),
+          color: baseCol,
+          edgeColor: edgeCol,
+          partGroup: 'base',
+          objectName: `CYL_BASE_Wall_${i}`,
+          uvFaces: {
+            1: {
+              target: 'base',
+              corners: [
+                [tu0, tv1],
+                [tu0, tv0],
+                [tu1, tv0],
+                [tu1, tv1],
+              ],
+            },
+          },
+        });
+      }
+    };
+
+    const baseWallBotY = m.T + 0.06 * pWrap;
+    const baseWallTopY = m.T + m.bodyH - 0.06 * pLidClose;
+    for (let i = 0; i < wallSegs; i++) {
+      const u0 = i / wallSegs;
+      const u1 = (i + 1) / wallSegs;
+      if (frontCutout) {
+        const uMid = (u0 + u1) * 0.5;
+        // u = 0.25 corresponds to angle +PI/2 (+Z front face)
+        const du = ((uMid - 0.25 + 1.5) % 1) - 0.5;
+        const sMid = du * m.circBase;
+        const winCy = m.T + m.bodyH * 0.5 - frontCutout.offsetY;
+        const span = getCutoutSpanAt(frontCutout, sMid, winCy, baseWallBotY + 1.0, baseWallTopY - 1.0);
+        if (span) {
+          emitBaseWallBand(i, u0, u1, baseWallBotY, span[0]);
+          emitBaseWallBand(i, u0, u1, span[1], baseWallTopY);
+          continue;
+        }
+      }
+      emitBaseWallBand(i, u0, u1, baseWallBotY, baseWallTopY);
+    }
+
+    // Solid circular base disc
+    const baseBotRing: Vec3[] = [];
+    const baseTopRing: Vec3[] = [];
+    for (let i = 0; i < segs; i++) {
+      const a = (i / segs) * Math.PI * 2;
+      baseBotRing.push({ x: m.rBaseOut * Math.cos(a), y: 0, z: m.rBaseOut * Math.sin(a) });
+      baseTopRing.push({ x: m.rBaseOut * Math.cos(a), y: m.T, z: m.rBaseOut * Math.sin(a) });
+    }
+    slabs.push({
+      x0: 0,
+      x1: 0,
+      y0: 0,
+      y1: 0,
+      z0: 0,
+      z1: 0,
+      m: matIdentity(),
+      color: baseCol,
+      edgeColor: edgeCol,
+      partGroup: 'base',
+      objectName: 'CYL_BASE_Disc',
+      poly3D: { bot: baseBotRing, top: baseTopRing },
+    });
+
+    // Telescoping lid lifts off cleanly when simProgress < 100
+    const lidLiftY = (1 - pLidClose) * (m.lidH * 1.45 + 36);
+    const lidYBot = m.T + m.bodyH - m.lidH + lidLiftY;
+    const lidYTop = m.T + m.bodyH + m.T + lidLiftY;
+
+    const cylLidBleed = Math.max(2, params.bleed || 3);
+    const cylLidSheetW = m.circLid + cylLidBleed * 2;
+    const cylLidSheetH = m.lidH + cylLidBleed * 2;
+    for (let i = 0; i < segs; i++) {
+      const u0 = i / segs;
+      const u1 = (i + 1) / segs;
+      pushCylWallFacet(
+        m.rLidIn,
+        m.rLidOut,
+        lidYBot,
+        lidYTop - m.T - 0.06,
+        u0 * Math.PI * 2,
+        u1 * Math.PI * 2,
+        (cylLidBleed + u0 * m.circLid) / cylLidSheetW,
+        (cylLidBleed + u1 * m.circLid) / cylLidSheetW,
+        (cylLidBleed + m.lidH) / cylLidSheetH,
+        cylLidBleed / cylLidSheetH,
+        'lid',
+        lidCol,
+        'lid'
+      );
+    }
+
+    // Circular lid top disc (solid, or pierced annular ring when Top Lid die-cut window is enabled)
+    if (topCutout) {
+      const discSegs = 48;
+      const maxWinR = Math.max(4, m.rLidIn - 2.0);
+      const wcx = topCutout.offsetX;
+      const wcz = topCutout.offsetY;
+      const sampleInnerPt = (a: number): { x: number; z: number } => {
+        const dx = Math.cos(a);
+        const dz = Math.sin(a);
+        let px = 0;
+        let pz = 0;
+        if (topCutout.shape === 'circle') {
+          px = topCutout.r * dx;
+          pz = topCutout.r * dz;
+        } else {
+          const hw = topCutout.length * 0.5;
+          const hh = topCutout.width * 0.5;
+          const rx = Math.min(topCutout.cornerRadius, hw * 0.9, hh * 0.9);
+          const tx = Math.abs(dx) > 1e-6 ? hw / Math.abs(dx) : 1e9;
+          const tz = Math.abs(dz) > 1e-6 ? hh / Math.abs(dz) : 1e9;
+          let t = Math.min(tx, tz);
+          px = t * dx;
+          pz = t * dz;
+          const cx0 = hw - rx;
+          const cz0 = hh - rx;
+          if (rx > 0.2 && Math.abs(px) > cx0 && Math.abs(pz) > cz0) {
+            const ox = -Math.sign(px) * cx0;
+            const oz = -Math.sign(pz) * cz0;
+            const b = ox * dx + oz * dz;
+            const c = ox * ox + oz * oz - rx * rx;
+            const disc = Math.max(0, b * b - c);
+            t = -b + Math.sqrt(disc);
+            px = t * dx;
+            pz = t * dz;
+          }
+        }
+        let ix = wcx + px;
+        let iz = wcz + pz;
+        const dist = Math.hypot(ix, iz);
+        if (dist > maxWinR) {
+          const scale = maxWinR / dist;
+          ix *= scale;
+          iz *= scale;
+        }
+        return { x: ix, z: iz };
+      };
+      for (let i = 0; i < discSegs; i++) {
+        const a0 = (i / discSegs) * Math.PI * 2;
+        const a1 = ((i + 1) / discSegs) * Math.PI * 2;
+        const in0 = sampleInnerPt(a0);
+        const in1 = sampleInnerPt(a1);
+        const out0 = { x: m.rLidOut * Math.cos(a0), z: m.rLidOut * Math.sin(a0) };
+        const out1 = { x: m.rLidOut * Math.cos(a1), z: m.rLidOut * Math.sin(a1) };
+        slabs.push({
+          x0: 0,
+          x1: 0,
+          y0: 0,
+          y1: 0,
+          z0: 0,
+          z1: 0,
+          m: matIdentity(),
+          color: lidCol,
+          edgeColor: edgeCol,
+          partGroup: 'lid',
+          objectName: 'CYL_LID_Disc',
+          poly3D: {
+            bot: [
+              { x: in0.x, y: lidYTop - m.T, z: in0.z },
+              { x: out0.x, y: lidYTop - m.T, z: out0.z },
+              { x: out1.x, y: lidYTop - m.T, z: out1.z },
+              { x: in1.x, y: lidYTop - m.T, z: in1.z },
+            ],
+            top: [
+              { x: in0.x, y: lidYTop, z: in0.z },
+              { x: out0.x, y: lidYTop, z: out0.z },
+              { x: out1.x, y: lidYTop, z: out1.z },
+              { x: in1.x, y: lidYTop, z: in1.z },
+            ],
+            hiddenOutlineEdges: [0, 2],
+          },
+        });
+      }
+    } else {
+      const lidBotRing: Vec3[] = [];
+      const lidTopRing: Vec3[] = [];
+      for (let i = 0; i < segs; i++) {
+        const a = (i / segs) * Math.PI * 2;
+        lidBotRing.push({ x: m.rLidOut * Math.cos(a), y: lidYTop - m.T, z: m.rLidOut * Math.sin(a) });
+        lidTopRing.push({ x: m.rLidOut * Math.cos(a), y: lidYTop, z: m.rLidOut * Math.sin(a) });
+      }
+      slabs.push({
+        x0: 0,
+        x1: 0,
+        y0: 0,
+        y1: 0,
+        z0: 0,
+        z1: 0,
+        m: matIdentity(),
+        color: lidCol,
+        edgeColor: edgeCol,
+        partGroup: 'lid',
+        objectName: 'CYL_LID_Disc',
+        poly3D: { bot: lidBotRing, top: lidTopRing },
+      });
+    }
+
+    return {
+      slabs,
+      hinges,
+      sceneScaleRef: Math.max(m.diameter * 2.2, m.bodyH * 1.9, 260),
+      wallFoldRad: pWrap * (Math.PI / 2),
+      flapFoldRad: pLidClose * (Math.PI / 2),
+      cavityRootTransform: matTranslate(0, m.T, 0),
+      compartmentSeatProgress: pWrap,
+    };
+  }
+
+  if (params.style === 'pillow') {
+    const m = computePillowMetrics(params);
+    const slabs: SlabSpec[] = [];
+    const segs = 20;
+    const pillowCutout = params.windowEnabled
+      ? computePanelWindowCutout(params, m.panelW * 0.85, Math.max(18, m.bodyL - m.arcSag * 2.2))
+      : null;
+    const pForm = easeInOut(clamp01(simProgress / 66));
+    // Tuck flaps begin folding naturally as the cylindrical body deforms, then seal completely
+    const pFlap = clamp01(pForm * 0.42 + easeInOut(clamp01((simProgress - 50) / 50)) * 0.58);
+    const col = '#eee8dd';
+    const flapCol = '#e5dfd3';
+    const edgeCol = '#6b6257';
+
+    // Solve exact circular-arc curvature half-angle thetaMax so constant arc length = m.panelW
+    // matches target crown height m.depthH / 2
+    const targetHalfH = Math.max(4, Math.min(m.panelW * 0.31, m.depthH / 2));
+    let lo = 0.08;
+    let hi = 1.54;
+    for (let it = 0; it < 16; it++) {
+      const mid = (lo + hi) * 0.5;
+      const crown = (m.panelW * (1 - Math.cos(mid))) / (2 * mid);
+      if (crown < targetHalfH) lo = mid;
+      else hi = mid;
+    }
+    const thetaMax = (lo + hi) * 0.5;
+    const theta = Math.max(1e-4, thetaMax * pForm);
+    const R = m.panelW / (2 * theta);
+    const halfChord = theta < 1e-3 ? m.panelW * 0.5 : R * Math.sin(theta);
+    const crownMax = theta < 1e-3 ? 0 : R * (1 - Math.cos(theta));
+    const halfL = m.bodyL * 0.5;
+
+    // Sample cross-section arc for normalized u in [-1, 1]
+    const arcPt = (u: number): { x: number; y: number } => {
+      if (theta < 1e-3) return { x: u * m.panelW * 0.5, y: 0 };
+      const a = u * theta;
+      return { x: R * Math.sin(a), y: R * (Math.cos(a) - Math.cos(theta)) };
+    };
+
+    // Center the flat 2-panel sheet at 0% and glide seamlessly onto x = 0 as back wraps under
+    const sheetShiftX = -(m.panelW * 0.5) * (1 - pForm);
+    const liftY = crownMax + m.T;
+    const frontRoot = matTranslate(sheetShiftX, liftY, 0);
+    // Back panel hinges along the right seam edge (+halfChord, 0) and swings 180 deg underneath
+    const wrapAngle = Math.PI * pForm;
+    const backRoot = matMul(
+      frontRoot,
+      matMul(matTranslate(halfChord, 0, 0), matMul(matRotZ(-wrapAngle), matTranslate(halfChord, 0, 0)))
+    );
+
+    const addPanelAndFlaps = (
+      rootMat: Mat4,
+      uvOffset: number,
+      labelPrefix: string,
+      cutout: ReturnType<typeof computePanelWindowCutout>
+    ) => {
+      const bodySegs = cutout ? 44 : segs;
+      // Body shell strips (constant arc length, zero stretching)
+      for (let i = 0; i < bodySegs; i++) {
+        const t0 = i / bodySegs;
+        const t1 = (i + 1) / bodySegs;
+        const u0 = -1 + t0 * 2;
+        const u1 = -1 + t1 * 2;
+        const p0 = arcPt(u0);
+        const p1 = arcPt(u1);
+
+        // Concave curved crease on the flat sheet bows inward by arcSag*(1 - u^2)
+        const creaseOff0 = m.arcSag * (1 - u0 * u0);
+        const creaseOff1 = m.arcSag * (1 - u1 * u1);
+        const zN0 = -halfL + creaseOff0;
+        const zN1 = -halfL + creaseOff1;
+        const zP0 = halfL - creaseOff0;
+        const zP1 = halfL - creaseOff1;
+
+        const nAng0 = u0 * theta;
+        const nAng1 = u1 * theta;
+        const n0x = Math.sin(nAng0);
+        const n0y = Math.cos(nAng0);
+        const n1x = Math.sin(nAng1);
+        const n1y = Math.cos(nAng1);
+
+        const pillowBleed = Math.max(2, params.bleed || 3);
+        const pillowSheetW = m.totalBlankW + pillowBleed * 2;
+        const pillowSheetH = m.totalBlankH + pillowBleed * 2;
+        const toPillowUv = (xBlank: number, yBlank: number): [number, number] => [
+          (xBlank + pillowSheetW * 0.5) / pillowSheetW,
+          (yBlank + pillowSheetH * 0.5) / pillowSheetH,
+        ];
+        const pxBase = -m.totalBlankW * 0.5 + m.glueLap + (uvOffset > 0.25 ? m.panelW : 0);
+
+        const pushBodyBand = (zA0: number, zA1: number, zB0: number, zB1: number) => {
+          if (Math.min(zB0 - zA0, zB1 - zA1) < 0.25) return;
+          slabs.push({
+            x0: 0,
+            x1: 0,
+            y0: 0,
+            y1: 0,
+            z0: 0,
+            z1: 0,
+            m: rootMat,
+            color: col,
+            edgeColor: edgeCol,
+            partGroup: 'case',
+            objectName: `${labelPrefix}_Body_${i}`,
+            poly3D: {
+              bot: [
+                { x: p0.x - n0x * m.T, y: p0.y - n0y * m.T, z: zA0 },
+                { x: p1.x - n1x * m.T, y: p1.y - n1y * m.T, z: zA1 },
+                { x: p1.x - n1x * m.T, y: p1.y - n1y * m.T, z: zB1 },
+                { x: p0.x - n0x * m.T, y: p0.y - n0y * m.T, z: zB0 },
+              ],
+              top: [
+                { x: p0.x, y: p0.y, z: zA0 },
+                { x: p1.x, y: p1.y, z: zA1 },
+                { x: p1.x, y: p1.y, z: zB1 },
+                { x: p0.x, y: p0.y, z: zB0 },
+              ],
+              uvTop: [
+                toPillowUv(pxBase + t0 * m.panelW, zA0),
+                toPillowUv(pxBase + t1 * m.panelW, zA1),
+                toPillowUv(pxBase + t1 * m.panelW, zB1),
+                toPillowUv(pxBase + t0 * m.panelW, zB0),
+              ],
+              wrapTarget: 'carton',
+              hiddenOutlineEdges: [1, 3],
+            },
+          });
+        };
+
+        if (cutout) {
+          const sMid = ((u0 + u1) * 0.5) * (m.panelW * 0.5);
+          const zSafeMin = Math.max(zN0, zN1) + 1.5;
+          const zSafeMax = Math.min(zP0, zP1) - 1.5;
+          const span = getCutoutSpanAt(cutout, sMid, cutout.offsetY, zSafeMin, zSafeMax);
+          if (span) {
+            pushBodyBand(zN0, zN1, span[0], span[0]);
+            pushBodyBand(span[1], span[1], zP0, zP1);
+            continue;
+          }
+        }
+        pushBodyBand(zN0, zN1, zP0, zP1);
+      }
+
+      // Curved end tuck flaps attached along BOTH curved end creases (zSign = -1, +1)
+      // They unfold completely flat onto the sheet at 0% and fold inward along the arc as the body deforms!
+      for (let i = 0; i < segs; i++) {
+        const t0 = i / segs;
+        const t1 = (i + 1) / segs;
+        const u0 = -1 + t0 * 2;
+        const u1 = -1 + t1 * 2;
+        const p0 = arcPt(u0);
+        const p1 = arcPt(u1);
+        const creaseOff0 = m.arcSag * (1 - u0 * u0);
+        const creaseOff1 = m.arcSag * (1 - u1 * u1);
+        const flapLen0 = 2 * creaseOff0;
+        const flapLen1 = 2 * creaseOff1;
+        if (flapLen0 < 0.08 && flapLen1 < 0.08) continue;
+
+        const foldRad = pFlap * (Math.PI * 0.5);
+        const cF = Math.cos(foldRad);
+        const sF = Math.sin(foldRad);
+
+        const nAng0 = u0 * theta;
+        const nAng1 = u1 * theta;
+        const n0x = Math.sin(nAng0);
+        const n0y = Math.cos(nAng0);
+        const n1x = Math.sin(nAng1);
+        const n1y = Math.cos(nAng1);
+        const rInOff = (2 * m.T + 0.16) * sF;
+        const p0In = { x: p0.x - n0x * rInOff, y: Math.max(0, p0.y - n0y * rInOff) };
+        const p1In = { x: p1.x - n1x * rInOff, y: Math.max(0, p1.y - n1y * rInOff) };
+
+        for (const zSign of [-1, 1] as const) {
+          const zShiftIn = -zSign * (m.T + 0.08) * sF;
+          const zBase0 = zSign * (halfL - creaseOff0) + zShiftIn;
+          const zBase1 = zSign * (halfL - creaseOff1) + zShiftIn;
+          // Clamp inward Y swing so front/back flaps kiss cleanly at y = 0 (midplane)
+          const tipOut0 = {
+            x: p0In.x,
+            y: Math.max(0, p0In.y - flapLen0 * sF),
+            z: zBase0 + zSign * flapLen0 * cF,
+          };
+          const tipOut1 = {
+            x: p1In.x,
+            y: Math.max(0, p1In.y - flapLen1 * sF),
+            z: zBase1 + zSign * flapLen1 * cF,
+          };
+          const zNudge = zSign * m.T * sF;
+          const yNudge0 = -n0y * m.T * cF;
+          const yNudge1 = -n1y * m.T * cF;
+          const xNudge0 = -n0x * m.T * cF;
+          const xNudge1 = -n1x * m.T * cF;
+
+          slabs.push({
+            x0: 0,
+            x1: 0,
+            y0: 0,
+            y1: 0,
+            z0: 0,
+            z1: 0,
+            m: rootMat,
+            color: flapCol,
+            edgeColor: edgeCol,
+            partGroup: 'flap',
+            objectName: `${labelPrefix}_Flap_${zSign > 0 ? 'P' : 'N'}_${i}`,
+            poly3D: {
+              bot: [
+                { x: p0In.x + xNudge0, y: p0In.y + yNudge0, z: zBase0 + zNudge },
+                { x: p1In.x + xNudge1, y: p1In.y + yNudge1, z: zBase1 + zNudge },
+                { x: tipOut1.x + xNudge1, y: tipOut1.y + yNudge1, z: tipOut1.z + zNudge },
+                { x: tipOut0.x + xNudge0, y: tipOut0.y + yNudge0, z: tipOut0.z + zNudge },
+              ],
+              top: [
+                { x: p0In.x, y: p0In.y, z: zBase0 },
+                { x: p1In.x, y: p1In.y, z: zBase1 },
+                tipOut1,
+                tipOut0,
+              ],
+              hiddenOutlineEdges: [1, 3],
+            },
+          });
+        }
+      }
+    };
+
+    addPanelAndFlaps(frontRoot, 0, 'PILLOW_Front', pillowCutout);
+    addPanelAndFlaps(backRoot, 0.5, 'PILLOW_Back', null);
+
+    // Curved glue flap on left seam edge of Front panel: unfolds flat left at 0%,
+    // rolls smoothly inward to laminate flush inside the curved Back shell at 100%.
+    if (m.glueLap > 0) {
+      const glueSegs = 6;
+      const ds = m.glueLap / glueSegs;
+      const dThetaTotal = (m.glueLap / Math.max(1, m.panelW)) * 2 * theta;
+      let gx = -halfChord;
+      let gy = 0;
+      const ptsOuter: Array<{ x: number; y: number; nx: number; ny: number }> = [];
+      for (let gi = 0; gi <= glueSegs; gi++) {
+        const frac = gi / glueSegs;
+        const localAlpha = pForm * (Math.PI - Math.max(0.02, theta - frac * dThetaTotal));
+        // Local (0, -1) rotated by localAlpha -> (sin, -cos) points inward into cavity when folded
+        const nx = Math.sin(localAlpha);
+        const ny = -Math.cos(localAlpha);
+        ptsOuter.push({ x: gx, y: gy, nx, ny });
+        if (gi < glueSegs) {
+          const midFrac = (gi + 0.5) / glueSegs;
+          const stepAlpha = pForm * (Math.PI - Math.max(0.02, theta - midFrac * dThetaTotal));
+          gx += -ds * Math.cos(stepAlpha);
+          gy += -ds * Math.sin(stepAlpha);
+        }
+      }
+      const offIn = m.T * (0.05 + 0.95 * pForm);
+      for (let gi = 0; gi < glueSegs; gi++) {
+        const p0 = ptsOuter[gi];
+        const p1 = ptsOuter[gi + 1];
+        const zInset0 = (gi / glueSegs) * 8;
+        const zInset1 = ((gi + 1) / glueSegs) * 8;
+        slabs.push({
+          x0: 0,
+          x1: 0,
+          y0: 0,
+          y1: 0,
+          z0: 0,
+          z1: 0,
+          m: frontRoot,
+          color: '#dfd8ca',
+          edgeColor: edgeCol,
+          partGroup: 'flap',
+          objectName: 'PILLOW_GlueLap',
+          poly3D: {
+            bot: [
+              { x: p0.x + p0.nx * offIn, y: p0.y + p0.ny * offIn, z: -halfL + zInset0 },
+              { x: p1.x + p1.nx * offIn, y: p1.y + p1.ny * offIn, z: -halfL + zInset1 },
+              { x: p1.x + p1.nx * offIn, y: p1.y + p1.ny * offIn, z: halfL - zInset1 },
+              { x: p0.x + p0.nx * offIn, y: p0.y + p0.ny * offIn, z: halfL - zInset0 },
+            ],
+            top: [
+              { x: p0.x + p0.nx * (offIn + m.T), y: p0.y + p0.ny * (offIn + m.T), z: -halfL + zInset0 },
+              { x: p1.x + p1.nx * (offIn + m.T), y: p1.y + p1.ny * (offIn + m.T), z: -halfL + zInset1 },
+              { x: p1.x + p1.nx * (offIn + m.T), y: p1.y + p1.ny * (offIn + m.T), z: halfL - zInset1 },
+              { x: p0.x + p0.nx * (offIn + m.T), y: p0.y + p0.ny * (offIn + m.T), z: halfL - zInset0 },
+            ],
+            hiddenOutlineEdges: [1, 3],
+          },
+        });
+      }
+    }
+
+    return {
+      slabs,
+      hinges: [],
+      sceneScaleRef: Math.max(m.totalBlankW * 0.85, m.totalBlankH * 0.85, 220),
+      wallFoldRad: theta * 2,
+      flapFoldRad: pFlap * (Math.PI / 2),
+      cavityRootTransform: matTranslate(0, m.T, 0),
+      compartmentSeatProgress: pForm,
+    };
+  }
+
+  if (params.style === 'polygon') {
+    const m = computePolygonMetrics(params);
+    const slabs: SlabSpec[] = [];
+    const hinges: HingeLineSpec[] = [];
+    const N = m.sides;
+    const pWalls = easeInOut(clamp01(simProgress / 56));
+    const pStand = easeInOut(clamp01((simProgress - 8) / 50));
+    const pDust = easeInOut(clamp01((simProgress - 50) / 22));
+    const pBase = easeInOut(clamp01((simProgress - 56) / 24));
+    const pLid = easeInOut(clamp01((simProgress - 68) / 26));
+    const pTuck = easeInOut(clamp01((simProgress - 84) / 16));
+    const turnRad = ((2 * Math.PI) / N) * pWalls;
+    const col = '#eee8dd';
+    const flapCol = '#e2dbce';
+    const edgeCol = '#6b6257';
+
+    // Center wall stands upright around (0, y, +apothem) when pStand = 1 and lies flat on XZ when pStand = 0
+    const rootMat = matTranslate(0, (m.bodyH * 0.5) * pStand + m.T, m.apothem * pStand);
+    const centerMat = matMul(rootMat, matRotX(pStand * (Math.PI / 2)));
+
+    const addDustFlaps = (panelMat: Mat4, x0: number, x1: number, idx: number) => {
+      if (idx === m.centerIdx || Math.abs(idx - m.centerIdx) === 1) return;
+      const taper = Math.min(8, m.faceW * 0.16);
+      const wallClear = (m.T + 0.08) * pDust;
+      const dustYOff = -(m.T + zSep) * pDust;
+      const topDustMat = matMul(
+        panelMat,
+        matMul(matTranslate((x0 + x1) * 0.5, dustYOff, -m.bodyH * 0.5 + wallClear), matRotX(-pDust * (Math.PI / 2)))
+      );
+      const botDustMat = matMul(
+        panelMat,
+        matMul(matTranslate((x0 + x1) * 0.5, dustYOff, m.bodyH * 0.5 - wallClear), matRotX(pDust * (Math.PI / 2)))
+      );
+      const hw = (x1 - x0) * 0.5 - wallClear;
+      const tipInset = Math.min(hw - 1, Math.max(taper, m.dustH * Math.tan(Math.PI / N) + 0.25) * pDust + taper * (1 - pDust));
+      slabs.push({
+        x0: 0,
+        x1: 0,
+        y0: 0,
+        y1: 0,
+        z0: 0,
+        z1: 0,
+        m: topDustMat,
+        color: flapCol,
+        edgeColor: edgeCol,
+        partGroup: 'flap',
+        objectName: `POLY_TopDust_${idx}`,
+        poly3D: {
+          bot: [
+            { x: -hw, y: -m.T, z: 0 },
+            { x: hw, y: -m.T, z: 0 },
+            { x: hw - tipInset, y: -m.T, z: -m.dustH },
+            { x: -hw + tipInset, y: -m.T, z: -m.dustH },
+          ],
+          top: [
+            { x: -hw, y: 0, z: 0 },
+            { x: hw, y: 0, z: 0 },
+            { x: hw - tipInset, y: 0, z: -m.dustH },
+            { x: -hw + tipInset, y: 0, z: -m.dustH },
+          ],
+        },
+      });
+      slabs.push({
+        x0: 0,
+        x1: 0,
+        y0: 0,
+        y1: 0,
+        z0: 0,
+        z1: 0,
+        m: botDustMat,
+        color: flapCol,
+        edgeColor: edgeCol,
+        partGroup: 'flap',
+        objectName: `POLY_BotDust_${idx}`,
+        poly3D: {
+          bot: [
+            { x: -hw, y: -m.T, z: 0 },
+            { x: hw, y: -m.T, z: 0 },
+            { x: hw - tipInset, y: -m.T, z: m.dustH },
+            { x: -hw + tipInset, y: -m.T, z: m.dustH },
+          ],
+          top: [
+            { x: -hw, y: 0, z: 0 },
+            { x: hw, y: 0, z: 0 },
+            { x: hw - tipInset, y: 0, z: m.dustH },
+            { x: -hw + tipInset, y: 0, z: m.dustH },
+          ],
+        },
+      });
+    };
+
+    // Wrap Studio UV mapping for polygon box (matches wrapUvLayout.ts exactly)
+    const polyBleed = Math.max(2, params.bleed || 3);
+    const polyTotalH = m.bodyH + m.apothem * 4 + m.tuckH;
+    const polySheetW = m.totalStripW + polyBleed * 2;
+    const polySheetH = polyTotalH + polyBleed * 2;
+    const polyStripX = -m.totalStripW / 2 + m.glueLap;
+    const polyYTop = -polyTotalH / 2 + m.apothem * 2 + m.tuckH;
+    const polyYBot = polyYTop + m.bodyH;
+    const toPolyUv = (xMm: number, yMm: number): [number, number] => [
+      (xMm + polySheetW * 0.5) / polySheetW,
+      (yMm + polySheetH * 0.5) / polySheetH,
+    ];
+    const makeMiterWall = (
+      mat: Mat4,
+      x0: number,
+      x1: number,
+      fIdx: number,
+      name: string
+    ): SlabSpec => {
+      const miter = m.T * Math.tan(turnRad * 0.5) + 0.04 * pWalls;
+      const u0 = polyStripX + fIdx * m.faceW;
+      const u1 = polyStripX + (fIdx + 1) * m.faceW;
+      return {
+        x0,
+        x1,
+        y0: -m.T,
+        y1: 0,
+        z0: -m.bodyH / 2,
+        z1: m.bodyH / 2,
+        m: mat,
+        color: col,
+        edgeColor: edgeCol,
+        partGroup: 'case',
+        objectName: name,
+        poly3D: {
+          bot: [
+            { x: x0 + miter, y: -m.T, z: -m.bodyH / 2 },
+            { x: x1 - miter, y: -m.T, z: -m.bodyH / 2 },
+            { x: x1 - miter, y: -m.T, z: m.bodyH / 2 },
+            { x: x0 + miter, y: -m.T, z: m.bodyH / 2 },
+          ],
+          top: [
+            { x: x0, y: 0, z: -m.bodyH / 2 },
+            { x: x1, y: 0, z: -m.bodyH / 2 },
+            { x: x1, y: 0, z: m.bodyH / 2 },
+            { x: x0, y: 0, z: m.bodyH / 2 },
+          ],
+          uvBot: [
+            toPolyUv(u0, polyYTop),
+            toPolyUv(u1, polyYTop),
+            toPolyUv(u1, polyYBot),
+            toPolyUv(u0, polyYBot),
+          ],
+          wrapTarget: 'carton',
+        },
+      };
+    };
+
+    const cIdx = m.centerIdx;
+    slabs.push(makeMiterWall(centerMat, -m.faceW / 2, m.faceW / 2, cIdx, 'POLY_Wall_Center'));
+
+    // Chain panels around prism's local Z axis (inward toward -Y!)
+    const rightCount = N - 1 - cIdx;
+    let rMat = matMul(centerMat, matTranslate(m.faceW / 2, 0, 0));
+    for (let s = 0; s < rightCount; s++) {
+      rMat = matMul(rMat, matRotZ(-turnRad));
+      const fIdx = cIdx + 1 + s;
+      slabs.push(makeMiterWall(rMat, 0, m.faceW, fIdx, `POLY_Wall_R_${s}`));
+      addDustFlaps(rMat, 0, m.faceW, fIdx);
+      rMat = matMul(rMat, matTranslate(m.faceW, 0, 0));
+    }
+
+    const leftCount = cIdx;
+    let lMat = matMul(centerMat, matTranslate(-m.faceW / 2, 0, 0));
+    for (let s = 0; s < leftCount; s++) {
+      lMat = matMul(lMat, matRotZ(turnRad));
+      const fIdx = cIdx - 1 - s;
+      slabs.push(makeMiterWall(lMat, -m.faceW, 0, fIdx, `POLY_Wall_L_${s}`));
+      addDustFlaps(lMat, -m.faceW, 0, fIdx);
+      lMat = matMul(lMat, matTranslate(-m.faceW, 0, 0));
+    }
+
+    // Glue flap on outer left wall
+    if (m.glueLap > 0) {
+      const glueMat = matMul(
+        lMat,
+        matMul(matTranslate((m.T + 0.08) * pWalls, -(m.T + zSep) * pWalls, 0), matRotZ(pWalls * Math.PI * 0.5))
+      );
+      const polyGlueEnd = Math.max(4, (2 * m.T + zSep * 2 + 0.5) * pWalls);
+      slabs.push({
+        x0: -m.glueLap,
+        x1: 0,
+        y0: -m.T,
+        y1: 0,
+        z0: -m.bodyH / 2 + polyGlueEnd,
+        z1: m.bodyH / 2 - polyGlueEnd,
+        m: glueMat,
+        color: '#dfd8ca',
+        edgeColor: edgeCol,
+        partGroup: 'flap',
+        objectName: 'POLY_GlueLap',
+      });
+    }
+
+    // Regular N-gon lid (z = -bodyH/2, folds INWARD via RotX(-foldRad)) & base (z = +bodyH/2, folds INWARD via RotX(+foldRad))
+    const polyCenterCx = polyStripX + (cIdx + 0.5) * m.faceW;
+    const makePolygonSlab = (
+      hingeZ: number,
+      dirZ: -1 | 1,
+      foldRad: number,
+      name: string,
+      group: 'lid' | 'base',
+      includeTuck: boolean
+    ) => {
+      const pCapFold = foldRad / (Math.PI / 2);
+      const capRadialScale = 1 - Math.min(0.45, ((m.T + 0.08) / Math.max(1, m.apothem)) * pCapFold);
+      const hm = matMul(
+        centerMat,
+        matMul(matTranslate(0, 0, hingeZ - dirZ * 0.06 * pCapFold), matRotX(dirZ * foldRad))
+      );
+      const cy = m.apothem;
+      const startAng = Math.atan2(-cy, -m.faceW / 2);
+      const endAng = Math.atan2(-cy, m.faceW / 2);
+      let dAng = endAng - startAng;
+      while (dAng > Math.PI) dAng -= Math.PI * 2;
+      while (dAng < -Math.PI) dAng += Math.PI * 2;
+      const stepAng = ((dAng >= 0 ? 1 : -1) * Math.PI * 2) / N;
+      const bot: Vec3[] = [];
+      const top: Vec3[] = [];
+      const uvBot: Array<[number, number]> = [];
+      const hingeYBlank = dirZ < 0 ? polyYTop : polyYBot;
+      for (let i = 0; i < N; i++) {
+        const a = startAng + i * stepAng;
+        const px = Math.cos(a) * m.circumR * capRadialScale;
+        const pz = dirZ * (cy + Math.sin(a) * m.circumR * capRadialScale);
+        bot.push({ x: px, y: -m.T, z: pz });
+        top.push({ x: px, y: 0, z: pz });
+        uvBot.push(toPolyUv(polyCenterCx + px, hingeYBlank + pz));
+      }
+      slabs.push({
+        x0: 0,
+        x1: 0,
+        y0: 0,
+        y1: 0,
+        z0: 0,
+        z1: 0,
+        m: hm,
+        color: group === 'lid' ? '#e3dcd0' : '#dad2c4',
+        edgeColor: edgeCol,
+        partGroup: group,
+        objectName: name,
+        poly3D: { bot, top, uvBot, wrapTarget: 'carton' },
+      });
+
+      if (includeTuck) {
+        const oppZ = dirZ * (m.apothem * (1 + capRadialScale) - (m.T + zSep) * pTuck);
+        const tuckHalfW = m.faceW * 0.5 * capRadialScale - (m.T + 0.08) * pTuck;
+        const tuckInset = Math.min(5, tuckHalfW * 0.25);
+        const tuckMat = matMul(hm, matMul(matTranslate(0, 0, oppZ), matRotX(dirZ * pTuck * (Math.PI / 2))));
+        const tuckRootZ = dirZ * (m.T + 0.08) * pTuck;
+        const tuckPts: Array<[number, number]> = [
+          [-tuckHalfW, tuckRootZ],
+          [tuckHalfW, tuckRootZ],
+          [tuckHalfW - tuckInset, dirZ * m.tuckH],
+          [-tuckHalfW + tuckInset, dirZ * m.tuckH],
+        ];
+        slabs.push({
+          x0: 0,
+          x1: 0,
+          y0: 0,
+          y1: 0,
+          z0: 0,
+          z1: 0,
+          m: tuckMat,
+          color: flapCol,
+          edgeColor: edgeCol,
+          partGroup: 'flap',
+          objectName: 'POLY_LidTuck',
+          poly3D: {
+            bot: tuckPts.map(([px, pz]) => ({ x: px, y: -m.T, z: pz })),
+            top: tuckPts.map(([px, pz]) => ({ x: px, y: 0, z: pz })),
+            uvBot: tuckPts.map(([px, pz]) => toPolyUv(polyCenterCx + px, polyYTop - 2 * m.apothem + pz)),
+            wrapTarget: 'carton',
+          },
+        });
+      }
+    };
+
+    makePolygonSlab(-m.bodyH / 2, -1, pLid * (Math.PI / 2), 'POLY_Lid', 'lid', true);
+    makePolygonSlab(m.bodyH / 2, 1, pBase * (Math.PI / 2), 'POLY_Base', 'base', false);
+
+    return {
+      slabs,
+      hinges,
+      sceneScaleRef: Math.max(m.totalStripW * 0.72, m.bodyH * 2.2, 240),
+      wallFoldRad: turnRad,
+      flapFoldRad: pLid * (Math.PI / 2),
+      cavityRootTransform: matTranslate(0, m.T, 0),
+      compartmentSeatProgress: pWalls,
+    };
+  }
+
+  if (params.style === 'pizza') {
+    const m = computePizzaMetrics(params);
+    const isSelfLock = m.variant === 'self-locking';
+    const slabs: SlabSpec[] = [];
+    const hinges: HingeLineSpec[] = [];
+    // Clash-free self-locking sequence:
+    // 1. Base side walls + rear wall + dust tabs fold in (0..32%)
+    // 2. Outer front wall stands up outside dust tabs (24..46%)
+    // 3. Double-crease roll-over bridge folds 90° over dust tabs (44..62%)
+    // 4. Inner front roll-over wall folds 90° down inside dust tabs, plugging twin lock tabs into floor slots (56..78%)
+    // 5. Lid swings closed with its side wings tucked inside base walls & rounded front flap catching the thumb hole (62..100%)
+    const pBaseWalls = isSelfLock
+      ? easeInOut(clamp01(simProgress / 30))
+      : easeInOut(clamp01(simProgress / 42));
+    const pDust = isSelfLock
+      ? easeInOut(clamp01((simProgress - 10) / 24))
+      : pBaseWalls;
+    const pFrontOuter = isSelfLock
+      ? easeInOut(clamp01((simProgress - 24) / 22))
+      : pBaseWalls;
+    const pRollBridge = easeInOut(clamp01((simProgress - 44) / 18));
+    const pFrontInner = easeInOut(clamp01((simProgress - 56) / 22));
+    const pLidWings = isSelfLock
+      ? easeInOut(clamp01((simProgress - 48) / 24))
+      : easeInOut(clamp01((simProgress - 35) / 35));
+    const pLid = isSelfLock
+      ? easeInOut(clamp01((simProgress - 64) / 36))
+      : easeInOut(clamp01((simProgress - 48) / 52));
+    const wallRad = pBaseWalls * (Math.PI / 2);
+    const rearRad = pBaseWalls * (Math.PI / 2);
+    const lidRad = pLid * (Math.PI / 2);
+    const wingRad = pLidWings * (Math.PI / 2);
+    const col = '#d8be98';
+    const edgeCol = '#6e583a';
+
+    // Wrap Studio UV mapping for pizza box (matches wrapUvLayout.ts exactly)
+    const pizzaBleed = Math.max(2, params.bleed || 3);
+    const pizzaSheetW = m.totalBlankW + pizzaBleed * 2;
+    const pizzaSheetH = m.totalBlankH + pizzaBleed * 2;
+    const pXL = -m.L / 2;
+    const pXR = m.L / 2;
+    const pYLidTop = -m.totalBlankH / 2 + m.frontFlapH;
+    const pYRearTop = pYLidTop + m.lidW;
+    const pYBaseTop = pYRearTop + m.rearH;
+    const pYBaseBot = pYBaseTop + m.W;
+    const pYFrontOuterEnd = pYBaseBot + m.H;
+    const pYFrontInnerStart = pYFrontOuterEnd + m.rollBridge;
+    const toPizzaUv = (xMm: number, yMm: number): [number, number] => [
+      (xMm + pizzaSheetW * 0.5) / pizzaSheetW,
+      (yMm + pizzaSheetH * 0.5) / pizzaSheetH,
+    ];
+    const makePizzaUvBot = (u0: number, u1: number, v0: number, v1: number): Partial<Record<0, FaceUvSpec>> => ({
+      0: {
+        target: 'carton',
+        corners: [
+          toPizzaUv(u0, v0),
+          toPizzaUv(u1, v0),
+          toPizzaUv(u1, v1),
+          toPizzaUv(u0, v1),
+        ],
+      },
+    });
+
+    // Base panel flat on XZ plane — with 2 real rectangular locking slots along the front crease!
+    const baseSlab: SlabSpec = {
+      x0: -m.L / 2,
+      x1: m.L / 2,
+      y0: 0,
+      y1: m.T,
+      z0: -m.W / 2,
+      z1: m.W / 2,
+      m: matIdentity(),
+      color: col,
+      edgeColor: edgeCol,
+      partGroup: 'base',
+      objectName: 'PIZZA_Base',
+      uvFaces: makePizzaUvBot(pXL, pXR, pYBaseTop, pYBaseBot),
+      rectHoles: [
+        { x: -m.lockSlotOffsetX, z: m.W / 2 - m.lockSlotH * 0.55, w: m.lockSlotW, d: m.lockSlotH, r: 0.8 },
+        { x: m.lockSlotOffsetX, z: m.W / 2 - m.lockSlotH * 0.55, w: m.lockSlotW, d: m.lockSlotH, r: 0.8 },
+      ],
+    };
+    slabs.push(baseSlab);
+
+    // Left & right base side walls
+    const lWallMat = matMul(matTranslate(-m.L / 2, m.T, 0), matRotZ(-wallRad));
+    slabs.push({
+      x0: -m.H,
+      x1: 0,
+      y0: -m.T,
+      y1: 0,
+      z0: -m.W / 2,
+      z1: m.W / 2,
+      m: lWallMat,
+      color: col,
+      edgeColor: edgeCol,
+      partGroup: 'base',
+      objectName: 'PIZZA_SideL',
+      uvFaces: makePizzaUvBot(pXL - m.H, pXL, pYBaseTop, pYBaseBot),
+    });
+    const rWallMat = matMul(matTranslate(m.L / 2, m.T, 0), matRotZ(wallRad));
+    slabs.push({
+      x0: 0,
+      x1: m.H,
+      y0: -m.T,
+      y1: 0,
+      z0: -m.W / 2,
+      z1: m.W / 2,
+      m: rWallMat,
+      color: col,
+      edgeColor: edgeCol,
+      partGroup: 'base',
+      objectName: 'PIZZA_SideR',
+      uvFaces: makePizzaUvBot(pXR, pXR + m.H, pYBaseTop, pYBaseBot),
+    });
+
+    // Front & rear corner dust flaps attached to the side walls
+    const dustAng = pDust * (Math.PI / 2);
+    for (const sSign of [-1, 1] as const) {
+      const sideMat = sSign < 0 ? lWallMat : rWallMat;
+      const sideTrim = Math.max(1, (m.T + 0.1) * pDust);
+      const sx0 = sSign < 0 ? -m.H + sideTrim : sideTrim;
+      const sx1 = sSign < 0 ? -sideTrim : m.H - sideTrim;
+      const frontTabZ = isSelfLock
+        ? m.W / 2 - (m.T + zSep * 0.8) * pDust
+        : m.W / 2 - (m.T + zSep) * pDust;
+      const tabFMat = matMul(
+        sideMat,
+        matMul(matTranslate(0, 0.08 * pDust, frontTabZ), matRotX(-dustAng))
+      );
+      if (isSelfLock) {
+        // Tapered triangular-wedge front dust flaps that tuck cleanly between outer & inner front roll-over walls!
+        const innerTip = sSign < 0 ? -m.H * 0.42 : m.H * 0.42;
+        const innerRoot = sSign < 0 ? -sideTrim : sideTrim;
+        const outerEdge = sSign < 0 ? -m.H + sideTrim : m.H - sideTrim;
+        slabs.push({
+          x0: 0,
+          x1: 0,
+          y0: 0,
+          y1: 0,
+          z0: 0,
+          z1: 0,
+          m: tabFMat,
+          color: '#b89668',
+          edgeColor: edgeCol,
+          partGroup: 'flap',
+          objectName: sSign < 0 ? 'PIZZA_LockTabFL' : 'PIZZA_LockTabFR',
+          poly3D: {
+            bot: [
+              { x: innerRoot, y: -m.T, z: 0 },
+              { x: outerEdge, y: -m.T, z: 0 },
+              { x: outerEdge, y: -m.T, z: m.dustTabLen * 0.92 },
+              { x: innerTip, y: -m.T, z: m.dustTabLen * 0.56 },
+            ],
+            top: [
+              { x: innerRoot, y: 0, z: 0 },
+              { x: outerEdge, y: 0, z: 0 },
+              { x: outerEdge, y: 0, z: m.dustTabLen * 0.92 },
+              { x: innerTip, y: 0, z: m.dustTabLen * 0.56 },
+            ],
+          },
+        });
+      } else {
+        slabs.push({
+          x0: sx0,
+          x1: sx1,
+          y0: -m.T,
+          y1: 0,
+          z0: 0,
+          z1: m.dustTabLen,
+          m: tabFMat,
+          color: '#cdb087',
+          edgeColor: edgeCol,
+          partGroup: 'flap',
+          objectName: sSign < 0 ? 'PIZZA_LockTabFL' : 'PIZZA_LockTabFR',
+        });
+      }
+      // Rear corner lock tab
+      const tabRMat = matMul(
+        sideMat,
+        matMul(matTranslate(0, 0.08 * pDust, -m.W / 2 + (m.T + zSep) * pDust), matRotX(dustAng))
+      );
+      slabs.push({
+        x0: sx0,
+        x1: sx1,
+        y0: -m.T,
+        y1: 0,
+        z0: -m.dustTabLen,
+        z1: 0,
+        m: tabRMat,
+        color: '#cdb087',
+        edgeColor: edgeCol,
+        partGroup: 'flap',
+        objectName: sSign < 0 ? 'PIZZA_LockTabRL' : 'PIZZA_LockTabRR',
+      });
+    }
+
+    // Front wall — single roll-over wall on standard 0426; double-crease roll-over locking wall on self-locking!
+    const frontMat = matMul(matTranslate(0, m.T, m.W / 2), matRotX(-pFrontOuter * (Math.PI / 2)));
+    if (isSelfLock) {
+      // 1. Outer front wall (folds up 90° outside the front angled dust flaps)
+      slabs.push({
+        x0: -m.L / 2 + 0.5,
+        x1: m.L / 2 - 0.5,
+        y0: -m.T,
+        y1: 0,
+        z0: 0,
+        z1: m.H,
+        m: frontMat,
+        color: col,
+        edgeColor: edgeCol,
+        partGroup: 'base',
+        objectName: 'PIZZA_Front',
+        uvFaces: makePizzaUvBot(pXL + 0.5, pXR - 0.5, pYBaseBot, pYFrontOuterEnd),
+      });
+
+      // 2. Double-crease top roll-over bridge (folds 90° inward over tops of dust flaps) with centered circular thumb hole!
+      const bridgeMat = matMul(frontMat, matMul(matTranslate(0, 0, m.H), matRotX(-pRollBridge * (Math.PI / 2))));
+      slabs.push({
+        x0: -m.L / 2 + 0.5,
+        x1: m.L / 2 - 0.5,
+        y0: -m.T,
+        y1: 0,
+        z0: 0,
+        z1: m.rollBridge,
+        m: bridgeMat,
+        color: '#d2b48a',
+        edgeColor: edgeCol,
+        partGroup: 'base',
+        objectName: 'PIZZA_FrontBridge',
+        uvFaces: makePizzaUvBot(pXL + 0.5, pXR - 0.5, pYFrontOuterEnd, pYFrontInnerStart),
+        holes: [{ x: 0, z: m.rollBridge * 0.5, r: Math.min(m.frontThumbR, m.rollBridge * 0.42) }],
+      });
+
+      // 3. Inner roll-over locking wall (folds 90° down inside the dust flaps — 180° total!)
+      const innerInset = Math.min(3.0, m.T * 1.4);
+      const innerMat = matMul(bridgeMat, matMul(matTranslate(0, 0, m.rollBridge), matRotX(-pFrontInner * (Math.PI / 2))));
+      const innerPts: Array<[number, number]> = [
+        [-m.L / 2 + innerInset, 0],
+        [m.L / 2 - innerInset, 0],
+        [m.L / 2 - innerInset - 1.5, m.innerFrontH],
+        [-m.L / 2 + innerInset + 1.5, m.innerFrontH],
+      ];
+      slabs.push({
+        x0: 0,
+        x1: 0,
+        y0: 0,
+        y1: 0,
+        z0: 0,
+        z1: 0,
+        m: innerMat,
+        color: '#c9aa7f',
+        edgeColor: edgeCol,
+        partGroup: 'flap',
+        objectName: 'PIZZA_FrontInner',
+        poly3D: {
+          bot: innerPts.map(([px, pz]) => ({ x: px, y: -m.T, z: pz })),
+          top: innerPts.map(([px, pz]) => ({ x: px, y: 0, z: pz })),
+          uvBot: innerPts.map(([px, pz]) => toPizzaUv(px, pYFrontInnerStart + pz)),
+          wrapTarget: 'carton',
+        },
+      });
+
+      // Twin front locking tabs at bottom of inner roll-over wall plugging directly into base floor slots!
+      const lockTabW = m.lockSlotW * 0.86;
+      for (const sSign of [-1, 1] as const) {
+        const cxTab = sSign * m.lockSlotOffsetX;
+        slabs.push({
+          x0: cxTab - lockTabW / 2,
+          x1: cxTab + lockTabW / 2,
+          y0: -m.T,
+          y1: 0,
+          z0: m.innerFrontH + 0.06 * pFrontInner,
+          z1: m.innerFrontH + m.frontTabH,
+          m: innerMat,
+          color: '#bfa074',
+          edgeColor: edgeCol,
+          partGroup: 'flap',
+          objectName: sSign < 0 ? 'PIZZA_FrontLockTabL' : 'PIZZA_FrontLockTabR',
+        });
+      }
+    } else {
+      slabs.push({
+        x0: -m.L / 2,
+        x1: m.L / 2,
+        y0: -m.T,
+        y1: 0,
+        z0: 0,
+        z1: m.H,
+        m: frontMat,
+        color: col,
+        edgeColor: edgeCol,
+        partGroup: 'base',
+        objectName: 'PIZZA_Front',
+        uvFaces: makePizzaUvBot(pXL, pXR, pYBaseBot, pYFrontOuterEnd),
+      });
+    }
+
+    // Rear hinge wall — with 2 circular steam vent holes!
+    const rearMat = matMul(matTranslate(0, m.T, -m.W / 2), matRotX(rearRad));
+    slabs.push({
+      x0: -m.L / 2,
+      x1: m.L / 2,
+      y0: -m.T,
+      y1: 0,
+      z0: -m.rearH,
+      z1: 0,
+      m: rearMat,
+      color: col,
+      edgeColor: edgeCol,
+      partGroup: 'lid',
+      objectName: 'PIZZA_RearHinge',
+      uvFaces: makePizzaUvBot(pXL, pXR, pYRearTop, pYBaseTop),
+      holes: m.ventHolesEnabled
+        ? [
+            { x: -m.ventOffsetX, z: -m.rearH * 0.5, r: m.ventR },
+            { x: m.ventOffsetX, z: -m.rearH * 0.5, r: m.ventR },
+          ]
+        : undefined,
+    });
+
+    // Hinged lid top panel
+    const lidMat = matMul(rearMat, matMul(matTranslate(0, 0, -m.rearH), matRotX(lidRad)));
+    const lidSlab: SlabSpec = {
+      x0: -m.L / 2,
+      x1: m.L / 2,
+      y0: -m.T,
+      y1: 0,
+      z0: -m.lidW,
+      z1: 0,
+      m: lidMat,
+      color: '#dfc6a2',
+      edgeColor: edgeCol,
+      partGroup: 'lid',
+      objectName: 'PIZZA_LidTop',
+      uvFaces: makePizzaUvBot(pXL, pXR, pYLidTop, pYRearTop),
+    };
+    if (params.windowEnabled) {
+      attachWindowCutoutToSlab(lidSlab, params, m.L, m.lidW, { cx: 0, cz: -m.lidW / 2 });
+    }
+    slabs.push(lidSlab);
+
+    // Left & right lid tuck wings (stepped inside base side walls cleanly on both variants)
+    const lidWingInset = (m.T + zSep) * pLidWings;
+    const lidWingZ0 = -m.lidW / 2 + (isSelfLock ? m.rollBridge + m.T + 4 : m.T + 4);
+    const lidWingZ1 = m.lidW / 2 - (m.T + 4);
+    const lidWingLMat = matMul(lidMat, matMul(matTranslate(-m.L / 2 + lidWingInset, 0, -m.lidW / 2), matRotZ(-wingRad)));
+    slabs.push({
+      x0: -m.wingW + (m.T + 0.08) * pLidWings,
+      x1: 0,
+      y0: -m.T,
+      y1: 0,
+      z0: lidWingZ0,
+      z1: lidWingZ1,
+      m: lidWingLMat,
+      color: '#d4b88f',
+      edgeColor: edgeCol,
+      partGroup: 'flap',
+      objectName: 'PIZZA_LidWingL',
+      uvFaces: makePizzaUvBot(pXL - m.wingW, pXL, pYLidTop + 4, pYRearTop - 4),
+    });
+    const lidWingRMat = matMul(lidMat, matMul(matTranslate(m.L / 2 - lidWingInset, 0, -m.lidW / 2), matRotZ(wingRad)));
+    slabs.push({
+      x0: 0,
+      x1: m.wingW - (m.T + 0.08) * pLidWings,
+      y0: -m.T,
+      y1: 0,
+      z0: lidWingZ0,
+      z1: lidWingZ1,
+      m: lidWingRMat,
+      color: '#d4b88f',
+      edgeColor: edgeCol,
+      partGroup: 'flap',
+      objectName: 'PIZZA_LidWingR',
+      uvFaces: makePizzaUvBot(pXR, pXR + m.wingW, pYLidTop + 4, pYRearTop - 4),
+    });
+
+    // Lid front tuck flap (rounded corners + small centered semicircular catch tongue on self-locking variant)
+    const lidFrontZClear = isSelfLock
+      ? (m.T + zSep * 1.5) * pLidWings
+      : (2 * m.T + zSep * 2) * pLidWings;
+    const lidFrontMat = matMul(lidMat, matMul(matTranslate(0, 0, -m.lidW + lidFrontZClear), matRotX(wingRad)));
+    if (isSelfLock) {
+      const rC = m.lidCornerR;
+      const hx = m.L / 2 - lidWingInset;
+      const zEnd = -m.frontFlapH;
+      const pts: Vec3[] = [];
+      // Left straight -> rounded front-left corner
+      for (let i = 0; i <= 5; i++) {
+        const a = Math.PI + (i / 5) * (Math.PI * 0.5);
+        pts.push({ x: -hx + rC + Math.cos(a) * rC, y: 0, z: zEnd + rC + Math.sin(a) * rC });
+      }
+      // Small centered semicircular catch tongue
+      for (let i = 0; i <= 6; i++) {
+        const a = Math.PI + (i / 6) * Math.PI;
+        pts.push({ x: Math.cos(a) * m.lidTongueR, y: 0, z: zEnd + Math.sin(a) * m.lidTongueR * 0.72 });
+      }
+      // Rounded front-right corner
+      for (let i = 0; i <= 5; i++) {
+        const a = Math.PI * 1.5 + (i / 5) * (Math.PI * 0.5);
+        pts.push({ x: hx - rC + Math.cos(a) * rC, y: 0, z: zEnd + rC + Math.sin(a) * rC });
+      }
+      const lidFrontRootZ = -(m.T + 0.06) * pLidWings;
+      pts.push({ x: hx, y: 0, z: lidFrontRootZ }, { x: -hx, y: 0, z: lidFrontRootZ });
+      slabs.push({
+        x0: 0,
+        x1: 0,
+        y0: 0,
+        y1: 0,
+        z0: 0,
+        z1: 0,
+        m: lidFrontMat,
+        color: '#d4b88f',
+        edgeColor: edgeCol,
+        partGroup: 'flap',
+        objectName: 'PIZZA_LidFrontFlap',
+        poly3D: {
+          top: pts,
+          bot: pts.map((p) => ({ x: p.x, y: -m.T, z: p.z })),
+          uvBot: pts.map((p) => toPizzaUv(p.x, pYLidTop + p.z)),
+          wrapTarget: 'carton',
+        },
+      });
+    } else {
+      const stdPts: Array<[number, number]> = [
+        [-m.L / 2 + 2, 0],
+        [m.L / 2 - 2, 0],
+        [m.L / 2 - 6, -m.frontFlapH],
+        [-m.L / 2 + 6, -m.frontFlapH],
+      ];
+      slabs.push({
+        x0: 0,
+        x1: 0,
+        y0: 0,
+        y1: 0,
+        z0: 0,
+        z1: 0,
+        m: lidFrontMat,
+        color: '#d4b88f',
+        edgeColor: edgeCol,
+        partGroup: 'flap',
+        objectName: 'PIZZA_LidFrontFlap',
+        poly3D: {
+          bot: stdPts.map(([px, pz]) => ({ x: px, y: -m.T, z: pz })),
+          top: stdPts.map(([px, pz]) => ({ x: px, y: 0, z: pz })),
+          uvBot: stdPts.map(([px, pz]) => toPizzaUv(px, pYLidTop + pz)),
+          wrapTarget: 'carton',
+        },
+      });
+    }
+
+    return {
+      slabs,
+      hinges,
+      sceneScaleRef: Math.max(m.totalBlankW * 0.85, m.totalBlankH * 0.72, 320),
+      wallFoldRad: wallRad,
+      flapFoldRad: lidRad,
+      cavityRootTransform: matTranslate(0, m.T, 0),
+      compartmentSeatProgress: pBaseWalls,
+    };
+  }
+
   if (params.style === 'gable') {
     const m = computeGableMetrics(params);
     const gT = m.T;
@@ -4386,8 +5874,8 @@ export function buildBox3DScene(
       matMul(matTranslate(m.pMain / 2, 0, 0), matRotZ(-rightRad))
     );
     allSlabs.push({
-      x0: 0,
-      x1: m.pSide,
+      x0: (gT + 0.08) * pRight,
+      x1: m.pSide - (gT + 0.08) * pBack,
       y0: -gT,
       y1: 0,
       z0: bodyZ0,
@@ -4438,8 +5926,8 @@ export function buildBox3DScene(
       matMul(matTranslate(m.pMain, 0, 0), matRotZ(-leftRad))
     );
     allSlabs.push({
-      x0: 0,
-      x1: m.pSide,
+      x0: (gT + 0.08) * pLeft,
+      x1: m.pSide - (gT + 0.08) * pLeft,
       y0: -gT,
       y1: 0,
       z0: bodyZ0,
@@ -4459,6 +5947,7 @@ export function buildBox3DScene(
     });
 
     // 6. Crash-Lock Bottom Flaps (Front outer face sits flush at y=-bodyH/2; Back & Side tuck cleanly inside)
+    const botSideTrim = (gT + 0.08) * pBotSide;
     const rightBotMat = matMul(
       rightMat,
       matMul(matTranslate(0, 0, bodyZ1 - (2 * gT + zSep * 2) * pBotSide), matRotX(botSideRad))
@@ -4466,10 +5955,10 @@ export function buildBox3DScene(
     allSlabs.push(
       makeSheetPolySlab({
         sheetPts: [
-          [m.x2 + 0.4, m.yBotCrease],
-          [m.x3, m.yBotCrease],
-          [m.x3 - m.botSideChamfer, m.yBotSideEdge],
-          [m.x2 + 0.8, m.yBotSideEdge],
+          [m.x2 + Math.max(0.4, botSideTrim), m.yBotCrease + botSideTrim],
+          [m.x3 - botSideTrim, m.yBotCrease + botSideTrim],
+          [m.x3 - Math.max(m.botSideChamfer, botSideTrim), m.yBotSideEdge],
+          [m.x2 + Math.max(0.8, botSideTrim), m.yBotSideEdge],
         ],
         xRef: m.x2,
         yRef: m.yBotCrease,
@@ -4488,10 +5977,10 @@ export function buildBox3DScene(
     allSlabs.push(
       makeSheetPolySlab({
         sheetPts: [
-          [m.x4 + 0.4, m.yBotCrease],
-          [m.x5, m.yBotCrease],
-          [m.x5 - m.botSideChamfer, m.yBotSideEdge],
-          [m.x4 + 0.8, m.yBotSideEdge],
+          [m.x4 + Math.max(0.4, botSideTrim), m.yBotCrease + botSideTrim],
+          [m.x5 - botSideTrim, m.yBotCrease + botSideTrim],
+          [m.x5 - Math.max(m.botSideChamfer, botSideTrim), m.yBotSideEdge],
+          [m.x4 + Math.max(0.8, botSideTrim), m.yBotSideEdge],
         ],
         xRef: m.x4,
         yRef: m.yBotCrease,
@@ -4504,6 +5993,7 @@ export function buildBox3DScene(
     );
 
     const notchMid3 = m.x4 - m.botNotchApexOffsetFromRight;
+    const botBackTrim = (gT + 0.08) * pBotMainBack;
     const backBotMat = matMul(
       backMat,
       matMul(matTranslate(0, 0, bodyZ1 - (gT + zSep) * pBotMainBack), matRotX(botMainBackRad))
@@ -4511,13 +6001,13 @@ export function buildBox3DScene(
     allSlabs.push(
       makeSheetPolySlab({
         sheetPts: [
-          [m.x3, m.yBotCrease],
-          [m.x4, m.yBotCrease],
-          [m.x4 - 0.3, m.yBotMainEdge],
+          [m.x3 + botBackTrim, m.yBotCrease + botBackTrim],
+          [m.x4 - botBackTrim, m.yBotCrease + botBackTrim],
+          [m.x4 - Math.max(0.3, botBackTrim), m.yBotMainEdge],
           [notchMid3 + m.botNotchSpan * 0.5, m.yBotMainEdge],
           [notchMid3, m.yBotMainEdge - m.botNotchDepth],
           [notchMid3 - m.botNotchSpan * 0.5, m.yBotMainEdge],
-          [m.x3 + 0.3, m.yBotMainEdge],
+          [m.x3 + Math.max(0.3, botBackTrim), m.yBotMainEdge],
         ],
         xRef: m.x3,
         yRef: m.yBotCrease,
@@ -4536,6 +6026,7 @@ export function buildBox3DScene(
     });
 
     const notchMid1 = m.x2 - m.botNotchApexOffsetFromRight;
+    const botFrontTrim = (gT + 0.08) * pBotMainFront;
     const frontBotMat = matMul(
       rootTransform,
       matMul(matTranslate(0, 0, bodyZ1), matRotX(botMainFrontRad))
@@ -4543,13 +6034,13 @@ export function buildBox3DScene(
     allSlabs.push(
       makeSheetPolySlab({
         sheetPts: [
-          [m.x1, m.yBotCrease],
-          [m.x2, m.yBotCrease],
-          [m.x2 - 0.3, m.yBotMainEdge],
+          [m.x1 + botFrontTrim, m.yBotCrease + botFrontTrim],
+          [m.x2 - botFrontTrim, m.yBotCrease + botFrontTrim],
+          [m.x2 - Math.max(0.3, botFrontTrim), m.yBotMainEdge],
           [notchMid1 + m.botNotchSpan * 0.5, m.yBotMainEdge],
           [notchMid1, m.yBotMainEdge - m.botNotchDepth],
           [notchMid1 - m.botNotchSpan * 0.5, m.yBotMainEdge],
-          [m.x1 + 0.3, m.yBotMainEdge],
+          [m.x1 + Math.max(0.3, botFrontTrim), m.yBotMainEdge],
         ],
         xRef: frontMidSheetX,
         yRef: m.yBotCrease,
@@ -5173,10 +6664,10 @@ export function buildBox3DScene(
     const spineAngle = pSpine * (Math.PI / 2);
     const hinge1Span = hingeGutter * (1 - pSpine) + T * pSpine;
     allSlabs.push({
-      x0: -coverL / 2,
-      x1: coverL / 2,
-      y0: 0,
-      y1: wrapBridgeT,
+      x0: -coverL / 2 + 0.06 * pSpine,
+      x1: coverL / 2 - 0.06 * pSpine,
+      y0: -(wrapBridgeT + 0.04) * pSpine,
+      y1: -0.04 * pSpine + wrapBridgeT * (1 - pSpine),
       z0: -coverW / 2 - hinge1Span,
       z1: -coverW / 2,
       m: caseRoot,
@@ -5243,10 +6734,10 @@ export function buildBox3DScene(
     const h2Pitch = Math.atan2(h2Dy, h2Dz);
     const h2Mat = matMul(spineMat, matMul(matTranslate(0, 0, -spineW), matRotX(h2Pitch)));
     allSlabs.push({
-      x0: -coverL / 2,
-      x1: coverL / 2,
-      y0: 0,
-      y1: wrapBridgeT,
+      x0: -coverL / 2 + 0.06 * pFrontCover,
+      x1: coverL / 2 - 0.06 * pFrontCover,
+      y0: -(wrapBridgeT + 0.04) * pFrontCover,
+      y1: -0.04 * pFrontCover + wrapBridgeT * (1 - pFrontCover),
       z0: -h2Len,
       z1: 0,
       m: h2Mat,
@@ -5308,15 +6799,15 @@ export function buildBox3DScene(
     // Joined Hinge Liner #3 (FrontCover <-> MagneticFlap)
     const flapAngle = pMagFlap * (Math.PI / 2);
     const h3Dy = pMagFlap * T;
-    const h3Dz = hingeGutter * (1 - pMagFlap);
+    const h3Dz = hingeGutter * (1 - pMagFlap) + (T + 0.12) * pMagFlap;
     const h3Len = Math.max(0.4, Math.hypot(h3Dy, h3Dz));
     const h3Pitch = Math.atan2(h3Dy, h3Dz);
     const h3Mat = matMul(frontMat, matMul(matTranslate(0, 0, -coverW), matRotX(h3Pitch)));
     allSlabs.push({
-      x0: -coverL / 2,
-      x1: coverL / 2,
-      y0: 0,
-      y1: wrapBridgeT,
+      x0: -coverL / 2 + 0.06 * pMagFlap,
+      x1: coverL / 2 - 0.06 * pMagFlap,
+      y0: -(wrapBridgeT + 0.04) * pMagFlap,
+      y1: -0.04 * pMagFlap + wrapBridgeT * (1 - pMagFlap),
       z0: -h3Len,
       z1: 0,
       m: h3Mat,

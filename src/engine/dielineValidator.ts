@@ -92,7 +92,10 @@ export function validateDieline(
     params.style === 'rsc' ||
     params.style === 'reft' ||
     params.style === 'bag' ||
-    params.style === 'gable';
+    params.style === 'gable' ||
+    params.style === 'pillow' ||
+    params.style === 'polygon' ||
+    params.style === 'pizza';
 
   // Anchor helper: pick real crease/fold lines on the dieline so inline markers land directly on geometry
   const creaseLines = dieline.entities.filter(

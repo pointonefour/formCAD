@@ -686,7 +686,9 @@ export function WrapDesignView({
     params.style === 'crashlock' ||
     params.style === 'rsc' ||
     params.style === 'bag' ||
-    params.style === 'gable'
+    params.style === 'gable' ||
+    params.style === 'pillow' ||
+    params.style === 'polygon'
       ? layout.panels.find((p) => p.role === 'front')
       : layout.panels.find((p) => p.role === 'top' && p.uprightRotation === 0) ??
         layout.panels.find((p) => p.role === 'front') ??

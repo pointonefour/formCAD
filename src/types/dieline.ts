@@ -9,7 +9,11 @@ export type BoxStyle =
   | 'rsc'
   | 'reft'
   | 'bag'
-  | 'gable';
+  | 'gable'
+  | 'cylinder'
+  | 'pillow'
+  | 'polygon'
+  | 'pizza';
 
 export type CreaseMethod = 'v-groove' | 'double-crease';
 
@@ -51,6 +55,10 @@ export interface BoxParams {
   gableHandleHoleHeight?: number;
   drawerCount?: number;
   drawerLayout?: 'vertical' | 'horizontal';
+  polygonSides?: 6 | 8;
+  pillowArcRadius?: number;
+  pizzaVariant?: 'standard' | 'self-locking';
+  pizzaVentHoles?: boolean;
   // Paper bag parameters (mm)
   bagHandleDrop?: number;
   bagHandleSpacing?: number;

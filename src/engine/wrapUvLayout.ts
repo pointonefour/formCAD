@@ -18,10 +18,14 @@ import {
   computeBagMetrics,
   computeCherryWingShoulderR,
   computeCrashLockMetrics,
+  computeCylinderMetrics,
   computeDrawerMetrics,
   computeGableHornRadii,
   computeGableMetrics,
   computePanelWindowCutout,
+  computePillowMetrics,
+  computePizzaMetrics,
+  computePolygonMetrics,
   computeReftMetrics,
   computeRscMetrics,
   computeRteMetrics,
@@ -138,6 +142,21 @@ export function getAvailableWrapTargets(
   }
   if (style === 'gable') {
     return [{ id: 'carton', label: 'Gable Box Print Sheet', partCode: 'GABLE-01' }];
+  }
+  if (style === 'cylinder') {
+    return [
+      { id: 'base', label: 'Base Tube Wrap', partCode: 'CYL-BASE' },
+      { id: 'lid', label: 'Lid Tube Wrap', partCode: 'CYL-LID' },
+    ];
+  }
+  if (style === 'pillow') {
+    return [{ id: 'carton', label: 'Pillow Box Print Sheet', partCode: 'PILLOW-01' }];
+  }
+  if (style === 'polygon') {
+    return [{ id: 'carton', label: 'Polygon Box Print Sheet', partCode: 'POLY-01' }];
+  }
+  if (style === 'pizza') {
+    return [{ id: 'carton', label: 'Pizza Box Print Sheet', partCode: 'PIZZA-01' }];
   }
   if (style === 'bag') {
     return [{ id: 'bag', label: 'Paper Bag Sheet', partCode: 'BAG-01' }];
@@ -1385,6 +1404,238 @@ export function getWrapTemplateLayout(
           label: 'Dust Flap (Tucked)',
           kind: 'tuck',
           rect: { x: m.xBaseRight, y: m.yBaseBot, w: m.dustW, h: m.yFrontEnd - m.yBaseBot },
+        },
+      ],
+    };
+  }
+
+  if (params.style === 'cylinder') {
+    const m = computeCylinderMetrics(params);
+    const isLid = targetId === 'lid';
+    const w = isLid ? m.circLid : m.circBase;
+    const h = isLid ? m.lidH : m.bodyH;
+    const bleed = Math.max(2, params.bleed || 3);
+    const hw = w / 2;
+    const hh = h / 2;
+    return {
+      targetId: isLid ? 'lid' : 'base',
+      title: isLid ? 'Cylinder Lid Wrap' : 'Cylinder Base Wrap',
+      partCode: isLid ? 'TUBE-LID' : 'TUBE-BASE',
+      sheetWidth: w + bleed * 2,
+      sheetHeight: h + bleed * 2,
+      bleed,
+      turnIn: 0,
+      wrapOutline: [
+        [-hw, -hh],
+        [hw, -hh],
+        [hw, hh],
+        [-hw, hh],
+      ],
+      foldLines: [[0, -hh, 0, hh]],
+      panels: [
+        {
+          id: isLid ? 'cyl-lid-front' : 'cyl-base-front',
+          label: isLid ? 'Lid Front Arc' : 'Base Front Arc',
+          role: 'front',
+          x: -hw,
+          y: -hh,
+          w: hw,
+          h,
+          uprightRotation: 0,
+          advertInset: 0,
+        },
+        {
+          id: isLid ? 'cyl-lid-back' : 'cyl-base-back',
+          label: isLid ? 'Lid Back Arc' : 'Base Back Arc',
+          role: 'back',
+          x: 0,
+          y: -hh,
+          w: hw,
+          h,
+          uprightRotation: 0,
+          advertInset: 0,
+        },
+      ],
+    };
+  }
+
+  if (params.style === 'pillow') {
+    const m = computePillowMetrics(params);
+    const bleed = Math.max(2, params.bleed || 3);
+    const x0 = -m.totalBlankW / 2;
+    const x1 = x0 + m.glueLap;
+    const x2 = x1 + m.panelW;
+    const yTop = -m.bodyL / 2;
+    const yBot = m.bodyL / 2;
+    const hw = m.totalBlankW / 2;
+    const hh = m.totalBlankH / 2;
+    return {
+      targetId: 'carton',
+      title: 'Pillow Gift Box',
+      partCode: 'PILLOW',
+      sheetWidth: m.totalBlankW + bleed * 2,
+      sheetHeight: m.totalBlankH + bleed * 2,
+      bleed,
+      turnIn: 0,
+      wrapOutline: [
+        [-hw, -hh],
+        [hw, -hh],
+        [hw, hh],
+        [-hw, hh],
+      ],
+      foldLines: [
+        [x1, yTop, x1, yBot],
+        [x2, yTop, x2, yBot],
+      ],
+      panels: [
+        {
+          id: 'pillow-front',
+          label: 'Front Face',
+          role: 'front',
+          x: x1,
+          y: yTop,
+          w: m.panelW,
+          h: m.bodyL,
+          uprightRotation: 0,
+          advertInset: 0,
+        },
+        {
+          id: 'pillow-back',
+          label: 'Back Face',
+          role: 'back',
+          x: x2,
+          y: yTop,
+          w: m.panelW,
+          h: m.bodyL,
+          uprightRotation: 0,
+          advertInset: 0,
+        },
+      ],
+    };
+  }
+
+  if (params.style === 'polygon') {
+    const m = computePolygonMetrics(params);
+    const bleed = Math.max(2, params.bleed || 3);
+    const totalH = m.bodyH + m.apothem * 4 + m.tuckH;
+    const hw = m.totalStripW / 2;
+    const hh = totalH / 2;
+    const stripX = -hw + m.glueLap;
+    const yTop = -hh + m.apothem * 2 + m.tuckH;
+    const yBot = yTop + m.bodyH;
+    const foldLines: Array<[number, number, number, number]> = [];
+    for (let i = 0; i < m.sides; i++) {
+      foldLines.push([stripX + i * m.faceW, yTop, stripX + i * m.faceW, yBot]);
+    }
+    const panels: WrapUvPanel[] = Array.from({ length: m.sides }, (_, i) => ({
+      id: `poly-face-${i + 1}`,
+      label: `Face ${i + 1}`,
+      role: i === m.centerIdx ? 'front' : i < m.centerIdx ? 'left' : 'right',
+      x: stripX + i * m.faceW,
+      y: yTop,
+      w: m.faceW,
+      h: m.bodyH,
+      uprightRotation: 0,
+      advertInset: 0,
+    }));
+    return {
+      targetId: 'carton',
+      title: m.sides === 8 ? 'Octagon Folding Box' : 'Hexagon Folding Box',
+      partCode: m.sides === 8 ? 'OCT-8' : 'HEX-6',
+      sheetWidth: m.totalStripW + bleed * 2,
+      sheetHeight: totalH + bleed * 2,
+      bleed,
+      turnIn: 0,
+      wrapOutline: [
+        [-hw, -hh],
+        [hw, -hh],
+        [hw, hh],
+        [-hw, hh],
+      ],
+      foldLines,
+      panels,
+    };
+  }
+
+  if (params.style === 'pizza') {
+    const m = computePizzaMetrics(params);
+    const bleed = Math.max(2, params.bleed || 3);
+    const hw = m.totalBlankW / 2;
+    const hh = m.totalBlankH / 2;
+    const xL = -m.L / 2;
+    const xR = m.L / 2;
+    const yLidTop = -hh + m.frontFlapH;
+    const yRearTop = yLidTop + m.lidW;
+    const yBaseTop = yRearTop + m.rearH;
+    const yBaseBot = yBaseTop + m.W;
+    return {
+      targetId: 'carton',
+      title: 'Flat Hinged Pizza Box (FEFCO 0426)',
+      partCode: 'FEFCO-0426',
+      sheetWidth: m.totalBlankW + bleed * 2,
+      sheetHeight: m.totalBlankH + bleed * 2,
+      bleed,
+      turnIn: 0,
+      wrapOutline: [
+        [-hw, -hh],
+        [hw, -hh],
+        [hw, hh],
+        [-hw, hh],
+      ],
+      foldLines: [
+        [xL, yLidTop, xR, yLidTop],
+        [xL, yRearTop, xR, yRearTop],
+        [xL, yBaseTop, xR, yBaseTop],
+        [xL, yBaseBot, xR, yBaseBot],
+        [xL, yLidTop, xL, yRearTop],
+        [xR, yLidTop, xR, yRearTop],
+        [xL, yBaseTop, xL, yBaseBot],
+        [xR, yBaseTop, xR, yBaseBot],
+      ],
+      panels: [
+        {
+          id: 'pizza-lid-top',
+          label: 'Lid Top Panel',
+          role: 'top',
+          x: xL,
+          y: yLidTop,
+          w: m.L,
+          h: m.lidW,
+          uprightRotation: 0,
+          advertInset: 0,
+        },
+        {
+          id: 'pizza-rear-wall',
+          label: 'Rear Hinge Wall',
+          role: 'back',
+          x: xL,
+          y: yRearTop,
+          w: m.L,
+          h: m.rearH,
+          uprightRotation: 0,
+          advertInset: 0,
+        },
+        {
+          id: 'pizza-base',
+          label: 'Base Panel',
+          role: 'bottom',
+          x: xL,
+          y: yBaseTop,
+          w: m.L,
+          h: m.W,
+          uprightRotation: 0,
+          advertInset: 0,
+        },
+        {
+          id: 'pizza-front-wall',
+          label: 'Front Wall',
+          role: 'front',
+          x: xL,
+          y: yBaseBot,
+          w: m.L,
+          h: m.H,
+          uprightRotation: 0,
+          advertInset: 0,
         },
       ],
     };

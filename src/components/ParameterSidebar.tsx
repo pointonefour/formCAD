@@ -7,6 +7,7 @@ import {
   CARTON_GRADES,
   MAILER_GRADES,
   computeGableMetrics,
+  computePillowMetrics,
   formatDim,
   fromUnit,
   getDefaultWindowPanel,
@@ -54,6 +55,26 @@ const BOX_STYLES: Array<{ id: BoxStyle; label: string; subtitle: string; fullWid
     id: 'gable',
     label: 'Gable Box',
     subtitle: 'Handle carry · Bakery & gift',
+  },
+  {
+    id: 'cylinder',
+    label: 'Cylinder Tube',
+    subtitle: 'Round rigid · 2-piece lid',
+  },
+  {
+    id: 'pillow',
+    label: 'Pillow Box',
+    subtitle: 'Curved tuck · Gifts & apparel',
+  },
+  {
+    id: 'polygon',
+    label: 'Hexagon / Octagon',
+    subtitle: '6 or 8 sided folding carton',
+  },
+  {
+    id: 'pizza',
+    label: 'Pizza Box (0426)',
+    subtitle: 'Flat hinged · Self-locking',
   },
 ];
 
@@ -164,9 +185,11 @@ export function ParameterSidebar({
     params.style === 'rte' ||
     params.style === 'ste' ||
     params.style === 'crashlock' ||
-    params.style === 'gable';
+    params.style === 'gable' ||
+    params.style === 'pillow' ||
+    params.style === 'polygon';
   const isBag = params.style === 'bag';
-  const isMailer = params.style === 'reft' || params.style === 'rsc';
+  const isMailer = params.style === 'reft' || params.style === 'rsc' || params.style === 'pizza';
   const isSheetStock = isCarton || isBag || isMailer;
   const activeGrades = isBag
     ? BAG_GRADES
@@ -185,9 +208,15 @@ export function ParameterSidebar({
           ? [{ id: 'all', label: 'Full RSC Blank' }]
           : params.style === 'gable'
             ? [{ id: 'all', label: 'Full Gable Sheet' }]
-            : params.style === 'reft'
-              ? [{ id: 'all', label: 'Full Mailer Sheet' }]
-              : params.style === 'telescoping'
+            : params.style === 'pillow'
+              ? [{ id: 'all', label: 'Full Pillow Sheet' }]
+              : params.style === 'polygon'
+                ? [{ id: 'all', label: 'Full Polygon Sheet' }]
+                : params.style === 'pizza'
+                  ? [{ id: 'all', label: 'Full Pizza Blank' }]
+                  : params.style === 'reft'
+                    ? [{ id: 'all', label: 'Full Mailer Sheet' }]
+                    : params.style === 'telescoping' || params.style === 'cylinder'
             ? [
                 { id: 'all', label: 'All Parts' },
                 { id: 'primary', label: 'Base Tray' },
@@ -462,6 +491,48 @@ export function ParameterSidebar({
                       includeWrap: false,
                       materialLabel: '350gsm FBB Folding Carton (0.45mm) + Clear PET Window',
                     });
+                  } else if (st.id === 'cylinder' && params.style !== 'cylinder') {
+                    onChangeParams({
+                      ...params,
+                      style: 'cylinder',
+                      width: params.length,
+                      lidHeight: Math.max(25, Math.min(params.height, params.lidHeight || 50)),
+                      boardThickness: params.boardThickness < 1.0 ? 2.0 : params.boardThickness,
+                      creaseMethod: 'double-crease',
+                      includeWrap: true,
+                      materialLabel: '2.0mm Spiral-Wound Rigid Tube + 120gsm Art Wrap',
+                    });
+                  } else if (st.id === 'pillow' && params.style !== 'pillow') {
+                    onChangeParams({
+                      ...params,
+                      style: 'pillow',
+                      boardThickness: params.boardThickness >= 0.9 ? 0.4 : Math.max(0.25, params.boardThickness),
+                      creaseMethod: 'double-crease',
+                      includeWrap: false,
+                      materialLabel: '300gsm FBB Folding Carton (0.40mm) · Direct Print',
+                    });
+                  } else if (st.id === 'polygon' && params.style !== 'polygon') {
+                    onChangeParams({
+                      ...params,
+                      style: 'polygon',
+                      polygonSides: params.polygonSides ?? 6,
+                      width: params.length,
+                      boardThickness: params.boardThickness >= 0.9 ? 0.45 : Math.max(0.25, params.boardThickness),
+                      creaseMethod: 'double-crease',
+                      includeWrap: false,
+                      materialLabel: '350gsm FBB Folding Carton (0.45mm) · Direct Print',
+                    });
+                  } else if (st.id === 'pizza' && params.style !== 'pizza') {
+                    onChangeParams({
+                      ...params,
+                      style: 'pizza',
+                      boardThickness:
+                        params.boardThickness < 0.8 || params.boardThickness > 4.0 ? 1.5 : params.boardThickness,
+                      creaseMethod: 'double-crease',
+                      includeWrap: false,
+                      windowPanel: 'top',
+                      materialLabel: '1.5mm E-Flute Corrugated Board · Direct Print',
+                    });
                   } else if (
                     st.id !== 'rte' &&
                     st.id !== 'ste' &&
@@ -470,6 +541,9 @@ export function ParameterSidebar({
                     st.id !== 'bag' &&
                     st.id !== 'reft' &&
                     st.id !== 'gable' &&
+                    st.id !== 'pillow' &&
+                    st.id !== 'polygon' &&
+                    st.id !== 'pizza' &&
                     isSheetStock
                   ) {
                     const nextT = params.boardThickness < 0.8 ? 2.0 : params.boardThickness;
@@ -1064,6 +1138,125 @@ export function ParameterSidebar({
             </div>
           );
         })()}
+
+        {params.style === 'polygon' && (
+          <div className="mt-3 pt-3 border-t border-[#b7c3d9]/25 dark:border-[#2d323b] space-y-2">
+            <span className="text-[11px] font-medium text-[#303e59] dark:text-[#f2f0ec] block">
+              Polygon Sides
+            </span>
+            <div className="grid grid-cols-2 gap-1 p-0.5 bg-[#c7d2e8] dark:bg-[#313742] border border-[#b7c3d9]/40 dark:border-[#383e48] rounded-lg">
+              {([6, 8] as const).map((sides) => {
+                const active = (params.polygonSides ?? 6) === sides;
+                return (
+                  <button
+                    key={sides}
+                    type="button"
+                    onClick={() => update('polygonSides', sides)}
+                    className={`py-1.5 text-[11px] font-medium rounded-md transition-colors cursor-pointer ${
+                      active
+                        ? 'bg-[#c5d1e6] dark:bg-[#3a414e] text-[#182139] dark:text-white shadow-xs'
+                        : 'text-[#53627b] dark:text-[#c4cee2] hover:text-[#182139] dark:hover:text-white'
+                    }`}
+                  >
+                    {sides === 6 ? '6 Sides (Hex)' : '8 Sides (Oct)'}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {params.style === 'pillow' && (() => {
+          const pm = computePillowMetrics(params);
+          const curR = Math.round(pm.arcR);
+          return (
+            <div className="mt-3 pt-3 border-t border-[#b7c3d9]/25 dark:border-[#2d323b] space-y-2">
+              <div className="flex items-center justify-between text-[11px]">
+                <span className="font-medium text-[#303e59] dark:text-[#f2f0ec]">End Arc Radius</span>
+                <span className="font-mono text-[#53627b] dark:text-[#c4cee2] tabular-nums">
+                  R {formatDim(curR, params.unit, 0)} {params.unit}
+                </span>
+              </div>
+              <input
+                type="range"
+                min={pm.minArcR}
+                max={pm.maxArcR}
+                step={1}
+                value={Math.max(pm.minArcR, Math.min(pm.maxArcR, curR))}
+                onChange={(e) => update('pillowArcRadius', Number(e.target.value))}
+                className="w-full accent-[#304bb6] dark:accent-[#91a5ff] cursor-pointer"
+              />
+              <div className="grid grid-cols-2 gap-2">
+                <NumericField
+                  label="Arc Radius (R)"
+                  valueMm={curR}
+                  unit={params.unit}
+                  minMm={pm.minArcR}
+                  maxMm={pm.maxArcR}
+                  stepMm={1}
+                  onChangeMm={(v) => update('pillowArcRadius', v)}
+                />
+                <NumericField
+                  label="Thumb Notch R"
+                  valueMm={pm.notchR}
+                  unit={params.unit}
+                  minMm={0}
+                  maxMm={14}
+                  stepMm={0.5}
+                  onChangeMm={(v) => update('thumbNotchRadius', v)}
+                />
+              </div>
+              <p className="text-[11px] text-[#303e59] dark:text-[#f2f0ec] bg-[#e3e9f5]/90 dark:bg-[#23272e]/92 border border-[#b7c3d9]/40 dark:border-[#383e48] rounded-lg px-2.5 py-1.5 leading-snug">
+                Arc sag: {formatDim(pm.arcSag, params.unit, 1)} {params.unit}. Tighter radius creates a deeper curved closure flap.
+              </p>
+            </div>
+          );
+        })()}
+
+        {params.style === 'pizza' && (
+          <div className="mt-3 pt-3 border-t border-[#b7c3d9]/25 dark:border-[#2d323b] space-y-2.5">
+            <div>
+              <span className="text-[11px] font-medium text-[#303e59] dark:text-[#f2f0ec] block mb-1">
+                Pizza Box Variant
+              </span>
+              <div className="grid grid-cols-2 gap-1 p-0.5 bg-[#c7d2e8] dark:bg-[#313742] border border-[#b7c3d9]/40 dark:border-[#383e48] rounded-lg">
+                {(
+                  [
+                    { id: 'standard' as const, label: 'Standard 0426' },
+                    { id: 'self-locking' as const, label: 'Self-Locking' },
+                  ]
+                ).map((opt) => {
+                  const active = (params.pizzaVariant ?? 'standard') === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => update('pizzaVariant', opt.id)}
+                      className={`py-1.5 text-[11px] font-medium rounded-md transition-colors cursor-pointer ${
+                        active
+                          ? 'bg-[#c5d1e6] dark:bg-[#3a414e] text-[#182139] dark:text-white shadow-xs'
+                          : 'text-[#53627b] dark:text-[#c4cee2] hover:text-[#182139] dark:hover:text-white'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+            <label className="flex items-center justify-between gap-2 cursor-pointer">
+              <span className="text-[11px] font-medium text-[#303e59] dark:text-[#f2f0ec]">
+                Rear steam vent holes (×2)
+              </span>
+              <input
+                type="checkbox"
+                checked={params.pizzaVentHoles !== false}
+                onChange={(e) => update('pizzaVentHoles', e.target.checked)}
+                className="w-4 h-4 accent-[#304bb6] dark:accent-[#91a5ff] cursor-pointer"
+              />
+            </label>
+          </div>
+        )}
 
         {params.style === 'bag' && (
           <div className="mt-3 pt-3 border-t border-[#b7c3d9]/25 dark:border-[#2d323b] space-y-2.5">

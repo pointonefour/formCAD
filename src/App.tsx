@@ -27,10 +27,8 @@ import {
   AgentCommandAction,
   DielineAgentAdapter,
 } from './agent/dielineAgent';
-import {
-  createBaseParamsForNewBox,
-  createDefaultDielineAgent,
-} from './agent/localDielineAgent';
+import { createBaseParamsForNewBox } from './agent/localDielineAgent';
+import { createHybridDielineAgent } from './agent/hybridDielineAgent';
 import {
   clonePaperBody,
   COMPARTMENT_BODY_PALETTE,
@@ -163,7 +161,7 @@ function sanitizeRestoredSelection(
 export default function App() {
   const shellRef = useRef<HTMLDivElement>(null);
   // Swappable agent adapter (isolated behind DielineAgentAdapter interface)
-  const agentRef = useRef<DielineAgentAdapter>(createDefaultDielineAgent());
+  const agentRef = useRef<DielineAgentAdapter>(createHybridDielineAgent());
 
   // Responsive viewport detection (phone in portrait OR rotated landscape = view & export only)
   const [isPhone, setIsPhone] = useState<boolean>(() =>
@@ -878,6 +876,9 @@ export default function App() {
       setParams(nextParams);
 
       const dimsChanged =
+        prevParams.style !== nextParams.style ||
+        prevParams.polygonSides !== nextParams.polygonSides ||
+        prevParams.pillowArcRadius !== nextParams.pillowArcRadius ||
         prevParams.length !== nextParams.length ||
         prevParams.width !== nextParams.width ||
         prevParams.height !== nextParams.height ||

@@ -22,9 +22,24 @@ const STYLE_LABELS: Record<BoxStyle, string> = {
   reft: 'Roll-End Front Tuck Mailer',
   bag: 'Gusseted Paper Bag',
   gable: 'Gable Carry Box',
+  cylinder: 'Round / Cylinder Rigid Tube',
+  pillow: 'Curved Pillow Gift Box',
+  polygon: 'Hexagon / Octagon Box',
+  pizza: 'Flat Hinged / Pizza Box (0426)',
 };
 
-const SHEET_STOCK_STYLES = new Set<BoxStyle>(['rte', 'ste', 'crashlock', 'rsc', 'reft', 'bag', 'gable']);
+const SHEET_STOCK_STYLES = new Set<BoxStyle>([
+  'rte',
+  'ste',
+  'crashlock',
+  'rsc',
+  'reft',
+  'bag',
+  'gable',
+  'pillow',
+  'polygon',
+  'pizza',
+]);
 
 function roundMm(val: number): number {
   return Math.round(val * 100) / 100;
@@ -63,6 +78,18 @@ function detectStyle(lower: string): BoxStyle | undefined {
   }
   if (/(gable|bakery|carry\s*box|lunch\s*box|handle\s*box)/.test(lower)) {
     return 'gable';
+  }
+  if (/(cylinder|cylindrical|round\s*box|hat\s*box|poster\s*tube|cardboard\s*tube|rigid\s*tube|\btube\b|canister)/.test(lower)) {
+    return 'cylinder';
+  }
+  if (/(pillow|curved\s*box|sachet\s*box|cushion\s*box)/.test(lower)) {
+    return 'pillow';
+  }
+  if (/(hex(agon(al)?)?|oct(agon(al)?)?|polygon|6[\s-]*sided|8[\s-]*sided)/.test(lower)) {
+    return 'polygon';
+  }
+  if (/(pizza|0426|flat\s*hinged|cake\s*box|pastry\s*box)/.test(lower)) {
+    return 'pizza';
   }
   if (/(paper\s*bag|shopping\s*bag|tote\s*bag|gift\s*bag|\bbag\b)/.test(lower)) {
     return 'bag';
@@ -137,15 +164,31 @@ function detectCommandAction(lower: string): { action: AgentCommandAction; summa
 
 function defaultMaterialForStyle(style: BoxStyle, t: number): string {
   if (style === 'bag') return `${Math.round(t * 770)}gsm Kraft Paper (${t.toFixed(2)}mm) + Cord Handles`;
-  if (style === 'rte' || style === 'ste' || style === 'crashlock' || style === 'gable')
+  if (
+    style === 'rte' ||
+    style === 'ste' ||
+    style === 'crashlock' ||
+    style === 'gable' ||
+    style === 'pillow' ||
+    style === 'polygon'
+  )
     return `${Math.round(t * 775)}gsm FBB Folding Carton (${t.toFixed(2)}mm)`;
   if (style === 'rsc') return `${t.toFixed(1)}mm Corrugated Shipping Board (FEFCO 0201)`;
+  if (style === 'pizza') return `${t.toFixed(1)}mm Corrugated Board (FEFCO 0426)`;
   if (style === 'reft') return `${t.toFixed(1)}mm Corrugated Mailer Board`;
+  if (style === 'cylinder') return `${t.toFixed(1)}mm Spiral-Wound Rigid Greyboard Tube`;
   return `${Math.round(t * 600)}gsm Rigid Greyboard (${t.toFixed(1)}mm)`;
 }
 
 function thicknessOptionsForStyle(style: BoxStyle): AgentClarificationOption[] {
-  if (style === 'rte' || style === 'ste' || style === 'crashlock' || style === 'gable') {
+  if (
+    style === 'rte' ||
+    style === 'ste' ||
+    style === 'crashlock' ||
+    style === 'gable' ||
+    style === 'pillow' ||
+    style === 'polygon'
+  ) {
     return [
       {
         label: '0.35 mm',
@@ -164,7 +207,7 @@ function thicknessOptionsForStyle(style: BoxStyle): AgentClarificationOption[] {
       },
     ];
   }
-  if (style === 'reft' || style === 'rsc') {
+  if (style === 'reft' || style === 'rsc' || style === 'pizza') {
     return [
       {
         label: '1.2 mm F-flute',
@@ -318,6 +361,15 @@ export function computeParamDiffs(
       category: 'style',
     });
   }
+  if ((before.polygonSides ?? 6) !== (after.polygonSides ?? 6) && after.style === 'polygon') {
+    diffs.push({
+      key: 'polygonSides',
+      label: 'Polygon sides',
+      before: `${before.polygonSides ?? 6} sides`,
+      after: `${after.polygonSides ?? 6} sides`,
+      category: 'style',
+    });
+  }
   if (Math.abs(before.boardThickness - after.boardThickness) > 0.005) {
     diffs.push({
       key: 'boardThickness',
@@ -430,7 +482,7 @@ export function computeParamDiffs(
   return { diffs, compensationDelta };
 }
 
-function normalizePatchForStyle(current: BoxParams, patch: Partial<BoxParams>): Partial<BoxParams> {
+export function normalizePatchForStyle(current: BoxParams, patch: Partial<BoxParams>): Partial<BoxParams> {
   const nextStyle = patch.style ?? current.style;
   const out: Partial<BoxParams> = { ...patch };
 
@@ -443,14 +495,19 @@ function normalizePatchForStyle(current: BoxParams, patch: Partial<BoxParams>): 
         out.includeWrap = nextStyle === 'bag';
       }
       if (patch.boardThickness === undefined) {
-        if (nextStyle === 'rsc' && (current.boardThickness < 1.0 || current.boardThickness > 5.0)) {
-          out.boardThickness = 3.0;
+        if ((nextStyle === 'rsc' || nextStyle === 'pizza') && (current.boardThickness < 1.0 || current.boardThickness > 5.0)) {
+          out.boardThickness = nextStyle === 'pizza' ? 1.5 : 3.0;
         } else if (nextStyle === 'reft' && (current.boardThickness < 0.6 || current.boardThickness > 3.2)) {
           out.boardThickness = 1.5;
         } else if (nextStyle === 'bag' && current.boardThickness > 0.9) {
           out.boardThickness = 0.35;
         } else if (
-          (nextStyle === 'rte' || nextStyle === 'ste' || nextStyle === 'crashlock' || nextStyle === 'gable') &&
+          (nextStyle === 'rte' ||
+            nextStyle === 'ste' ||
+            nextStyle === 'crashlock' ||
+            nextStyle === 'gable' ||
+            nextStyle === 'pillow' ||
+            nextStyle === 'polygon') &&
           current.boardThickness > 0.85
         ) {
           out.boardThickness = 0.45;
@@ -490,7 +547,7 @@ function normalizePatchForStyle(current: BoxParams, patch: Partial<BoxParams>): 
   return out;
 }
 
-function buildSummary(patch: Partial<BoxParams>, next: BoxParams): string {
+export function buildSummary(patch: Partial<BoxParams>, next: BoxParams): string {
   const parts: string[] = [];
   if (patch.style) {
     parts.push(STYLE_LABELS[patch.style]);
@@ -513,6 +570,9 @@ function buildSummary(patch: Partial<BoxParams>, next: BoxParams): string {
   }
   if (patch.reftLockType && next.style === 'reft') {
     parts.push(patch.reftLockType === 'cherry' ? 'cherry locks' : 'front lock tabs');
+  }
+  if (patch.polygonSides && next.style === 'polygon') {
+    parts.push(patch.polygonSides === 8 ? '8-sided octagon' : '6-sided hexagon');
   }
   if (patch.includeGlueFlaps === false) parts.push('no glue flaps');
   if (patch.includeGlueFlaps === true) parts.push('with glue flaps');
@@ -590,7 +650,31 @@ export class LocalRuleBasedDielineAgent implements DielineAgentAdapter {
     }
     const targetStyle = detectedStyle ?? currentParams.style;
 
-    // 2. Dimensions: L×W×H (supports x, ×, *, by)
+    // 1b. Polygon side count (hex vs oct)
+    if (targetStyle === 'polygon') {
+      if (/(oct(agon(al)?)?|8[\s-]*sided)/.test(lower)) {
+        patch.polygonSides = 8;
+        if (isNewBox) patch.partName = 'Octagon Box';
+      } else if (/(hex(agon(al)?)?|6[\s-]*sided)/.test(lower)) {
+        patch.polygonSides = 6;
+        if (isNewBox) patch.partName = 'Hexagon Box';
+      }
+    }
+    // 1c. Pizza box variant & vents
+    if (targetStyle === 'pizza') {
+      if (/self[\s-]*lock/.test(lower)) {
+        patch.pizzaVariant = 'self-locking';
+      } else if (/standard\s*pizza|0426/.test(lower)) {
+        patch.pizzaVariant = 'standard';
+      }
+      if (/(no|without|remove)\s+(steam\s*)?vents?/.test(lower)) {
+        patch.pizzaVentHoles = false;
+      } else if (/(steam\s*)?vents?/.test(lower)) {
+        patch.pizzaVentHoles = true;
+      }
+    }
+
+    // 2. Dimensions: L×W×H (supports x, ×, *, by) or radius/diameter for round/polygon boxes
     let explicitUnit: Unit | undefined;
     const tripleMatch = lower.match(
       /(\d+(?:\.\d+)?)\s*(mm|cm|in|inch|inches|")?\s*(?:x|×|\*|by)\s*(\d+(?:\.\d+)?)\s*(mm|cm|in|inch|inches|")?\s*(?:x|×|\*|by)\s*(\d+(?:\.\d+)?)\s*(mm|cm|in|inch|inches|")?/
@@ -613,6 +697,37 @@ export class LocalRuleBasedDielineAgent implements DielineAgentAdapter {
         }
       }
     } else {
+      // Named radius / diameter (e.g. "round box with a radius of 50mm", "diameter 90mm", "r=40")
+      const radMatch = lower.match(
+        /(?:\bradius\b|\brad\b|\br\b)\s*(?:of|is|to|=|:)?\s*(\d+(?:\.\d+)?)\s*(mm|cm|in|inch|inches|")?/
+      );
+      const diaMatch = lower.match(
+        /(?:\bdiameter\b|\bdia\b|ø)\s*(?:of|is|to|=|:)?\s*(\d+(?:\.\d+)?)\s*(mm|cm|in|inch|inches|")?/
+      );
+      if (radMatch && (targetStyle === 'cylinder' || targetStyle === 'polygon')) {
+        const u = ((radMatch[2] || currentParams.unit).replace(/inch(es)?|"/, 'in')) as 'mm' | 'cm' | 'in';
+        const dia = roundMm(toMm(parseFloat(radMatch[1]) * 2, u));
+        if (dia > 0) {
+          patch.length = dia;
+          patch.width = dia;
+          if (u === 'in' || u === 'mm') {
+            explicitUnit = u;
+            patch.unit = u;
+          }
+          notes.push(`Converted radius ${radMatch[1]} ${u} to ${dia} mm outer diameter.`);
+        }
+      } else if (diaMatch && (targetStyle === 'cylinder' || targetStyle === 'polygon')) {
+        const u = ((diaMatch[2] || currentParams.unit).replace(/inch(es)?|"/, 'in')) as 'mm' | 'cm' | 'in';
+        const dia = roundMm(toMm(parseFloat(diaMatch[1]), u));
+        if (dia > 0) {
+          patch.length = dia;
+          patch.width = dia;
+          if (u === 'in' || u === 'mm') {
+            explicitUnit = u;
+            patch.unit = u;
+          }
+        }
+      }
       // Named single dimensions (e.g. "length 120", "height 45 mm", "make it 10mm taller")
       const lMatch = lower.match(/(?:length|long|\bl\b)\s*(?:of|to|=|:)?\s*(\d+(?:\.\d+)?)\s*(mm|cm|in|")?/);
       const wMatch = lower.match(/(?:width|wide|\bw\b)\s*(?:of|to|=|:)?\s*(\d+(?:\.\d+)?)\s*(mm|cm|in|")?/);

@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import { Camera, Maximize2, PackageOpen, Pause, Play } from 'lucide-react';
+import { Camera, Layers, Maximize2, PackageOpen, Pause, Play } from 'lucide-react';
 import {
   buildBox3DScene,
   Mat4,
@@ -225,6 +225,7 @@ export function Freestyle3DPreview({
 
   const [isPlaying, setIsPlaying] = useState(false);
   const [hideLidForPeek, setHideLidForPeek] = useState(false);
+  const [showInsert, setShowInsert] = useState(true);
   const [projectionMode, setProjectionMode] = useState<PreferredCameraProjection>(() =>
     loadPreferredCameraProjection()
   );
@@ -526,20 +527,22 @@ export function Freestyle3DPreview({
       }
     };
 
-    if (params.style === 'drawer' && drawerCompartments && built.drawerCavityTransforms) {
-      built.drawerCavityTransforms.forEach((mat, i) => {
-        const slot = drawerCompartments[i] ?? drawerCompartments[0];
-        if (!slot) return;
-        emitInsertSlot(mat, slot.mode, slot.paperBodies, slot.paperBodies[0]?.mesh, slot.foamState);
-      });
-    } else {
-      emitInsertSlot(
-        built.cavityRootTransform,
-        compartmentMode,
-        paperBodies,
-        paperMesh,
-        foamState
-      );
+    if (showInsert) {
+      if (params.style === 'drawer' && drawerCompartments && built.drawerCavityTransforms) {
+        built.drawerCavityTransforms.forEach((mat, i) => {
+          const slot = drawerCompartments[i] ?? drawerCompartments[0];
+          if (!slot) return;
+          emitInsertSlot(mat, slot.mode, slot.paperBodies, slot.paperBodies[0]?.mesh, slot.foamState);
+        });
+      } else {
+        emitInsertSlot(
+          built.cavityRootTransform,
+          compartmentMode,
+          paperBodies,
+          paperMesh,
+          foamState
+        );
+      }
     }
 
     return {
@@ -551,6 +554,7 @@ export function Freestyle3DPreview({
     params,
     simProgress,
     hideLidForPeek,
+    showInsert,
     compartmentMode,
     paperBodies,
     paperMesh,
@@ -925,7 +929,22 @@ export function Freestyle3DPreview({
           </span>
         </button>
 
-        {!['rte', 'ste', 'crashlock', 'rsc', 'reft', 'gable', 'bag'].includes(params.style) && (
+        <button
+          type="button"
+          onClick={() => setShowInsert((v) => !v)}
+          title={showInsert ? 'Hide insert in 3D preview' : 'Show insert in 3D preview'}
+          aria-pressed={showInsert}
+          className={`h-8 px-2 inline-flex items-center gap-1 text-xs font-medium rounded-lg border transition-colors cursor-pointer ${
+            showInsert
+              ? 'bg-white/95 border-[#cbd4e5] text-[#182139] hover:border-[#18181b] shadow-xs'
+              : 'bg-[#18181b] border-[#18181b] text-white'
+          }`}
+        >
+          <Layers className="w-3.5 h-3.5" aria-hidden="true" />
+          <span className="hidden lg:inline">{showInsert ? 'Insert On' : 'Insert Off'}</span>
+        </button>
+
+        {!['rte', 'ste', 'crashlock', 'rsc', 'reft', 'gable', 'bag', 'pillow', 'polygon', 'pizza'].includes(params.style) && (
           <button
             type="button"
             onClick={() => setHideLidForPeek((v) => !v)}

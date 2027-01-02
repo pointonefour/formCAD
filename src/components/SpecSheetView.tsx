@@ -66,7 +66,10 @@ export function SpecSheetView({ dieline, params, onDeleteProject }: SpecSheetVie
     params.style === 'rsc' ||
     params.style === 'bag' ||
     params.style === 'reft' ||
-    params.style === 'gable';
+    params.style === 'gable' ||
+    params.style === 'pillow' ||
+    params.style === 'polygon' ||
+    params.style === 'pizza';
 
   const styleLabel =
     params.style === 'rte'
@@ -81,13 +84,26 @@ export function SpecSheetView({ dieline, params, onDeleteProject }: SpecSheetVie
           ? 'Folding Gable Carry Box'
           : params.style === 'bag'
             ? 'Gusseted Paper Bag'
-            : `${params.style.toUpperCase()} Rigid Box`;
+            : params.style === 'cylinder'
+              ? 'Round / Cylinder Rigid Tube'
+              : params.style === 'pillow'
+                ? 'Curved Pillow Gift Box'
+                : params.style === 'polygon'
+                  ? params.polygonSides === 8
+                    ? 'Octagon Folding Box'
+                    : 'Hexagon Folding Box'
+                  : params.style === 'pizza'
+                    ? 'Flat Hinged Pizza Box (FEFCO 0426)'
+                    : `${params.style.toUpperCase()} Rigid Box`;
 
   const cardPitchLabel =
     params.style === 'rte' ||
     params.style === 'bag' ||
     params.style === 'reft' ||
-    params.style === 'gable'
+    params.style === 'gable' ||
+    params.style === 'pillow' ||
+    params.style === 'polygon' ||
+    params.style === 'pizza'
       ? 'Crease Pitch'
       : comp.method === 'v-groove'
         ? 'V-Groove Kerf'
@@ -112,11 +128,19 @@ export function SpecSheetView({ dieline, params, onDeleteProject }: SpecSheetVie
               ? `Bridge = ${formatDim(comp.boardThickness * 3 + 0.4, unit, 2)}${unit} (3T + 0.4)`
               : params.style === 'gable'
                 ? 'Panel = Inner + 1T · 45° base'
-                : params.style === 'rte'
-                  ? 'Panel = Inner + 1T · Body = H + 2T'
-                  : comp.method === 'v-groove'
-                    ? '2·(T − web)·tan(θ/2)'
-                    : 'Δ = 1.0 × T';
+                : params.style === 'cylinder'
+                  ? 'Circumference = π × OD'
+                  : params.style === 'pillow'
+                    ? 'Arc creases · curved folding carton'
+                    : params.style === 'polygon'
+                      ? `${params.polygonSides === 8 ? '8' : '6'}-sided prism · equal faces`
+                      : params.style === 'pizza'
+                        ? 'FEFCO 0426 · hinged lid & lock wings'
+                        : params.style === 'rte'
+                          ? 'Panel = Inner + 1T · Body = H + 2T'
+                          : comp.method === 'v-groove'
+                            ? '2·(T − web)·tan(θ/2)'
+                            : 'Δ = 1.0 × T';
 
   const cardBendLabel =
     !isSheetOrCarton && comp.method === 'v-groove' ? 'Cut Depth' : 'Bend Allowance';
@@ -138,11 +162,19 @@ export function SpecSheetView({ dieline, params, onDeleteProject }: SpecSheetVie
           ? 'Hang Flap'
           : params.style === 'gable'
             ? 'Peak Rise'
-            : params.style === 'reft'
-              ? 'Lock Slots'
-              : params.style === 'rte' || params.style === 'ste'
-                ? 'Tongue Relief'
-                : 'Fit Offset';
+            : params.style === 'cylinder'
+              ? 'Diameter'
+              : params.style === 'pillow'
+                ? 'End Arc'
+                : params.style === 'polygon'
+                  ? 'Sides'
+                  : params.style === 'pizza'
+                    ? 'Lock Ears'
+                    : params.style === 'reft'
+                      ? 'Lock Slots'
+                      : params.style === 'rte' || params.style === 'ste'
+                        ? 'Tongue Relief'
+                        : 'Fit Offset';
 
   const cardOffsetValue =
     params.style === 'bag'
@@ -155,13 +187,17 @@ export function SpecSheetView({ dieline, params, onDeleteProject }: SpecSheetVie
             : 0
           : params.style === 'gable'
             ? (params.gablePeakHeight ?? Math.round(Math.max(24, Math.min(params.width * 0.52, 65))))
-            : params.style === 'reft'
-              ? Math.max(2.0, comp.boardThickness * 3 + 0.4)
-              : params.style === 'rte' || params.style === 'ste'
-                ? Math.max(1.0, comp.boardThickness * 2.5)
-                : params.style === 'magnetic'
-                  ? comp.hingeGutter
-                  : comp.lidInnerOffset;
+            : params.style === 'cylinder'
+              ? Math.min(params.length, params.width)
+              : params.style === 'polygon'
+                ? (params.polygonSides === 8 ? 8 : 6)
+                : params.style === 'reft'
+                  ? Math.max(2.0, comp.boardThickness * 3 + 0.4)
+                  : params.style === 'rte' || params.style === 'ste'
+                    ? Math.max(1.0, comp.boardThickness * 2.5)
+                    : params.style === 'magnetic'
+                      ? comp.hingeGutter
+                      : comp.lidInnerOffset;
 
   const cardOffsetFormula =
     params.style === 'bag'
@@ -174,15 +210,23 @@ export function SpecSheetView({ dieline, params, onDeleteProject }: SpecSheetVie
             : 'Hang tab off · tuck top'
           : params.style === 'gable'
             ? 'Carry ears + lock slits'
-            : params.style === 'reft'
-              ? (params.reftLockType ?? 'tabs') === 'cherry'
-                ? '4 base · 2 cherry slots'
-                : '4 base · 2 front slots'
-              : params.style === 'rte' || params.style === 'ste'
-                ? '2.5T tongue inset + slits'
-                : params.style === 'magnetic'
-                  ? 'Gutter = 2T + 0.6mm'
-                  : 'T + Wrap + Clear';
+            : params.style === 'cylinder'
+              ? `Radius ${formatDim(Math.min(params.length, params.width) / 2, unit, 1)}${unit} · telescoping lid`
+              : params.style === 'pillow'
+                ? 'Thumb-notch curved closures'
+                : params.style === 'polygon'
+                  ? `${params.polygonSides === 8 ? 'Octagon' : 'Hexagon'} radial flaps`
+                  : params.style === 'pizza'
+                    ? 'Tuck wings + front lock tab'
+                    : params.style === 'reft'
+                      ? (params.reftLockType ?? 'tabs') === 'cherry'
+                        ? '4 base · 2 cherry slots'
+                        : '4 base · 2 front slots'
+                      : params.style === 'rte' || params.style === 'ste'
+                        ? '2.5T tongue inset + slits'
+                        : params.style === 'magnetic'
+                          ? 'Gutter = 2T + 0.6mm'
+                          : 'T + Wrap + Clear';
 
   const sectionTitleClass =
     'text-lg font-bold tracking-tight text-[#182139] dark:text-white truncate';
@@ -416,13 +460,15 @@ export function SpecSheetView({ dieline, params, onDeleteProject }: SpecSheetVie
           title={`03. ${
             params.style === 'bag'
               ? 'Paper Bag'
-              : params.style === 'rte' || params.style === 'ste' || params.style === 'crashlock'
+              : params.style === 'rte' || params.style === 'ste' || params.style === 'crashlock' || params.style === 'pillow' || params.style === 'polygon'
                 ? 'Carton'
                 : params.style === 'gable'
                   ? 'Gable Carton'
-                  : params.style === 'reft' || params.style === 'rsc'
-                    ? 'Corrugated'
-                    : 'Mill Sheet'
+                  : params.style === 'cylinder'
+                    ? 'Rigid Tube'
+                    : params.style === 'reft' || params.style === 'rsc' || params.style === 'pizza'
+                      ? 'Corrugated'
+                      : 'Mill Sheet'
           } Yield`}
           titleClassName={sectionTitleClass}
           priority="low"

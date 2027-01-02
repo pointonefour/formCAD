@@ -366,6 +366,10 @@ export function parseProjectJson(
     'reft',
     'bag',
     'gable',
+    'cylinder',
+    'pillow',
+    'polygon',
+    'pizza',
   ];
   const rawStyle = rawParams.style as string | undefined;
   const migratedStyle: BoxParams['style'] =
@@ -602,6 +606,14 @@ export function getBoxStyleDisplayLabel(style: BoxParams['style']): string {
       return 'Paper Bag';
     case 'gable':
       return 'Gable Box';
+    case 'cylinder':
+      return 'Round Cylinder Tube';
+    case 'pillow':
+      return 'Pillow Box';
+    case 'polygon':
+      return 'Polygon Box';
+    case 'pizza':
+      return 'Pizza Box (0426)';
     default:
       return style;
   }

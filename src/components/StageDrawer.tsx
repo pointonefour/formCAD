@@ -20,6 +20,7 @@ import {
   BOARD_GRADES,
   CARTON_GRADES,
   MAILER_GRADES,
+  computePillowMetrics,
   formatDim,
   fromUnit,
   getDefaultWindowPanel,
@@ -58,6 +59,10 @@ const STYLE_OPTIONS: Array<{ id: BoxStyle; label: string; note: string }> = [
   { id: 'reft', label: 'Roll-End Mailer', note: 'E-flute / shipping' },
   { id: 'gable', label: 'Gable Carry', note: 'Handle box' },
   { id: 'bag', label: 'Paper Bag', note: 'Gusseted tote' },
+  { id: 'cylinder', label: 'Cylinder Tube', note: 'Round telescoping' },
+  { id: 'pillow', label: 'Pillow Box', note: 'Curved end tuck' },
+  { id: 'polygon', label: 'Hexagon / Octagon', note: '6 or 8 sided' },
+  { id: 'pizza', label: 'Pizza Box (0426)', note: 'Flat hinged lid' },
 ];
 
 interface NumberInputProps {
@@ -171,9 +176,11 @@ export function StageDrawer({
     params.style === 'rte' ||
     params.style === 'ste' ||
     params.style === 'crashlock' ||
-    params.style === 'gable';
+    params.style === 'gable' ||
+    params.style === 'pillow' ||
+    params.style === 'polygon';
   const isBag = params.style === 'bag';
-  const isMailer = params.style === 'reft' || params.style === 'rsc';
+  const isMailer = params.style === 'reft' || params.style === 'rsc' || params.style === 'pizza';
   const isSheetStock = isCarton || isBag || isMailer;
   const activeGrades = isBag
     ? BAG_GRADES
@@ -250,7 +257,47 @@ export function StageDrawer({
         includeWrap: false,
         windowPanel: 'front',
       });
-    } else if (!['rte', 'ste', 'crashlock', 'rsc', 'bag', 'reft', 'gable'].includes(nextStyle) && isSheetStock) {
+    } else if (nextStyle === 'cylinder' && params.style !== 'cylinder') {
+      onChangeParams({
+        ...params,
+        style: 'cylinder',
+        length: Math.max(40, params.length),
+        width: Math.max(40, params.length),
+        height: Math.max(40, params.height),
+        lidHeight: Math.max(25, Math.min(params.height, params.lidHeight || 50)),
+        boardThickness: params.boardThickness < 1.0 ? 2.0 : params.boardThickness,
+        creaseMethod: 'double-crease',
+        includeWrap: true,
+      });
+    } else if (nextStyle === 'pillow' && params.style !== 'pillow') {
+      onChangeParams({
+        ...params,
+        style: 'pillow',
+        boardThickness: params.boardThickness >= 0.9 ? 0.4 : Math.max(0.25, params.boardThickness),
+        creaseMethod: 'double-crease',
+        includeWrap: false,
+      });
+    } else if (nextStyle === 'polygon' && params.style !== 'polygon') {
+      onChangeParams({
+        ...params,
+        style: 'polygon',
+        polygonSides: params.polygonSides ?? 6,
+        width: params.length,
+        boardThickness: params.boardThickness >= 0.9 ? 0.45 : Math.max(0.25, params.boardThickness),
+        creaseMethod: 'double-crease',
+        includeWrap: false,
+      });
+    } else if (nextStyle === 'pizza' && params.style !== 'pizza') {
+      onChangeParams({
+        ...params,
+        style: 'pizza',
+        boardThickness:
+          params.boardThickness < 0.8 || params.boardThickness > 4.0 ? 1.5 : params.boardThickness,
+        creaseMethod: 'double-crease',
+        includeWrap: false,
+        windowPanel: 'top',
+      });
+    } else if (!['rte', 'ste', 'crashlock', 'rsc', 'bag', 'reft', 'gable', 'pillow', 'polygon', 'pizza'].includes(nextStyle) && isSheetStock) {
       onChangeParams({
         ...params,
         style: nextStyle,
@@ -584,6 +631,121 @@ export function StageDrawer({
                     </button>
                   ))}
                 </div>
+              </div>
+            )}
+
+            {params.style === 'polygon' && (
+              <div className="flex flex-col gap-2 p-3 rounded-lg bg-[#dce4f2]/55 dark:bg-[#23272e] border border-[#cbd4e5] dark:border-[#34425d]">
+                <span className="text-xs font-medium text-[#182139] dark:text-white">
+                  Polygon sides
+                </span>
+                <div className="grid grid-cols-2 gap-1 p-0.5 bg-[#dce4f2] dark:bg-[#262b33] rounded-lg">
+                  {([6, 8] as const).map((sides) => (
+                    <button
+                      key={sides}
+                      type="button"
+                      onClick={() => update('polygonSides', sides)}
+                      className={`py-1.5 text-xs font-medium rounded-md cursor-pointer transition-colors ${
+                        (params.polygonSides ?? 6) === sides
+                          ? 'bg-white dark:bg-[#202a40] text-[#182139] dark:text-white shadow-xs'
+                          : 'text-[#43516a] dark:text-[#e8eef9] hover:text-[#182139] dark:hover:text-white'
+                      }`}
+                    >
+                      {sides === 6 ? '6 Sides (Hex)' : '8 Sides (Oct)'}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {params.style === 'pillow' && (() => {
+              const pm = computePillowMetrics(params);
+              const curR = Math.round(pm.arcR);
+              return (
+                <div className="flex flex-col gap-2.5 p-3 rounded-lg bg-[#dce4f2]/55 dark:bg-[#23272e] border border-[#cbd4e5] dark:border-[#34425d]">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-medium text-[#182139] dark:text-white">End arc radius</span>
+                    <span className="font-mono text-[11px] text-[#43516a] dark:text-[#e8eef9] tabular-nums">
+                      R {formatDim(curR, params.unit, 0)} {params.unit}
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={pm.minArcR}
+                    max={pm.maxArcR}
+                    step={1}
+                    value={Math.max(pm.minArcR, Math.min(pm.maxArcR, curR))}
+                    onChange={(e) => update('pillowArcRadius', Number(e.target.value))}
+                    className="w-full accent-[#304bb6] dark:accent-[#91a5ff] cursor-pointer"
+                  />
+                  <div className="grid grid-cols-2 gap-2">
+                    <NumberInput
+                      label="Arc radius (R)"
+                      valueMm={curR}
+                      unit={params.unit}
+                      minMm={pm.minArcR}
+                      maxMm={pm.maxArcR}
+                      stepMm={1}
+                      onChangeMm={(v) => update('pillowArcRadius', v)}
+                    />
+                    <NumberInput
+                      label="Thumb notch"
+                      valueMm={pm.notchR}
+                      unit={params.unit}
+                      minMm={0}
+                      maxMm={14}
+                      stepMm={0.5}
+                      onChangeMm={(v) => update('thumbNotchRadius', v)}
+                    />
+                  </div>
+                </div>
+              );
+            })()}
+
+            {params.style === 'pizza' && (
+              <div className="flex flex-col gap-2.5 p-3 rounded-lg bg-[#dce4f2]/55 dark:bg-[#23272e] border border-[#cbd4e5] dark:border-[#34425d]">
+                <span className="text-xs font-medium text-[#182139] dark:text-white">
+                  Pizza box style
+                </span>
+                <div className="grid grid-cols-2 gap-1 p-0.5 bg-[#dce4f2] dark:bg-[#262b33] rounded-lg">
+                  {(
+                    [
+                      { id: 'standard' as const, label: 'Standard 0426' },
+                      { id: 'self-locking' as const, label: 'Self-Locking' },
+                    ]
+                  ).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => update('pizzaVariant', opt.id)}
+                      className={`py-1.5 text-xs font-medium rounded-md cursor-pointer transition-colors ${
+                        (params.pizzaVariant ?? 'standard') === opt.id
+                          ? 'bg-white dark:bg-[#202a40] text-[#182139] dark:text-white shadow-xs'
+                          : 'text-[#43516a] dark:text-[#e8eef9] hover:text-[#182139] dark:hover:text-white'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+                <label className="flex items-center justify-between gap-2 cursor-pointer pt-1">
+                  <span className="text-xs font-medium text-[#182139] dark:text-white">
+                    Rear steam vent holes (×2)
+                  </span>
+                  <input
+                    type="checkbox"
+                    checked={params.pizzaVentHoles !== false}
+                    onChange={(e) => update('pizzaVentHoles', e.target.checked)}
+                    className="w-4 h-4 accent-[#304bb6] dark:accent-[#91a5ff] cursor-pointer"
+                  />
+                </label>
+              </div>
+            )}
+
+            {params.style === 'cylinder' && (
+              <div className="p-2.5 rounded-lg bg-[#dce4f2]/55 dark:bg-[#23272e] border border-[#cbd4e5] dark:border-[#34425d] text-[11px] text-[#303e59] dark:text-[#e8eef9]">
+                Round tube diameter: <span className="font-mono font-semibold">{Math.round(Math.min(params.length, params.width) * 10) / 10} mm</span> (radius{' '}
+                <span className="font-mono font-semibold">{Math.round((Math.min(params.length, params.width) / 2) * 10) / 10} mm</span>). Length &amp; Width control outer diameter.
               </div>
             )}
 
